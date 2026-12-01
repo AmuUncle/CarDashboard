@@ -1,0 +1,55 @@
+# 单编译单元：源工程 86 个 .h 靠 #include 顺序共享全局变量，拆组件必炸（PLAN-000 §5.2）
+# 结构照抄 HaloWatch-IDF/main/CMakeLists.txt（SRCS + INCLUDE_DIRS + REQUIRES 显式列依赖）
+
+# P2-B：SensorLib 全部 .cpp（源工程 build.py 用 arduino-cli 自动编 libraries 下全部 .cpp）。
+# ARDUINO 宏已在顶层 CMakeLists 定义，库走 Arduino API 分支（begin(TwoWire&,...)，与业务调用一致）。
+file(GLOB_RECURSE SENSORLIB_SRCS "app/libraries/SensorLib/src/*.cpp")
+
+idf_component_register(
+    SRCS
+        "app_main.cpp"
+        "compat/ArduinoCompat.cpp"
+        ${SENSORLIB_SRCS}
+        "compat/SerialCompat.cpp"
+        "compat/WireCompat.cpp"
+        # P2-B：源工程 app/src/audio/es8311.c 原样接入（开机音 DAC）。它 include 的
+        # esp32-hal-i2c.h 由 compat 提供，底层复用 WireCompat 的 I2C0 总线。
+        "app/src/audio/es8311.c"
+        "compat/ArduinoHalI2c.cpp"
+        "compat/PrefsCompat.cpp"
+        # P2-A：BLE 垫片原生内核（NUS + HID + DIS + BAS + 安全；静态 GATT 表 + 统一 gap 分发）
+        "compat/ble_nimble_core.cpp"
+        # P2-B：源工程 build.py:50 的 IPC 栈守卫（--wrap=xTaskCreatePinnedToCore，顶层 CMakeLists 已设链接选项）
+        "app/libraries/MotoNavIpcStackGuard/src/MotoNavIpcStackGuard.cpp"
+        # P1：GFX 库核心 8 文件以独立编译单元接入（与 Arduino 构建一致；它们只 include
+        # 自己的头，不碰业务符号，单编译单元原则只约束业务 .h，PLAN-002 §3 第 5 项）
+        "app/libraries/GFX_Library_for_Arduino/src/Arduino_DataBus.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/Arduino_G.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/Arduino_GFX.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/Arduino_TFT.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/Arduino_OLED.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/databus/Arduino_ESP32QSPI.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/display/Arduino_CO5300.cpp"
+        "app/libraries/GFX_Library_for_Arduino/src/canvas/Arduino_Canvas.cpp"
+    INCLUDE_DIRS
+        "."
+        "compat"
+        "app"
+        "app/src"
+        "app/src/audio"
+        "app/libraries/GFX_Library_for_Arduino/src"
+        "app/libraries/SensorLib/src"
+        "app/libraries/MotoNavIpcStackGuard"
+        "app/libraries/MotoNavIpcStackGuard/src"
+    REQUIRES
+        nvs_flash
+        esp_system
+        esp_timer
+        esp_psram
+        driver
+        bt
+        freertos
+        heap
+        esp_hw_support
+        soc
+)

@@ -1,0 +1,71 @@
+name: Verify and publish universal firmware
+on:
+  push:
+    branches: [main]
+    paths:
+      - firmware/RELEASE_VERSION
+      - firmware/tests/**
+      - .github/workflows/release-firmware.yml
+      - scripts/release-firmware.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: motonav-firmware-release
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      has_payload: ${{ steps.payload.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect a version-matched binary payload
+        id: payload
+        shell: bash
+        run: |
+          VERSION=$(tr -d '\r\n' < firmware/RELEASE_VERSION)
+          if [ -f "firmware/releases/$VERSION/manifest.json" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "Source-only firmware update: tests run, binary publishing skipped."
+          fi
+      - name: Test media, rotation, idle shutdown and flashing rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in firmware/tests/*Test.cpp; do
+            g++ -std=c++17 "$test" -o /tmp/motonav-test
+            /tmp/motonav-test
+          done
+          cc firmware/tests/idle-power-off-test.c -o /tmp/motonav-idle
+          /tmp/motonav-idle
+          python3 -m unittest discover -s firmware/tests -p 'test_flash_macos.py'
+          python3 firmware/tests/game-destination-draw/check.py
+          python3 firmware/tests/lane-visibility/check.py
+          clang++ -O1 -g -std=c++17 -fsanitize=address,undefined firmware/tests/raster-smoothing/main.cpp -o /tmp/raster-smoothing
+          /tmp/raster-smoothing
+          python3 firmware/tests/raster-work/check_sources.py
+          g++ -O2 -std=c++17 -fsanitize=address,undefined -fno-omit-frame-pointer firmware/tests/raster-work/main.cpp -o /tmp/raster-work
+          /tmp/raster-work
+          g++ -O2 -std=c++17 -fsanitize=address,undefined -fno-omit-frame-pointer firmware/tests/raster-work/receiver.cpp -o /tmp/raster-receiver
+          /tmp/raster-receiver
+  release:
+    if: needs.tests.outputs.has_payload == 'true'
+    needs: tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original package and publish firmware assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python scripts/release-firmware.py

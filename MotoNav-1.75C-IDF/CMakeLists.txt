@@ -1,0 +1,22 @@
+# MotoNav-1.75C-IDF — ESP-IDF v5.5.6
+# 来源：CircleBase/firmware/CMakeLists.txt 与 HaloWatch-IDF/CMakeLists.txt（均已真机跑通）
+cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+
+# 照抄源工程 firmware/build.py:50 的 compiler.c.elf.extra_flags：
+# IpcStackGuard 用 __wrap_xTaskCreatePinnedToCore 修复 IPC0 栈溢出（README.txt + build.py:50）。
+# 必须在 project() 之前设置：IDF 在 project.cmake 内部的 idf_build_executable() 就读取
+# LINK_OPTIONS 并固化到 ELF 的 LINK_FLAGS，project() 之后再设不会出现在实际链接命令里。
+idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=xTaskCreatePinnedToCore" APPEND)
+
+project(motonav_175c)
+
+# 源工程 Arduino 构建未开 -Werror；源头文件里有同行的 if/else 紧凑写法（AppleMediaClient.h:135、
+# DeviceInstruments.h:128），IDF 的 -Werror=misleading-indentation 会拒绝。保持源工程零改动，关掉该警告。
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=misleading-indentation" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=format-truncation" APPEND)
+
+# SensorLib 与源工程一样走 Arduino API 分支（其 begin(TwoWire&,...)、touch begin(Wire,addr,sda,scl)
+# 都由 #if defined(ARDUINO) 门控）；Arduino.h / TwoWire / Stream 由 main/compat 垫片提供。
+# 这是源工程 build.py 的真实编译环境（arduino-cli + esp32 core），不是臆造。
+idf_build_set_property(COMPILE_OPTIONS "-DARDUINO=10812" APPEND)

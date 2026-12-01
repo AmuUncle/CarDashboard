@@ -1,0 +1,59 @@
+#pragma once
+// MotoNav-1.75C-IDF — Arduino BLEDevice.h 垫片（P2-A）
+// 业务代码 include <BLEDevice.h> 后调用的静态方法，内部转发给 ble_nimble_core.cpp。
+// 目标：业务代码零改动；UUID/帧字节由 DeviceContext.h 定义，本垫片不碰。
+// 原生类型来源：IDF 5.5.6 components/bt/host/nimble/nimble/nimble/host/include/host/ble_gap.h
+#include <stdint.h>
+#include <stddef.h>
+#include "ArduinoCompat.h"          // String / millis
+#include "host/ble_gap.h"           // ble_gap_conn_desc / ble_gap_event
+
+// Arduino 常量（照抄 arduino-esp32 3.3.12 BLESecurity.h 原版定义）
+// 取证：官方 3.3.12 tag 里是 `#define ESP_IO_CAP_OUT BLE_HS_IO_DISPLAY_ONLY`，
+// 而 NimBLE 的 BLE_HS_IO_DISPLAY_ONLY = 0x00（IDF host/ble_hs.h:219）。
+// 旧垫片误写成 0x03，那是 BLE_HS_IO_NO_INPUT_OUTPUT（Just Works，不会产生配对码）。
+// 虽然 setCapability() 过去是空载没暴露问题，但语义必须对齐原版，否则 DisplayOnly
+// 会退化成 Just Works：无 PASSKEY、sec_state.authenticated=false、bleAuthed 永远为假。
+#define ESP_IO_CAP_OUT          0x00    // = BLE_HS_IO_DISPLAY_ONLY（arduino-esp32 3.3.12 原版值）
+#define GENERIC_HID             (0x03C0) // GAP Appearance: HID Generic
+
+// 回调类前置声明（定义在 BLEServer.h / BLESecurity.h，业务 include 顺序会带上）
+class BLESecurityCallbacks;
+class BLEServer;
+class BLEServerCallbacks;
+class BLECharacteristic;
+class BLECharacteristicCallbacks;
+class BLEService;
+class BLEUUID;
+class BLE2902;
+class BLEAdvertising;
+class BLEHIDDevice;
+
+// 自定义 GAP handler 类型：AppleMediaClient.h:22 BLEDevice::setCustomGapHandler(gap)
+typedef int (*BLECustomGapHandler)(ble_gap_event *event, void *arg);
+
+class BLEDevice {
+public:
+    // MotoNav.ino:117 BLEDevice::init(bleName)  String / const char* 两种重载都提供
+    static void init(const String &deviceName);
+    static void init(const char *deviceName);
+    // MotoNav.ino:118 setMTU(517)——IDF 用 sdkconfig ATT_PREFERRED_MTU=517，运行时设的是期望值
+    static void setMTU(uint16_t mtu);
+    static BLEServer *createServer();
+    static void setSecurityCallbacks(BLESecurityCallbacks *callbacks);
+    // AppleMediaClient.h:22 ——保存函数指针，由统一 gap_event 在 NOTIFY_RX 时转发
+    static void setCustomGapHandler(BLECustomGapHandler handler);
+    static BLEAdvertising *getAdvertising();
+    static void startAdvertising();
+    static void stopAdvertising();
+};
+
+// BLEAdvertising：MotoNav.ino:149-153 的封装，内部写广播字段
+class BLEAdvertising {
+public:
+    void addServiceUUID(const BLEUUID &uuid);
+    void addServiceUUID(uint16_t uuid16);
+    void setAppearance(uint16_t appearance);
+    void setScanResponse(bool enabled);
+    void setDeviceName(const char *name);
+};

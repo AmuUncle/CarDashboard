@@ -1,0 +1,15 @@
+# ESP-IDF 构建临时目录（真实构建目录在 D:\esp556_build\motonav_175c）
+build/
+
+# sdkconfig 自动备份
+sdkconfig.old
+
+# 依赖管理自动生成
+managed_components/
+dependencies.lock
+
+# 本项目固件产物是交付物（webflash 自包含、dist/manifest.json 带 SHA-256），豁免根仓库的 dist/ 与 *.bin 规则
+!dist/
+!dist/**
+!webflash/firmware/
+!webflash/firmware/**

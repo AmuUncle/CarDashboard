@@ -1,0 +1,13 @@
+﻿# MotoNav-1.75C-IDF partition table — 32 MB flash
+# 权威原件：arduino-esp32 3.3.12 tools/partitions/large_fat_32MB.csv
+# 源工程 build.py:11 的 PartitionScheme=app5M_fat24M_32MB 在
+# arduino-esp32 3.3.12 boards.txt 中映射到 build.partitions=large_fat_32MB。
+# 本文件与该 CSV 的每一行/每个偏移逐字一致（含 otadata + 两个 4.8MB OTA 槽）。
+# 注：IDF 2nd stage bootloader 自己处理 OTA 槽选择，不需要 Arduino 的 boot_app0.bin。
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x480000,
+app1,     app,  ota_1,   0x490000,0x480000,
+ffat,     data, fat,     0x910000,0x16E0000,
+coredump, data, coredump,0x1FF0000,0x10000,

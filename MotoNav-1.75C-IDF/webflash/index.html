@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d10">
+<title>MotoNav 1.75C · 网页烧录</title>
+<meta name="description" content="在浏览器里直接给微雪 ESP32-S3-Touch-AMOLED-1.75C 烧录 MotoNav IDF 移植固件。">
+<!-- ESP Web Tools：参考 adrianmtzb/dragon-radar/docs 的同款方案，固定版本避免上游破坏 -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#13171d; --panel2:#1a1f27; --line:#272e39;
+    --txt:#e9edf3; --dim:#94a0b0; --accent:#f5c518; --accent2:#ff7a1a;
+    --ok:#4ade80;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  body{background:
+    radial-gradient(900px 500px at 50% -180px,rgba(245,197,24,.10),transparent 70%),
+    radial-gradient(700px 480px at 90% 20%,rgba(255,122,26,.06),transparent 70%),var(--bg);
+    min-height:100vh}
+  .wrap{max-width:880px;margin:0 auto;padding:48px 20px 80px}
+  header{display:flex;align-items:center;gap:22px;margin-bottom:14px}
+  .screen{width:86px;height:86px;border-radius:50%;flex:none;
+    background:radial-gradient(circle at 50% 45%,#1c2530,#080a0d 72%);
+    border:3px solid #2b3340;box-shadow:0 0 0 6px #10141a,0 0 38px rgba(245,197,24,.18);
+    position:relative;overflow:hidden}
+  .screen::before{content:"";position:absolute;inset:14px;border-radius:50%;
+    border:1px solid rgba(245,197,24,.30)}
+  .screen::after{content:"";position:absolute;left:50%;top:50%;width:10px;height:10px;
+    margin:-5px 0 0 -5px;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 18px 4px rgba(245,197,24,.55)}
+  h1{font-size:29px;letter-spacing:.5px;margin:0 0 6px;font-weight:700}
+  .sub{color:var(--dim);font-size:14px;margin:0}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .badge{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;
+    color:var(--dim);background:var(--panel)}
+  .badge.hot{color:var(--accent);border-color:rgba(245,197,24,.35);background:rgba(245,197,24,.07)}
+  .lead{margin:34px 0 20px;color:var(--dim);font-size:15px;line-height:1.8}
+  .lead b{color:var(--txt);font-weight:600}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px;margin-bottom:20px}
+  .card h2{font-size:17px;margin:0 0 6px;font-weight:650}
+  .card .hint{color:var(--dim);font-size:13px;margin:0 0 22px;line-height:1.7}
+  .install-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  esp-web-install-button{display:inline-block}
+  .install-btn{cursor:pointer;border:0;border-radius:12px;padding:16px 30px;font-size:16px;font-weight:700;
+    color:#1a1205;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    box-shadow:0 8px 26px rgba(245,197,24,.20);transition:transform .15s,box-shadow .15s}
+  .install-btn:hover{transform:translateY(-2px);box-shadow:0 12px 34px rgba(245,197,24,.30)}
+  .unsupported{color:#ff9d9d;font-size:13px;line-height:1.7;display:none}
+  .note{font-size:12.5px;color:var(--dim);line-height:1.8;flex:1;min-width:230px}
+  .note b{color:var(--txt)}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:0 0 20px}
+  .step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .step .n{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:1px}
+  .step h3{font-size:14px;margin:8px 0 6px;font-weight:650}
+  .step p{font-size:12.5px;color:var(--dim);margin:0;line-height:1.7}
+  .verify{background:linear-gradient(135deg,rgba(74,222,128,.07),rgba(74,222,128,.02));
+    border-color:rgba(74,222,128,.25)}
+  .verify h2{color:var(--ok)}
+  .colors{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap;align-items:center}
+  .swatch{width:26px;height:26px;border-radius:7px;border:1px solid rgba(255,255,255,.12)}
+  .verify p{color:var(--dim);font-size:13px;line-height:1.8;margin:6px 0 0}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--dim);font-weight:600;font-size:12px}
+  td code{background:var(--panel2);padding:2px 7px;border-radius:5px;color:var(--accent);font-size:12px}
+  td{color:var(--dim)}
+  .warn{color:#ffc08a;font-size:13px;line-height:1.9;margin:0}
+  .warn b{color:var(--txt)}
+  footer{text-align:center;color:#5d6878;font-size:12px;margin-top:34px;line-height:1.9}
+  footer a{color:var(--dim);text-decoration:none;border-bottom:1px dotted var(--line)}
+  @media(max-width:680px){
+    .wrap{padding:30px 16px 60px} h1{font-size:23px} .screen{width:66px;height:66px}
+    .steps{grid-template-columns:1fr} .card{padding:20px}
+    .install-btn{width:100%}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="screen" aria-hidden="true"></div>
+    <div>
+      <h1>MotoNav 1.75C · 网页烧录</h1>
+      <p class="sub">微雪 ESP32-S3-Touch-AMOLED-1.75C · 466×466 AMOLED · ESP-IDF v5.5.6 移植版</p>
+      <div class="badges">
+        <span class="badge hot">P1 · 点亮屏自检版</span>
+        <span class="badge">固件 v7.12.10-pages.175c.9</span>
+        <span class="badge">ESP32-S3R8 · 32MB Flash · 8MB OPI PSRAM</span>
+      </div>
+    </div>
+  </header>
+
+  <p class="lead">
+    不用装驱动、不用命令行。<b>把板子用 USB-C 接上电脑，点一下按钮，浏览器直接烧录。</b>
+    底层是 ESP Web Tools（Web Serial + esptool-js），与
+    <a href="https://adrianmtzb.github.io/dragon-radar/" style="color:var(--accent)">dragon-radar 安装页</a>同款方案。
+  </p>
+
+  <div class="card">
+    <h2>一键烧录</h2>
+    <p class="hint">仅支持桌面版 <b>Chrome / Edge</b>（需 Web Serial）。页面必须通过 HTTPS 打开——本页已是。</p>
+    <div class="install-row">
+      <esp-web-install-button manifest="./manifest.json">
+        <button slot="activate" class="install-btn">连接开发板并烧录</button>
+        <span slot="unsupported" class="unsupported">当前浏览器不支持 Web Serial，请改用桌面版 Chrome 或 Edge。</span>
+        <span slot="not-allowed" class="unsupported">此页面无权使用 Web Serial（需 HTTPS 或 localhost）。</span>
+      </esp-web-install-button>
+      <div class="note">
+        点击后选择串口（<b>USB JTAG / serial debug unit</b>）即可开始。<br>
+        首次烧录会询问是否<b>整片擦除</b>，选「是」。安装完成的对话框里可以打开<b>串口控制台</b>看日志。
+      </div>
+    </div>
+  </div>
+
+  <div class="steps">
+    <div class="step"><div class="n">STEP 01</div><h3>接上板子</h3><p>USB-C 数据线连接开发板与电脑。若板子处于深度睡眠或黑屏，按住 BOOT 再插入可进下载模式。</p></div>
+    <div class="step"><div class="n">STEP 02</div><h3>点按钮选端口</h3><p>浏览器弹出串口列表，选择 ESP32-S3 的那个端口；确认整片擦除后等待四段固件写入。</p></div>
+    <div class="step"><div class="n">STEP 03</div><h3>等重启</h3><p>约 30~60 秒完成，板子自动重启。烧录过程请勿拔线。</p></div>
+  </div>
+
+  <div class="card verify">
+    <h2>烧完应该看到什么（完整固件验收）</h2>
+    <p>开机动画与提示音 → 等待连接页面（显示 <code>MotoNav-XXXX</code> 蓝牙名）。手机 App 可直接扫描配对，
+       配对码显示在圆屏上；连上后导航、天气、来电、音乐控制等页面与源工程一致。<br>
+       串口（115200）会打印 <code>MotoNav ready, firmware v7.12.10-pages.175c.9</code> 与 IPC 栈状态。
+       若黑屏、反复重启或 App 连不上，请把串口日志贴回项目方排查。</p>
+  </div>
+
+  <div class="card">
+    <h2>固件清单</h2>
+    <table>
+      <thead><tr><th>文件</th><th>烧录偏移</th><th>大小</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>bootloader.bin</td><td><code>0x0</code></td><td>21,904 B</td><td>IDF 5.5.6 bootloader</td></tr>
+        <tr><td>partition-table.bin</td><td><code>0x8000</code></td><td>3,072 B</td><td>arduino-esp32 3.3.12 large_fat_32MB：nvs / otadata / 双 4.8MB app / ffat / coredump</td></tr>
+        <tr><td>ota_data_initial.bin</td><td><code>0xe000</code></td><td>8,192 B</td><td>OTA 槽初始化（与源工程 app5M_fat24M_32MB 一致）</td></tr>
+        <tr><td>motonav_175c.bin</td><td><code>0x10000</code></td><td>1,286,944 B</td><td>完整应用固件（P0~P4）</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>烧录前须知</h2>
+    <p class="warn">
+      · 本页为 <b>完整移植固件</b>：源工程业务代码零改动接入，BLE / 导航 / 天气 / 触控 / 电源 / 开机音全部编译进镜像。<br>
+      · 整片擦除会清空 NVS：<b>旧设置与蓝牙绑定不会保留</b>，首次需重新配对（已确认的已知行为）。<br>
+      · 只适配 <b>175 板型（1.75C 圆屏）</b>，185b 板型请勿烧录。<br>
+      · 板子通过 USB 供电即可烧录；若接了电池，过程中不要断电。
+    </p>
+  </div>
+
+  <footer>
+    MotoNav-1.75C-IDF · ESP-IDF v5.5.6 移植工程 · 浏览器烧录由
+    <a href="https://github.com/esphome/esp-web-tools">esp-web-tools</a> 提供<br>
+    固件由项目方自行编译（工具链 D:\esp556），App 无需改动
+  </footer>
+</div>
+</body>
+</html>

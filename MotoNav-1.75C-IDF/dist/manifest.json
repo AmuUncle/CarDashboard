@@ -1,0 +1,25 @@
+{
+  "firmware": "v7.12.10-pages.175c.9",
+  "platform": "esp32s3-idf",
+  "board": "Waveshare ESP32-S3-Touch-AMOLED-1.75C",
+  "flash": "32MB",
+  "partition": "app5M_fat24M_32MB (large_fat_32MB)",
+  "flash_params": {
+    "mode": "dio",
+    "freq": "80m",
+    "size": "32MB"
+  },
+  "note": "pairing fix: force ble_gap_security_initiate on connect (arduino-esp32 3.3.12 parity) + full BLE window logs + IO cap / sm config / event parity",
+  "files": [
+    {
+      "file": "motonav_175c_full_0x0.bin",
+      "bytes": 1357456,
+      "sha256": "3e8d079fb08da80a6147e044c3ca1bcdc5bbaa449006e9659328cdda6b7d7ce0"
+    },
+    {
+      "file": "motonav_175c_app_0x10000.bin",
+      "bytes": 1291920,
+      "sha256": "95e25fa358e7f86cc4b64f628ab5f3a380d8dad23dadd4149e0beea9922ec87e"
+    }
+  ]
+}
