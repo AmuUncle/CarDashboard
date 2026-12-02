@@ -26,6 +26,11 @@ char homeClockDate[11]={};
 #include "dials/DialDigital.h"
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
+// 怀表风三款：共用一个参数化模板（DialPocket），必须先于 DialSettings.h。
+#include "dials/DialPocket.h"
+#include "dials/DialRoman.h"
+#include "dials/DialArabic.h"
+#include "dials/DialBlack.h"
 uint16_t riderColor(char ch) {
   switch (ch) {
     case 'K': return 0x18C6;
@@ -165,6 +170,9 @@ void drawHomeClock(bool force=false) {
     case DIAL_DIGITAL: DialDigital::draw(valid,hour,minute,second); break;
     case DIAL_SPORT:   DialSport::draw(valid,hour,minute,second);   break;
     case DIAL_SPEED:   DialSpeed::draw(valid,hour,minute,second);   break;
+    case DIAL_ROMAN:   DialRoman::draw(valid,hour,minute,second);   break;
+    case DIAL_ARABIC:  DialArabic::draw(valid,hour,minute,second);  break;
+    case DIAL_BLACK:   DialBlack::draw(valid,hour,minute,second);   break;
     default:           DialClassic::draw(valid,hour,minute,second); break;
   }
   // 连接状态已合并到顶部 drawStatus()：连上不显示，未连显示断开图标。

@@ -1,12 +1,13 @@
 #pragma once
-// 表盘设置页：四款缩略图列表，点按即选中并立即生效（静默，无提示文字）。
+// 表盘设置页：七款缩略图列表，点按即选中并立即生效（静默，无提示文字）。
 void dialStyleSet(int id);   // 由 HomePage.h 实现
 namespace DialSettings {
-static const int ROW_TOP = 78;
-static const int ROW_H = 68;
+static const int ROW_TOP = 62;
+static const int ROW_H = 52;
 static const int MINI_X = 112;
-static const float MINI_R = 27.f;
-static const char *NAMES[DIAL_COUNT] = {"CLASSIC", "DIGITAL", "SPORT", "SPEED"};
+static const float MINI_R = 22.f;
+static const char *NAMES[DIAL_COUNT] = {"CLASSIC", "DIGITAL", "SPORT", "SPEED",
+                                        "ROMAN", "CREAM", "BLACK"};
 
 inline void drawMini(int id, int cx, int cy) {
   switch (id) {
@@ -14,6 +15,9 @@ inline void drawMini(int id, int cx, int cy) {
     case DIAL_DIGITAL: DialDigital::mini(cx, cy, MINI_R); break;
     case DIAL_SPORT:   DialSport::mini(cx, cy, MINI_R); break;
     case DIAL_SPEED:   DialSpeed::mini(cx, cy, MINI_R); break;
+    case DIAL_ROMAN:   DialRoman::mini(cx, cy, MINI_R); break;
+    case DIAL_ARABIC:  DialArabic::mini(cx, cy, MINI_R); break;
+    case DIAL_BLACK:   DialBlack::mini(cx, cy, MINI_R); break;
   }
 }
 
@@ -33,7 +37,7 @@ inline void draw() {
     if (selected) printCentered("SELECTED", 200, cy + 12, 1, 0x1B6D);
     gfx->drawFastHLine(60, top + ROW_H - 5, 314, 0x10C4);
   }
-  printCentered("TAP TO SELECT", CX, 412, 1, C_GREY);
+  printCentered("TAP TO SELECT", CX, 440, 1, C_GREY);   // 7 行列表到 y=426，提示下移到 440
   FixedPageLayout::drawPageDots(page, wxDetail, inNav);   // 右侧竖向分页点，标出当前在设置页
   needFlush = true;
 }

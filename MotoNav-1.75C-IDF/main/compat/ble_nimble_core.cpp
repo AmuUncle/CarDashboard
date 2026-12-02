@@ -63,7 +63,10 @@ int ble_hs_util_ensure_addr(int prefer_family);
 }
 
 // ---- 统一「窗口日志」：UART0 console(ESP_LOG*) + USJ 裸串口(Serial.printf) 同时输出 ----
-// 业务 Serial.printf 走 USJ，ESP_LOGI 走 UART0；真机两个口都要能看全链路状态。
+// 业务 Serial.printf 走 USJ，ESP_LOGI 走 UART0。
+// 级别门控：接入业务全局日志级别 logLevel（Log.h，app TU 定义，外部链接可见）——
+// E/W 始终打印；I 级（开机连接过程的刷屏大头）只在 $LOG,2/$LOG,3 时输出，默认静默。
+extern uint8_t logLevel;                       // Log.h: enum {ERROR=0,WARN=1,INFO=2,DEBUG=3}
 static void ble_log(const char *lvl, const char *fmt, ...) {
     char buf[256];
     va_list ap;
@@ -73,6 +76,7 @@ static void ble_log(const char *lvl, const char *fmt, ...) {
     if (lvl[0] == 'E')      ESP_LOGE(TAG, "%s", buf);
     else if (lvl[0] == 'W') ESP_LOGW(TAG, "%s", buf);
     else                    ESP_LOGI(TAG, "%s", buf);
+    if (lvl[0] == 'I' && logLevel < 2) return;   // I 级：低于 INFO 级别不进 USJ 串口
     Serial.printf("[BLE%s] %s\n", lvl, buf);
 }
 

@@ -169,6 +169,8 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     static let shared = LocationService()
     private let lm = CLLocationManager()
     @Published var location: CLLocation?
+    private var preciseActive = false      // 导航/巡航要求最高精度
+    private var telemetryActive = false    // 圆屏遥测要求较高精度（见 applyLocationPolicy）
 
     var gMotionFix: GMotionFix? {
         guard CLLocationManager.locationServicesEnabled(),
@@ -193,20 +195,52 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     /// 巡航/真实导航时打开：高精度、后台也继续。
     /// 骑行（官方骑行真实导航或网页自行车导航）活动类型用 .fitness，其余按驾车导航。
     func setPrecise(_ on: Bool) {
-        lm.desiredAccuracy = on ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyHundredMeters
-        lm.distanceFilter = kCLDistanceFilterNone
-        let bicycleTrip = (WebMotorSession.shared.running && WebMotorSession.shared.route?.request.bicycle == true)
-            || (RideBridge.shared.navigating && !RideBridge.shared.emulating)
-        lm.activityType = on ? (bicycleTrip ? .fitness : .automotiveNavigation) : .other
-        lm.pausesLocationUpdatesAutomatically = !on
-        lm.allowsBackgroundLocationUpdates = on
+        preciseActive = on
+        applyLocationPolicy()
         lm.startUpdatingLocation()
+    }
+
+    /// v0.15 圆屏遥测（1Hz 推速度）：连上屏幕时把精度从"百米省电"提到 Best。
+    /// 百米精度只有蜂窝/WiFi 定位，speed 基本不可用，表盘会一直是 NO SPEED。
+    /// 与 setPrecise 互不覆盖：两者取最高精度，导航结束时若遥测仍开则保持 Best。
+    func setTelemetryActive(_ on: Bool) {
+        guard telemetryActive != on else { return }
+        telemetryActive = on
+        applyLocationPolicy()
+        if on { lm.startUpdatingLocation() }
+    }
+
+    /// 精度/活动类型统一在这里算，避免 setPrecise(false) 把遥测需要的精度一起降掉。
+    private func applyLocationPolicy() {
+        let high = preciseActive || telemetryActive
+        if preciseActive {
+            // 只有导航精度才需要判骑行活动类型，避免遥测启停时去碰导航单例
+            let bicycleTrip = (WebMotorSession.shared.running && WebMotorSession.shared.route?.request.bicycle == true)
+                || (RideBridge.shared.navigating && !RideBridge.shared.emulating)
+            lm.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+            lm.activityType = bicycleTrip ? .fitness : .automotiveNavigation
+        } else if telemetryActive {
+            lm.desiredAccuracy = kCLLocationAccuracyBest
+            lm.activityType = .automotiveNavigation
+        } else {
+            lm.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            lm.activityType = .other
+        }
+        lm.distanceFilter = kCLDistanceFilterNone
+        lm.pausesLocationUpdatesAutomatically = !high      // 系统自动暂停会让遥测断流
+        // 后台定位：导航要，圆屏遥测也要（锁屏放兜里才有人看表盘，见 PLAN-011 §11）
+        lm.allowsBackgroundLocationUpdates = preciseActive || telemetryActive
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         location = locations.last
-        if let l = locations.last { RideRecorder.shared.fix(l); WebMotorSession.shared.onFix(l) }
-        if NaviBridge.shared.cruising, let l = locations.last { NaviBridge.shared.onCruiseLocation(l) }
+        if let l = locations.last {
+            RideRecorder.shared.fix(l); WebMotorSession.shared.onFix(l)
+            if NaviBridge.shared.cruising { NaviBridge.shared.onCruiseLocation(l) }
+            // v0.15 圆屏遥测：定位回调驱动（后台/锁屏 Timer 被挂起，只有这条路径还活着）。
+            // 放在巡航之后：先让 uiSpeed 更新，遥测再取同源值补发，避免发上一帧的旧速度。
+            TelemetryReporter.shared.handle(l)
+        }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

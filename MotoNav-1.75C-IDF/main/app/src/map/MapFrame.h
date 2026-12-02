@@ -164,7 +164,7 @@ void updateStats() {
     for (int i = 0; i < PROF_N; i++) q += "," + String(profAcc[i] / 100 / mapFrames);
     pendingProf = q;
 #if FPS_SERIAL_DIAGNOSTICS
-    Serial.printf("FPSSTAT %s | %s | deg=%d\n",pendingStat.c_str(),q.c_str(),screenDeg);
+    LOGD("FPSSTAT %s | %s | deg=%d",pendingStat.c_str(),q.c_str(),screenDeg);
 #endif
   }
   for (int i = 0; i < PROF_N; i++) profAcc[i] = 0;

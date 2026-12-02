@@ -5,10 +5,10 @@ void fpsPattern(uint16_t* p) {
     p[y*LCD_WIDTH+x]=(uint16_t)(((x*19+y*7)&31)<<11 | ((x*3+y*11)&63)<<5 | ((x*13+y*17)&31));
 }
 void runFpsSelfTest() {
-  Serial.printf("FPS BENCH BEGIN deg=%d mhz=%d free=%u\n",screenDeg,qspiMHz,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  LOGI("FPS BENCH BEGIN deg=%d mhz=%d free=%u",screenDeg,qspiMHz,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   uint16_t* image=gfx->getFramebuffer();
   uint16_t* reference=(uint16_t*)ps_malloc(LCD_WIDTH*LCD_HEIGHT*2);
-  if(!reference || !image || !rasterBuf){free(reference);Serial.println("FPS BENCH no memory");return;}
+  if(!reference || !image || !rasterBuf){free(reference);LOGE("FPS BENCH no memory");return;}
   const int oldTheme=themeIdx,oldDeg=screenDeg;const bool oldNight=nightOn;
   bool passed=true;
   // No drawing helper is active during this isolated transport measurement.
@@ -21,7 +21,7 @@ void runFpsSelfTest() {
         if(mode)fastPush(image);else fastPushBaseline(image);
         total+=micros()-at;delay(1);
       }
-      Serial.printf("FPS PUSH deg=%d new=%d mean_us=%u\n",deg,mode,(unsigned)(total/6));
+      LOGD("FPS PUSH deg=%d new=%d mean_us=%u",deg,mode,(unsigned)(total/6));
     }
   }
   setScreenDeg(oldDeg,false);themeIdx=1;nightOn=false;
@@ -49,11 +49,11 @@ void runFpsSelfTest() {
     fpsPattern(reference);RM.fb=reference;parallelRows(rasterRowsBaseline,20,446);
     fpsPattern(image);RM.fb=image;parallelRows(rasterRows,20,446);
     bool same=memcmp(reference,image,LCD_WIDTH*LCD_HEIGHT*2)==0;passed&=same;
-    Serial.printf("FPS PIXELS raster pose=%d exact=%d\n",pose,same);
+    LOGD("FPS PIXELS raster pose=%d exact=%d",pose,same);
     if(pose<2)for(int mode=0;mode<2;mode++) {
       uint32_t total=0;
       for(int i=0;i<20;i++){uint32_t at=micros();parallelRows(mode?rasterRows:rasterRowsBaseline,20,446);total+=micros()-at;delay(1);}
-      Serial.printf("FPS RASTER pose=%d new=%d mean_us=%u\n",pose,mode,(unsigned)(total/20));
+      LOGD("FPS RASTER pose=%d new=%d mean_us=%u",pose,mode,(unsigned)(total/20));
     }
   }
   ringTablesInit();
@@ -64,25 +64,25 @@ void runFpsSelfTest() {
     fpsPattern(reference);RP.fb=reference;parallelRows(ringRowsBaseline,0,LCD_HEIGHT);
     fpsPattern(image);RP.fb=image;parallelRows(ringRows,0,LCD_HEIGHT);
     bool same=memcmp(reference,image,LCD_WIDTH*LCD_HEIGHT*2)==0;passed&=same;
-    Serial.printf("FPS PIXELS ring case=%d exact=%d\n",test,same);
+    LOGD("FPS PIXELS ring case=%d exact=%d",test,same);
     if(test==3)for(int mode=0;mode<3;mode++) {
       uint32_t total=0;
       for(int i=0;i<20;i++){uint32_t at=micros();parallelRows(mode==0?ringRowsBaseline:mode==1?ringRows:ringRowsNoCache,0,LCD_HEIGHT);total+=micros()-at;delay(1);}
-      Serial.printf("FPS RING new=%d mean_us=%u\n",mode,(unsigned)(total/20));
+      LOGD("FPS RING new=%d mean_us=%u",mode,(unsigned)(total/20));
     }
   }
   drawVignette(178,211,150);
   fpsPattern(reference);VP.fb=reference;parallelRows(vignetteRowsBaseline,21,445);
   fpsPattern(image);VP.fb=image;parallelRows(vignetteRows,21,445);
   bool same=memcmp(reference,image,LCD_WIDTH*LCD_HEIGHT*2)==0;passed&=same;
-  Serial.printf("FPS PIXELS vignette exact=%d\n",same);
+  LOGD("FPS PIXELS vignette exact=%d",same);
   for(int mode=0;mode<2;mode++) {
     uint32_t total=0;
     for(int i=0;i<20;i++){uint32_t at=micros();parallelRows(mode?vignetteRows:vignetteRowsBaseline,21,445);total+=micros()-at;delay(1);}
-    Serial.printf("FPS VIGNETTE new=%d mean_us=%u\n",mode,(unsigned)(total/20));
+    LOGD("FPS VIGNETTE new=%d mean_us=%u",mode,(unsigned)(total/20));
   }
   free(reference);themeIdx=oldTheme;nightOn=oldNight;setScreenDeg(oldDeg,false);
   rasterValid=false;rasterBackValid=false;rasW=rasH=rasBW=0;
   drawWaiting(WAIT_NOLINK);flushSync();needFlush=false;
-  Serial.printf("FPS BENCH END exact=%d free=%u\n",passed,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  LOGI("FPS BENCH END exact=%d free=%u",passed,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }

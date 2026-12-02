@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		D110A72DC8774B38B3A61D10 /* GMotionReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */; };
+		D110A72DC8774B38B3A61D20 /* TelemetryReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */; };
 		094AC14B9BE91BA0103EED39 /* IndependentRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F15BA9922292159C9E3A453 /* IndependentRouteView.swift */; };
 		0A1AD8E8441189C00F2C93DC /* MapStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD06CCAE5FBBFC390CE8A18 /* MapStyles.swift */; };
 		0CD7650FFA5EE49636033B0A /* SatelliteRaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99A30D9B90438DDBEA274681 /* SatelliteRaster.swift */; };
@@ -110,6 +111,7 @@
 
 /* Begin PBXFileReference section */
 		D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GMotionReporter.swift; sourceTree = "<group>"; };
+		D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryReporter.swift; sourceTree = "<group>"; };
 		04C63477564D9DE7E1066725 /* AmapShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmapShare.swift; sourceTree = "<group>"; };
 		090501FEBA7A432B93BD00AB /* MapSampleReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSampleReport.swift; sourceTree = "<group>"; };
 		0E513753F4C1CA0A1F4CB5D2 /* MapFeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapFeeder.swift; sourceTree = "<group>"; };
@@ -279,6 +281,7 @@
 				C08E726101614C6B8182A8F4 /* MapReportExport.swift */,
 				DCE8FFA5884B79BE4E0AB803 /* RideTools.swift */,
 				D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */,
+				D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */,
 				FA8129C6E01A8CA670F8788D /* GRecorder.swift */,
 				1BC2CF80FD12F2945E17A76E /* GChartGeometry.swift */,
 				8172896CB64D351B240192FC /* GViews.swift */,
@@ -522,6 +525,7 @@
 				B08E726101614C6B8182A8F4 /* MapReportExport.swift in Sources */,
 				17D9D9E3946788217A8DA318 /* RideTools.swift in Sources */,
 				D110A72DC8774B38B3A61D10 /* GMotionReporter.swift in Sources */,
+				D110A72DC8774B38B3A61D20 /* TelemetryReporter.swift in Sources */,
 				0D391FA95D5E01F043EE245E /* GRecorder.swift in Sources */,
 				59FEB2BEF9324E84D48609D9 /* GChartGeometry.swift in Sources */,
 				E33462CAD1D141DC58037F9E /* GViews.swift in Sources */,

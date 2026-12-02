@@ -12,6 +12,7 @@ void resetNavState() {
   cruiseOn = false;                                     // v4.8
   trafN = 0; rerouteAt = 0; fasterAt = 0; gpsWeak = false;   // v5.0
   speedKmh = -1; speedAt = 0;
+  gpsValid = false; gpsAt = 0; gpsCourse = -1; gpsAcc = -1;   // v7.13 断开/清屏：位置一并失效
   hasCam = false;
   laneN = 0;
   ringActive = false; ringDir = "";
@@ -35,7 +36,7 @@ void handleText(const String &m) {
   if(m.startsWith("#TIME,")) {
     if(homeClock.receive(m.c_str(),millis())) {
       drawHomeClock();
-      Serial.printf("CLOCK sync time=%s date=%s\n",homeClockTime,homeClockDate);
+      LOGI("CLOCK sync time=%s date=%s",homeClockTime,homeClockDate);
     }
     return;
   }
@@ -47,13 +48,13 @@ void handleText(const String &m) {
   }
   if(m=="#TLP,1") {
     trafficLightPreviewUntil=millis()+5000;
-    Serial.println("TL LAYOUT PREVIEW placeholders-only duration=5000");
+    LOGD("TL LAYOUT PREVIEW placeholders-only duration=5000");
     return;
   }
   if (m.startsWith("#TL,") || m.startsWith("#TLS,")) {
-    Serial.printf("TL WIRE at=%lu %s\n",millis(),m.c_str());
+    LOGD("TL WIRE at=%lu %s",millis(),m.c_str());
     bool accepted=trafficLightLab.receive(m.c_str(), millis());
-    Serial.printf("TL JUNCTION RX accepted=%d source=%d count=%u left=%d straight=%d right=%d other=%d\n",
+    LOGD("TL JUNCTION RX accepted=%d source=%d count=%u left=%d straight=%d right=%d other=%d",
       accepted,trafficLightLab.source,trafficLightLab.count(millis()),trafficLightLab.phases[0].valid(millis()),
       trafficLightLab.phases[1].valid(millis()),trafficLightLab.phases[2].valid(millis()),trafficLightLab.phases[3].valid(millis()));
     return;
@@ -80,7 +81,7 @@ void handleText(const String &m) {
       }
     }
     pendingLyricsStatus = String("ML,") + (musicLyrics ? 1 : 0);
-    Serial.printf("MEDIA LYRICS enabled=%d\n", musicLyrics);
+    LOGI("MEDIA LYRICS enabled=%d", musicLyrics);
     musicDirty = true; return;
   }
   if (m == "#HM,0" || m == "#HM,1") {
@@ -111,7 +112,8 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..3，回 ACK "DIAL,n"（失败时回当前值）
+  // 表盘样式切换：#DIAL,0..6（0 经典 / 1 数字 / 2 运动 / 3 车速 / 4 罗马 / 5 奶油 / 6 黑盘），
+  // 回 ACK "DIAL,n"（失败时回当前值）
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
     if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
@@ -135,7 +137,30 @@ void handleText(const String &m) {
   if (m == "P") return;                                 // 心跳
   if (m == "C") { stopArriveFx(); progReset(); resetNavState(); drawWaiting(WAIT_READY); return; }
 
-  if (m.startsWith("#v,")) { speedKmh = m.substring(3).toInt(); speedAt = millis(); navDirty = true; return; }
+  if (m.startsWith("#v,")) {
+    speedKmh = constrain(m.substring(3).toInt(), -1, 999);
+    speedAt = speedKmh < 0 ? 0 : millis();   // v7.13 -1 = 无有效速度，时间戳也要清（否则被当成新鲜数据）
+    navDirty = true;
+    return;
+  }
+  // v7.13 GPS 遥测（App 非导航期 1Hz 推送）："#GPS,纬度e6,经度e6,航向,精度"
+  // 板子只存内存不显示；任一字段越界或数量不符则整条丢弃，不做半更新。
+  if (m.startsWith("#GPS,")) {
+    long lat = 0, lon = 0;
+    int course = -1, acc = -1;
+    if (sscanf(m.c_str(), "#GPS,%ld,%ld,%d,%d", &lat, &lon, &course, &acc) == 4
+        && lat >= -90000000L && lat <= 90000000L
+        && lon >= -180000000L && lon <= 180000000L) {
+      gpsLat = lat / 1000000.0f;
+      gpsLon = lon / 1000000.0f;
+      gpsCourse = (int16_t)constrain(course, -1, 359);
+      gpsAcc = (int16_t)constrain(acc, -1, 999);
+      gpsAt = millis();
+      gpsValid = (lat != 0 || lon != 0);
+      LOGD("GPS lat=%.6f lon=%.6f course=%d acc=%d", gpsLat, gpsLon, (int)gpsCourse, (int)gpsAcc);
+    }
+    return;
+  }
   if (m.startsWith("#k")) {
     int c1 = m.indexOf(','), c2 = m.indexOf(',', c1 + 1);
     if (c1 > 0 && c2 > c1) {
@@ -416,7 +441,7 @@ void handleMessage(const uint8_t *d, int n) {
   String m = String(buf);
   m.trim();
 #if DEBUG_SERIAL
-  Serial.println("recv: " + m);
+  LOGD("recv: %s", m.c_str());
 #endif
   handleText(m);
 }

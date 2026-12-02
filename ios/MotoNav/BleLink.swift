@@ -44,6 +44,10 @@ final class BleLink: NSObject, ObservableObject {
     @Published var isReady = false {
         didSet {
             if !isReady { resetGMotion() }
+            // v0.15 GPS 遥测：通道就绪即按 1Hz 推速度/位置；断开立刻停并清防抖基准
+            if oldValue != isReady {
+                if isReady { TelemetryReporter.shared.start() } else { TelemetryReporter.shared.stop() }
+            }
             if oldValue && !isReady { Settings.shared.deviceDisconnected(); GRecorder.shared.linkLost() }
         }
     }
@@ -297,7 +301,13 @@ final class BleLink: NSObject, ObservableObject {
 
     private func resetGMotion() {
         gMotion.reset()
-        queue.removeAll { $0.key == "#GM" }
+        // #GM / #v / #GPS 都是瞬态观测：断开时连队列和重连补发表一起清，
+        // 否则重连会先补发一条过期速度和位置（表盘闪一下旧数字）
+        queue.removeAll { $0.key == "#GM" || $0.key == "#v" || $0.key == "#GPS" }
+        for key in ["#v", "#GPS"] {
+            lastState.removeValue(forKey: key)
+        }
+        stateOrder.removeAll { $0 == "#v" || $0 == "#GPS" }
     }
 
     private func requestBuildingCapability() {
@@ -345,7 +355,7 @@ final class BleLink: NSObject, ObservableObject {
     /// 发一条文字消息（同类型只留最新）
     func send(_ msg: String) {
         if msg.hasPrefix("#TIME,"){sendClock(msg);return}
-        let oneShot = ["#GM", "#TM", "#CTL", "#PS", "#BS", "#GC", "#GQ", "#GS"]
+        let oneShot = ["#GM", "#v", "#GPS", "#TM", "#CTL", "#PS", "#BS", "#GC", "#GQ", "#GS"]
         if oneShot.contains(keyOf(msg)) { sendOnce(msg); return }
         let k = keyOf(msg)
         if msg == "C" {                                 // 清屏：状态全部忘掉（亮度、风格、方向这些设置除外）
@@ -353,7 +363,7 @@ final class BleLink: NSObject, ObservableObject {
             lastState = lastState.filter { keep.contains($0.key) }
             stateOrder = stateOrder.filter { keep.contains($0) }
             lastImg.removeAll()
-            let navigation: Set<String> = ["NAV", "RESET", "#j", "#v", "#k", "#c", "#g", "#u", "#e", "#p", "#z", "#y", "#x", "#h", "#J"]
+            let navigation: Set<String> = ["NAV", "RESET", "#j", "#v", "#k", "#c", "#g", "#u", "#e", "#p", "#z", "#y", "#x", "#h", "#J", "#GPS"]
             queue.removeAll {
                 guard let key = $0.key else { return false }
                 return key.hasPrefix("B") || key.hasPrefix("#O") || navigation.contains(key)

@@ -24,12 +24,12 @@ void renderTestRange(bool before) {
   else drawRouteRange(0,routeN-1,renderTestX,renderTestY,renderTestScale,cs,sn,600,13,9,0x3187,0xfa9c);
 }
 void runFpsSelfTest() {
-  Serial.printf("RENDER BENCH BEGIN version=%s internal=%u psram=%u\n",FW_VERSION,
+  LOGI("RENDER BENCH BEGIN version=%s internal=%u psram=%u",FW_VERSION,
       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   const int oldTheme=themeIdx;const bool oldNight=nightOn;
   uint16_t* image=gfx->getFramebuffer();
   uint16_t* ref=(uint16_t*)ps_malloc(LCD_WIDTH*LCD_HEIGHT*2);
-  if(!image || !ref || !rasterBuf){free(ref);Serial.println("RENDER BENCH FAIL no memory");return;}
+  if(!image || !ref || !rasterBuf){free(ref);LOGE("RENDER BENCH FAIL no memory");return;}
   bool passed=true;
   themeIdx=1;nightOn=false;
   rasW=rasH=1200;rasBW=75;rasMpp=2;rasX0=-1200;rasY0=1200;
@@ -50,11 +50,11 @@ void runFpsSelfTest() {
     memset(ref,0x39,LCD_WIDTH*LCD_HEIGHT*2);RM.fb=ref;parallelRows(rasterRowsBefore,20,446);
     memset(image,0x39,LCD_WIDTH*LCD_HEIGHT*2);RM.fb=image;parallelRows(rasterRows,20,446);
     bool same=memcmp(ref,image,LCD_WIDTH*LCD_HEIGHT*2)==0;passed&=same;
-    Serial.printf("RENDER PIXELS raster pose=%d exact=%d\n",pose,same);
+    LOGD("RENDER PIXELS raster pose=%d exact=%d",pose,same);
     if(pose<2)for(int mode=0;mode<2;mode++) {
       uint32_t total=0;
       for(int i=0;i<16;i++){uint32_t at=micros();parallelRows(mode?rasterRows:rasterRowsBefore,20,446);total+=micros()-at;delay(1);}
-      Serial.printf("RENDER RASTER pose=%d new=%d mean_us=%u\n",pose,mode,(unsigned)(total/16));
+      LOGD("RENDER RASTER pose=%d new=%d mean_us=%u",pose,mode,(unsigned)(total/16));
     }
   }
   for(int test=0;test<7;test++) {
@@ -67,11 +67,11 @@ void runFpsSelfTest() {
     memset(ref,0x39,LCD_WIDTH*LCD_HEIGHT*2);gfx->setFramebuffer(ref);renderTestRange(true);
     memset(image,0x39,LCD_WIDTH*LCD_HEIGHT*2);gfx->setFramebuffer(image);renderTestRange(false);
     bool same=memcmp(ref,image,LCD_WIDTH*LCD_HEIGHT*2)==0;passed&=same;
-    Serial.printf("RENDER PIXELS route case=%d style=%d points=%d exact=%d\n",test,themeIdx,routeN,same);
+    LOGD("RENDER PIXELS route case=%d style=%d points=%d exact=%d",test,themeIdx,routeN,same);
     if(test<3)for(int mode=0;mode<2;mode++) {
       uint32_t total=0;
       for(int i=0;i<8;i++){memset(image,0x39,LCD_WIDTH*LCD_HEIGHT*2);uint32_t at=micros();renderTestRange(mode==0);total+=micros()-at;delay(1);}
-      Serial.printf("RENDER ROUTE style=%d new=%d mean_us=%u\n",themeIdx,mode,(unsigned)(total/8));
+      LOGD("RENDER ROUTE style=%d new=%d mean_us=%u",themeIdx,mode,(unsigned)(total/8));
     }
   }
   renderTestRoute();
@@ -82,7 +82,7 @@ void runFpsSelfTest() {
     float before=sqrtf(dx*dx+dy*dy),after=segLen(i);
     lengths&=memcmp(&before,&after,sizeof(float))==0;
   }
-  passed&=lengths;Serial.printf("RENDER SEGMENTS exact=%d bytes=%u\n",lengths,(unsigned)sizeof(routeSegmentCache));
+  passed&=lengths;LOGD("RENDER SEGMENTS exact=%d bytes=%u",lengths,(unsigned)sizeof(routeSegmentCache));
   volatile float sink=0;
   for(int mode=0;mode<2;mode++) {
     routeSegmentCache.clear();uint32_t at=micros();
@@ -90,7 +90,7 @@ void runFpsSelfTest() {
       if(mode)sink+=segLen(i);
       else {float dx=routeX[i+1]-routeX[i],dy=routeY[i+1]-routeY[i];sink+=sqrtf(dx*dx+dy*dy);}
     }
-    Serial.printf("RENDER SEGMENTS new=%d total_us=%u sum=%d\n",mode,(unsigned)(micros()-at),(int)sink);sink=0;
+    LOGD("RENDER SEGMENTS new=%d total_us=%u sum=%d",mode,(unsigned)(micros()-at),(int)sink);sink=0;
   }
   // Temporary scheduling experiment; normal priority is restored before BLE begins.
   RM.pix2=false;RM.cx=RM.cy=0;RM.sc=.6f;RM.cs=1;RM.sn=0;
@@ -104,12 +104,12 @@ void runFpsSelfTest() {
       flushAsync();
     }
     flushWait();xSemaphoreGive(flushDone);
-    Serial.printf("RENDER PIPE style=%d mode=%d frame_us=%u\n",style,mode,(unsigned)((micros()-at)/12));
+    LOGD("RENDER PIPE style=%d mode=%d frame_us=%u",style,mode,(unsigned)((micros()-at)/12));
   }
   gfx->setFramebuffer(fbBuf[fbCur]);free(ref);
   routeN=0;routeProg=-1;routeSegmentCache.clear();themeIdx=oldTheme;nightOn=oldNight;
   rasterValid=false;rasterBackValid=false;rasW=rasH=rasBW=0;
   drawWaiting(WAIT_NOLINK);flushSync();needFlush=false;
-  Serial.printf("RENDER BENCH END exact=%d internal=%u psram=%u\n",passed,
+  LOGI("RENDER BENCH END exact=%d internal=%u psram=%u",passed,
       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }

@@ -42,7 +42,7 @@ void drawTrafficLightLab(uint32_t now) {
   }
   static uint32_t previous=0;
   if(signature!=previous) {
-    Serial.printf("TL JUNCTION DRAW layout=right-stack preview=%d count=%u L=%u S=%u R=%u inNav=%d map=%d\n",preview,trafficLightLab.count(now),
+    LOGD("TL JUNCTION DRAW layout=right-stack preview=%d count=%u L=%u S=%u R=%u inNav=%d map=%d",preview,trafficLightLab.count(now),
       trafficLightLab.phases[0].seconds(now),trafficLightLab.phases[1].seconds(now),trafficLightLab.phases[2].seconds(now),inNav,mapModeActive());
     previous=signature;
   }

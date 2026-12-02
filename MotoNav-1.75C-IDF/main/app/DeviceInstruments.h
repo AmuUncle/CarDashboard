@@ -67,7 +67,7 @@ String bootSoundCommand(String command){
       Preferences p;bool saved=false;
       if(p.begin("motonav",false)){saved=p.putUInt("soundcfg",(enabled?0x100U:0U)|unsigned(volume))==sizeof(uint32_t);p.end();}
       if(saved){bootSoundEnabled=enabled;bootSoundVolume=volume;}
-      else Serial.println("Boot sound settings not saved");
+      else LOGW("Boot sound settings not saved");
     }
     if(!enabled||!volume)bootSoundStop();
   }
@@ -108,13 +108,13 @@ void gDiagnostic(bool force=false) {
   uint8_t fifo[2]={},raw[12]={};bool ok=gRead(0x15,fifo,2);
   bool rawOk=gRead(0x35,raw,sizeof(raw));
   int16_t xyz[6]={};for(int i=0;i<6;i++)xyz[i]=int16_t(uint16_t(raw[i*2])|(uint16_t(raw[i*2+1])<<8));
-  Serial.printf("G state=%d id=%02X addr=%02X ctrl=%02X/%02X/%02X/%02X/%02X fifo=%02X:%02X wm=%d status=%02X n=%lu valid=%lu hz=%lu err=%lu ovf=%lu direct=%lu cpu_us=%lu fault=%d a=%.3f/%.3f/%.3f w=%.2f/%.2f/%.2f pose=%d raw=%d:%d/%d/%d/%d/%d/%d axis=USB_REAR_NEG_X_FACE_POS_Z\n",
+  LOGD("G state=%d id=%02X addr=%02X ctrl=%02X/%02X/%02X/%02X/%02X fifo=%02X:%02X wm=%d status=%02X n=%lu valid=%lu hz=%lu err=%lu ovf=%lu direct=%lu cpu_us=%lu fault=%d a=%.3f/%.3f/%.3f w=%.2f/%.2f/%.2f pose=%d raw=%d:%d/%d/%d/%d/%d/%d axis=USB_REAR_NEG_X_FACE_POS_Z",
     gState,gReg(0x00),gAddress,gReg(0x02),gReg(0x03),gReg(0x04),gReg(0x06),gReg(0x08),
     ok?fifo[1]:255,ok?fifo[0]:255,gReg(0x13),gReg(0x2e),
     (unsigned long)gSamples,(unsigned long)gValidSamples,(unsigned long)(gSamples-gLastSamples),(unsigned long)gErrors,
     (unsigned long)gOverflows,(unsigned long)gFallbacks,(unsigned long)gCpuUs,gLastFault,
     gRawA.x,gRawA.y,gRawA.z,gRawW.x,gRawW.y,gRawW.z,gQuiet.active?gQuiet.pose.stable:gEstimator.stable,rawOk,xyz[0],xyz[1],xyz[2],xyz[3],xyz[4],xyz[5]);
-  Serial.printf("G pose up=%.3f/%.3f/%.3f g=%.3f/%.3f quiet=%.2f motion=%d mount=%d/%d bias=%.3f/%.3f/%.3f batch=%u dt=%.6f poll_ms=%lu resets=%lu motion_rx_age_ms=%lu\n",
+  LOGD("G pose up=%.3f/%.3f/%.3f g=%.3f/%.3f quiet=%.2f motion=%d mount=%d/%d bias=%.3f/%.3f/%.3f batch=%u dt=%.6f poll_ms=%lu resets=%lu motion_rx_age_ms=%lu",
     gEstimator.up.x,gEstimator.up.y,gEstimator.up.z,gEstimator.lateral,gEstimator.longitudinal,
     gEstimator.quietSeconds,int(gCurrentMotion()),gEstimator.mount.ref,gEstimator.mount.angle,
     gEstimator.runtimeBias.x,gEstimator.runtimeBias.y,gEstimator.runtimeBias.z,gLastBatchSamples,gLastBatchDt,
@@ -268,13 +268,5 @@ void gInstrumentTick(bool active){
   if(active)gDiagnostic();
 }
 
-void gInstrumentSerialTick() {
-  static char line[5]={};static unsigned length=0;static bool discard=false;
-  for(unsigned n=0;n<16&&Serial.available();++n) {
-    char c=Serial.read();if(c=='\r')continue;
-    if(c=='\n') {
-      if(!discard&&length==3&&!memcmp(line,"#GD",3)){gDiagnosticUntil=millis()+15000;gDiagnostic(true);}
-      length=0;discard=false;
-    }else if(length<sizeof(line)-1)line[length++]=c;else discard=true;
-  }
-}
+// 串口输入已统一由 SerialConsole.h 的 serialConsoleTick() 消费（#GD 命令在那里处理），
+// 本文件不再读取 Serial，避免双消费者抢字符导致串口命令失效。

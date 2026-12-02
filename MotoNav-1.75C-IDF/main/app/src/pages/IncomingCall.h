@@ -27,7 +27,7 @@ void touchInit() {
   touchOK = touch.begin(Wire, 0x5A, IIC_SDA, IIC_SCL);
   // 1.75C 官方 BSP: swap_xy=0, mirror_x=1, mirror_y=1（CST9217 圆屏安装方向）
   if (touchOK) touch.setMirrorXY(true, true);
-  Serial.println(touchOK ? "touch ok" : "touch not found");
+  if (touchOK) LOGI("touch ok"); else LOGE("touch not found");
   if (touchOK) attachInterrupt(TP_INT, onTouchIrq, FALLING);   // v5.3
 }
 

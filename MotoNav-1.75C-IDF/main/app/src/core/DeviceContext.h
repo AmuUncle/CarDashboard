@@ -33,8 +33,9 @@ String pendingGStreamStatus;
 #include "../../DragonRadar.h"
 int bootBrand = 0;
 String pendingBootAck;
-// ===== 表盘样式：0=经典指针 1=数字极简 2=运动双环 3=车速仪表 =====
-enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3, DIAL_COUNT = 4 };
+// ===== 表盘样式：0=经典指针 1=数字极简 2=运动双环 3=车速仪表 4=罗马怀表 5=奶油阿拉伯 6=黑盘银壳 =====
+enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3,
+                   DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6, DIAL_COUNT = 7 };
 int dialStyle = DIAL_CLASSIC;
 bool dialSettingsDirty = true;
 String pendingDialAck;
@@ -126,6 +127,14 @@ bool navDirty = false;        // 导航画面需要重画
 
 int speedKmh = -1;            // 车速，-1 表示还没有
 uint32_t speedAt = 0;
+
+// ===== GPS 遥测（v7.13 App 经 BLE 推送 "#GPS,纬度,经度,航向,精度"，WGS84）=====
+// 板子暂只存内存不显示，速度仍走 #v 那条链路；位置为后续找车/方向/日出日落预留。
+float gpsLat = 0, gpsLon = 0;      // 十进制度（定点 1e6 已还原）
+int16_t gpsCourse = -1;            // 0~359 度，-1 = 未知（静止时 iOS 给 -1）
+int16_t gpsAcc = -1;               // 水平精度（米），-1 = 未知
+uint32_t gpsAt = 0;                // 最后收到时刻
+bool gpsValid = false;             // 本次连接内是否收到过有效定位
 int camLimit = 0, camDist = 0;
 bool hasCam = false;          // 前方是否有测速
 int laneN = 0;                // 车道数，0 表示不显示

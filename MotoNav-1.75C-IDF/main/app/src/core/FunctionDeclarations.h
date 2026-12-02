@@ -208,6 +208,7 @@ void handleMessage(const uint8_t *d, int n);
 void makeBleName();
 void setup();
 void idlePowerOffShutdown();
+void serialConsoleTick();                                // 串口命令行（SerialConsole.h，loop 与开机循环共用）
 void gInstrumentNotify();
 bool controlTouchGate(bool down, uint32_t now);
 void drawTrafficLightLab(uint32_t now);

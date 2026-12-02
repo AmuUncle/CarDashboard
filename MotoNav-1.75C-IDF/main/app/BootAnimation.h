@@ -172,10 +172,10 @@ inline void render(uint16_t *fb,uint32_t ms,int id) {
       }
     }
   }
-  // 等待弧：logo 正下方（326 高的图底在 y=396，弧放在 y=424 不出圆屏边界）
+  // 等待弧：logo 正下方（326 高的图底在 y=396，弧放在 y=374，会叠在图片底部暗区上）
   Painter p(fb);
-  p.arc(Size/2,424,12,0,360,3,0x2A2E33);                  // 底环（暗灰）
+  p.arc(Size/2,374,12,0,360,3,0x2A2E33);                  // 底环（暗灰）
   const float head=ms*0.45f;                              // 旋转亮弧，约 1.3s 一圈
-  p.arc(Size/2,424,12,head,head+120,3,0x38E6C1);
+  p.arc(Size/2,374,12,head,head+120,3,0x38E6C1);
 }
 } // namespace BootAnimation

@@ -50,7 +50,7 @@ bool controlPmuWrite(uint8_t reg,uint8_t value) {
   return Wire.endTransmission()==0;
 }
 void controlPowerKeyBegin() {
-  Serial.printf("PWR short-press %s\n",controlPowerKey.begin(pmuRead,controlPmuWrite)?"ready":"unavailable");
+  LOGI("PWR short-press %s",controlPowerKey.begin(pmuRead,controlPmuWrite)?"ready":"unavailable");
 }
 void controlPowerKeyTick() {
   static uint32_t lastPoll=0;
@@ -61,7 +61,7 @@ void controlPowerKeyTick() {
   deviceControls.powerShortPress();
   idlePowerOffReset(&idlePowerOffTimer,now);
   if(deviceControls.asleep)controlSleep();else controlWake();
-  Serial.printf("PWR short-press: screen %s\n",deviceControls.asleep?"off":"on");
+  LOGI("PWR short-press: screen %s",deviceControls.asleep?"off":"on");
 }
 void controlApplyTheme() {
   const bool night=deviceControls.night();

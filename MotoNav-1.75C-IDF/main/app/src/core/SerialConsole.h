@@ -1,0 +1,147 @@
+#pragma once
+// 串口命令行：'$' 前缀本地调试命令，与 BLE 的 '#' 命令互不干扰。
+// 双口设计：本项目 Serial=USJ 裸驱动（业务日志），UART0=主 console（ESP_LOG 启动日志），
+// 两个物理端口谁都可能被 monitor 接着——所以输入和响应在两口同时生效：
+//   USJ 输入：Serial.available()/read()
+//   UART0 输入：uart_driver_install 接管 RX（IDF 默认不装驱动、RX 字节没人读）
+//   响应输出：Serial.println（USJ 可见）+ ESP_LOGI（UART0 可见）
+// 由 MotoNav.ino 在 Shutdown.h 之后包含（用到 idlePowerOffShutdown 与蓝牙状态）；
+// serialConsoleTick() 在 FunctionDeclarations.h 声明，setup() 开机循环与 loop() 都可调用。
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include "driver/uart.h"
+
+#define CONSOLE_MAX 64
+char consoleBuf[CONSOLE_MAX];
+uint8_t consoleLen = 0;
+
+static bool consoleUart0Ready = false;      // UART0 RX 驱动只装一次
+// 临时诊断：每条输入路径首次收到字节时打一行（定位 monitor 该接哪个口后删除）
+static bool consoleRxSeenUsj = false, consoleRxSeenUart0 = false;
+
+// 双口输出一行：USJ 直出，UART0 走 ESP_LOGI（与启动日志同格式，monitor 里可见）
+static void consoleOut(const char *line) {
+  Serial.println(line);
+  if (consoleUart0Ready) ESP_LOGI("console", "%s", line);
+}
+static void consoleOutf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void consoleOutf(const char *fmt, ...) {
+  char line[256];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  consoleOut(line);
+}
+
+void serialConsolePrintHelp() {
+  consoleOut("$LOG,n   set level 0=err 1=warn 2=info 3=debug");
+  consoleOut("$LOG?    show level");
+  consoleOut("$REBOOT  restart");
+  consoleOut("$OFF     power off");
+  consoleOut("$BT      bluetooth status");
+  consoleOut("$STAT    heap/uptime/flush stats");
+  consoleOut("$HELP    this list");
+}
+
+void serialConsoleExec(const char *cmd) {
+  if (cmd[0] != '$') { consoleOut("ERR: commands start with $ ($HELP for list)"); return; }
+  if (!strncmp(cmd, "$LOG,", 5)) {
+    const char *p = cmd + 5;
+    if (*p >= '0' && *p <= '3' && !p[1]) {
+      logLevel = (uint8_t)(*p - '0');
+      logLevelSave(logLevel);
+      consoleOutf("LOG level=%u (%s) saved, active after reboot", logLevel,
+                  logLevel == LOG_ERROR ? "error" : logLevel == LOG_WARN ? "warn" : logLevel == LOG_INFO ? "info" : "debug");
+    } else consoleOut("ERR: use $LOG,0..3");
+    return;
+  }
+  if (!strcmp(cmd, "$LOG?")) {
+    consoleOutf("LOG level=%u (%s)", logLevel,
+                logLevel == LOG_ERROR ? "error" : logLevel == LOG_WARN ? "warn" : logLevel == LOG_INFO ? "info" : "debug");
+    return;
+  }
+  if (!strcmp(cmd, "$REBOOT")) { LOGI("reboot requested via serial"); delay(100); ESP.restart(); return; }
+  if (!strcmp(cmd, "$OFF")) { LOGI("power off requested via serial"); idlePowerOffShutdown(); return; }
+  if (!strcmp(cmd, "$BT")) {
+    consoleOutf("BT connected=%d authed=%d name=%s handle=%u connAt=%lu uptimeMs=%lu mediaEpoch=%u",
+                (int)bleConnected, (int)bleAuthed, bleName.c_str(),
+                (unsigned)bleConnHandle, (unsigned long)bleConnAt,
+                (unsigned long)(bleConnected ? millis() - bleConnAt : 0), (unsigned)mediaConnectionEpoch);
+    return;
+  }
+  if (!strcmp(cmd, "$STAT")) {
+    // 本项目 ESPClass 未暴露 heap 方法，直接用 IDF heap_caps API（与 RadarEffects/RenderSelfTest 一致）
+    consoleOutf("STAT heap=%u/%u psram=%u/%u uptime=%lu flushFrames=%lu flushAvgMs=%lu",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
+                (unsigned long)millis(), (unsigned long)flushCnt,
+                (unsigned long)(flushCnt ? flushMsAcc / flushCnt : 0));
+    return;
+  }
+  if (!strcmp(cmd, "$HELP")) { serialConsolePrintHelp(); return; }
+  consoleOut("ERR unknown command, $HELP for list");
+}
+
+// 唯一的串口输入消费者（loop 不再调用 gInstrumentSerialTick，否则字符会被它先吃掉）。
+// 交互行为对齐 HaloCore hc_loop（退格/控制字符过滤/回显/提示符）。
+static void consoleWrite2(const char *s) {
+  Serial.write(s);                                   // s 为 \0 结尾字符串
+  if (consoleUart0Ready) uart_write_bytes(UART_NUM_0, s, strlen(s));
+}
+static void consolePrompt() { consoleWrite2("> "); }
+
+static void consoleFeedChar(char c) {
+  if (c == '\n' || c == '\r') {                      // HaloCore：\n 与 \r 都视为 Enter
+    consoleBuf[consoleLen] = 0;
+    consoleWrite2("\r\n");
+    if (consoleLen == 3 && !memcmp(consoleBuf, "#GD", 3)) {
+      gDiagnosticUntil = millis() + 15000; gDiagnostic(true);   // 旧 G 仪表诊断开关，行为与原 gInstrumentSerialTick 一致
+    } else if (consoleLen) {
+      serialConsoleExec(consoleBuf);
+    }
+    consoleLen = 0;
+    consolePrompt();
+    return;
+  }
+  if (c == 0x08 || c == 0x7f) {                      // Backspace / DEL：删一格并回显擦除
+    if (consoleLen) { consoleLen--; consoleWrite2("\b \b"); }
+    return;
+  }
+  if ((uint8_t)c < 0x20) return;                     // 其余控制字符（方向键、Ctrl-*）忽略
+  Serial.write((uint8_t)c);                                          // USJ 回显（单字节，显式长度）
+  if (consoleUart0Ready) uart_write_bytes(UART_NUM_0, &c, 1);        // UART0 回显
+  if (consoleLen < CONSOLE_MAX - 1) consoleBuf[consoleLen++] = c;
+  else { consoleLen = 0; consoleOut("ERR: line too long"); consolePrompt(); }
+}
+
+void serialConsoleTick() {
+  if (!consoleUart0Ready) {
+    // 接管 UART0 主 console 的 RX：IDF 默认不装 RX 驱动，monitor 敲进来的字节没人读。
+    // TX 仍由 ESP_LOG 正常使用（走 FIFO 写），互不影响。懒加载一次即可。
+    esp_err_t uerr = ESP_OK;
+    if (!uart_is_driver_installed(UART_NUM_0)) {
+      uerr = uart_driver_install(UART_NUM_0, 1024, 0, 0, NULL, 0);
+      if (uerr == ESP_OK) uart_set_baudrate(UART_NUM_0, 115200);
+    }
+    consoleUart0Ready = true;
+    // 自证横幅：带编译时间戳。烧录重启后若 monitor 里看不到这条 → 跑的还是旧固件；
+    // 看得到但命令仍无响应 → 把这行内容发我（含 install 错误码）。
+    consoleOutf("CONSOLE init uart0rx=%s built=%s %s",
+                esp_err_to_name(uerr), __DATE__, __TIME__);
+    consolePrompt();
+  }
+  while (Serial.available()) {
+    if (!consoleRxSeenUsj) { consoleRxSeenUsj = true; consoleOutf("console: first RX via USJ(Serial) — commands work here"); }
+    consoleFeedChar((char)Serial.read());                              // USJ 输入
+  }
+  if (consoleUart0Ready) {
+    uint8_t tmp[32];
+    int n = uart_read_bytes(UART_NUM_0, tmp, sizeof(tmp), 0);          // UART0 输入（非阻塞）
+    if (n > 0 && !consoleRxSeenUart0) { consoleRxSeenUart0 = true; consoleOutf("console: first RX via UART0 — commands work here"); }
+    for (int i = 0; i < n; i++) consoleFeedChar((char)tmp[i]);
+  }
+}

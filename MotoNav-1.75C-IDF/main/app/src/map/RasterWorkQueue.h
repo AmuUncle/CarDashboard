@@ -10,7 +10,7 @@ uint32_t rasterProcessingUs=0,rasterMaxSliceUs=0,rasterQueuedAt=0;
 static void rasterCommitTiming(uint32_t started) {
   const uint32_t now=micros(),elapsed=now-started;
   rasterProcessingUs+=elapsed;if(elapsed>rasterMaxSliceUs)rasterMaxSliceUs=elapsed;
-  Serial.printf("RASTER commit type=3 id=%d theme=%d elapsed_us=%lu processing_us=%lu max_slice_us=%lu\n",
+  LOGD("RASTER commit type=3 id=%d theme=%d elapsed_us=%lu processing_us=%lu max_slice_us=%lu",
       pendingRasterId,pendingRasterTheme,(unsigned long)(now-rasterQueuedAt),
       (unsigned long)rasterProcessingUs,(unsigned long)rasterMaxSliceUs);
 }

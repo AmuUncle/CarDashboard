@@ -4,7 +4,7 @@
 // referencing those objects. Shutdown does not need to reclaim their memory.
 void idlePowerOffShutdown() {
   powerOffPending = true;
-  Serial.println("No navigation for 5 minutes: powering off");
+  LOGW("No navigation for 5 minutes: powering off");
   const bool displayReady = !flushDone ||
       xSemaphoreTake(flushDone, pdMS_TO_TICKS(3000)) == pdTRUE;
   if (displayReady) {
@@ -13,7 +13,7 @@ void idlePowerOffShutdown() {
   }
   // Check the chip ID, rather than writing to an unknown device at address 0x34.
   const int chip = pmuRead(0x03);
-  Serial.printf("Shutdown: PMIC id=%02X, on=%02X, off=%02X\n",
+  LOGI("Shutdown: PMIC id=%02X, on=%02X, off=%02X",
                 chip, pmuRead(0x20), pmuRead(0x21));
   if (chip == 0x4A) {
     const int config = pmuRead(0x10);
@@ -23,14 +23,14 @@ void idlePowerOffShutdown() {
       // Bit 1 is a separate, self-clearing RESET command; never replay it.
       Wire.write((uint8_t)((config & ~0x02) | 0x01));
       const int result = Wire.endTransmission();
-      Serial.printf("Shutdown: PMIC command result=%d\n", result);
+      LOGI("Shutdown: PMIC command result=%d", result);
       delay(1000);
     }
   }
   // If the PMIC is unavailable or external power keeps the CPU supplied, stop
   // screen/BLE/CPU activity instead of repeatedly rebooting or staying awake.
   // Normal PMIC-off wakes via PWR; this fallback can also wake via BOOT (GPIO0).
-  Serial.println("PMIC did not remove CPU power; entering deep sleep");
+  LOGW("PMIC did not remove CPU power; entering deep sleep");
   // Stop the host/controller without deleting live GATT objects. Deep sleep
   // discards RAM anyway. Keep objects valid until pending callbacks have ended.
 #if defined(CONFIG_NIMBLE_ENABLED)
@@ -56,7 +56,7 @@ void idlePowerOffShutdown() {
   if (millis() - releasedAt >= 100 && rtc_gpio_get_level(GPIO_NUM_0)) {
     esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);
   } else {
-    Serial.println("BOOT is low; leave wake disabled to avoid instant restart (use PWR to power cycle)");
+    LOGW("BOOT is low; leave wake disabled to avoid instant restart (use PWR to power cycle)");
   }
   esp_deep_sleep_start();
 }

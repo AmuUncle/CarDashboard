@@ -5,6 +5,7 @@
 #include "src/core/FirmwareConfig.h"
 #include <Arduino.h>
 #include "src/core/DeviceContext.h"
+#include "src/core/Log.h"
 #include "src/core/FunctionDeclarations.h"
 #include "src/connectivity/Bluetooth.h"
 #include "src/display/DisplayPipeline.h"
@@ -77,7 +78,7 @@ void setup() {
   makeBleName();                                       // v7.0 先算好蓝牙名（首页要显示）
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);   // 没打开串口监视器时打印不等待（v1.2 的修复）
-  Serial.printf("Reset reason=%d, sleep wake=%d\n", (int)esp_reset_reason(),
+  LOGI("Reset reason=%d, sleep wake=%d", (int)esp_reset_reason(),
                 (int)esp_sleep_get_wakeup_cause());
   Wire.begin(IIC_SDA, IIC_SCL);
   pinMode(0,INPUT_PULLUP);
@@ -96,13 +97,14 @@ void setup() {
     dialStyle = constrain(pr.getInt("dialstyle", DIAL_CLASSIC), 0, DIAL_COUNT - 1);
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
+    logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）
     uint32_t powerSettings=pr.getUInt("powersave",(600UL<<16)|120);
     deviceControls.setPower(powerSettings>>16,powerSettings&0xffff);
     pr.end();
     if (qspiMHz != 40 && qspiMHz != 60 && qspiMHz != 80) qspiMHz = 40;
   }
   gInstrumentBegin();
-  if (!gfx->begin(qspiMHz * 1000000)) Serial.println("gfx->begin() failed!");
+  if (!gfx->begin(qspiMHz * 1000000)) LOGE("gfx->begin() failed!");
   panel->setBrightness(200);
 
   iconBuf = (uint16_t *)ps_malloc(ICON_BUF_W * ICON_BUF_H * 2);   // v1.8.1 图标缓存
@@ -167,13 +169,26 @@ void setup() {
   if (animateBoot) {
     bootSoundBegin();
     uint32_t bootAt = millis();
-    const uint32_t bootDuration = BootAnimation::duration(bootBrand);
-    while (millis() - bootAt < bootDuration) {
+    // 最短 5 秒；之后继续停在开机画面直到手机校时完成（homeClock.synced()），
+    // 最长 30 秒强制进入主界面（手机一直没连上时不至于卡死在开机画面）。
+    const uint32_t bootMinMs = 5000, bootMaxMs = 30000;
+    while (true) {
+      const uint32_t up = millis() - bootAt;
+      if (up >= bootMinMs && (homeClock.synced() || up >= bootMaxMs)) break;
       bootSoundTick();
       controlBootTick();
+      serialConsoleTick();                               // 开机期间也可用串口命令
+      sendPendingAck();                                  // 认证后 0.3/1.5/4s 发"U,1"→ App 收到才发 #TIME 校时
       pumpRx();                                          // 开机期间同步处理蓝牙命令（校时等）
+      // 配对码优先：首次配对时 App 在"等待圆屏操作"输入 6 位码，
+      // 开机动画必须让位显示配对页，否则手机永远等不到码 → 30s 超时。
+      if (pairReq) { pairReq = false; pairOn = true; pairShowAt = millis(); }
+      if (pairOn && (pairDone || millis() - pairShowAt > AUTH_TIMEOUT_MS || !bleConnected)) {
+        pairOn = false; pairDone = false;
+      }
       uint32_t frameAt = millis();
-      BootAnimation::render(gfx->getFramebuffer(), frameAt - bootAt, bootBrand);
+      if (pairOn) drawPairScreen();                      // 配对中显示 6 位码
+      else BootAnimation::render(gfx->getFramebuffer(), frameAt - bootAt, bootBrand);
       flushSync();
       uint32_t spent = millis() - frameAt;
       delay(spent < 33 ? 33 - spent : 1);
@@ -187,16 +202,17 @@ void setup() {
   runFpsSelfTest();
 #endif
   const MotoNavIpcStackStatus ipc=motoNavIpcStackStatus();
-  Serial.printf("IPC stacks bytes=%lu/%lu free-min=%lu/%lu\n",
+  LOGI("IPC stacks bytes=%lu/%lu free-min=%lu/%lu",
       (unsigned long)ipc.bytes[0],(unsigned long)ipc.bytes[1],
       (unsigned long)ipc.freeMinimum[0],(unsigned long)ipc.freeMinimum[1]);
   idlePowerOffReset(&idlePowerOffTimer, millis());
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
-  Serial.println(String("MotoNav ready, firmware ") + FW_VERSION);
+  LOGI("MotoNav ready, firmware %s", FW_VERSION);
 }
 
 #include "src/power/Shutdown.h"
+#include "src/core/SerialConsole.h"
 #include "src/graphics/JunctionOverlay.h"
 
 // 主循环：接收消息、处理输入、调度页面、绘图和推屏。
@@ -204,7 +220,6 @@ void loop() {
   bootSoundTick();
   controlSessionTick();
   gStreamSessionTick();
-  gInstrumentSerialTick();
   controlBootTick();
   controlApplyTheme();
   // New phone/connection must opt in again; old Android/iOS clients are unchanged.
@@ -222,7 +237,7 @@ void loop() {
   appleMedia.tick(bleConnected && bleAuthed && hidMusicMode, bleConnHandle, mediaConnectionEpoch, millis());
   static int lastControlMask = -1;
   int controlMask = appleMedia.controlMask();
-  if (lastControlMask != controlMask) { lastControlMask = controlMask; pendingMediaStatus = String("AMC,") + controlMask; musicDirty = true; Serial.printf("MEDIA AMS controls=%d\n", controlMask); }
+  if (lastControlMask != controlMask) { lastControlMask = controlMask; pendingMediaStatus = String("AMC,") + controlMask; musicDirty = true; LOGI("MEDIA AMS controls=%d", controlMask); }
   if (appleMedia.controlAck) { musicAck = appleMedia.controlAck > 0 ? 9 : 10; appleMedia.controlAck = 0; musicAckUntil = millis() + 2500; musicDirty = true; }
   if (appleMedia.changed) {
     appleMedia.changed = false; musicDirty = true;
@@ -263,6 +278,7 @@ void loop() {
 
   // 2. 取出队列里的所有消息逐条处理（pumpRx，开机动画期间也在用）
   pumpRx();
+  serialConsoleTick();                                   // 串口命令行（$LOG/$REBOOT/$OFF/$BT/$STAT/$HELP）
 
   pollRasterWork();
   updateStats();
@@ -391,7 +407,7 @@ void loop() {
     else if(inNav)navDirty=true;
     else drawWaiting(conn ? WAIT_READY : WAIT_NOLINK);
   }
-  if(lightShown!=showLight)Serial.printf("TL OVERLAY visible=%d inNav=%d at=%lu valid=%d conn=%d page=%d sliding=%d pair=%d call=%d fx=%d stale=%d\n",
+  if(lightShown!=showLight)LOGI("TL OVERLAY visible=%d inNav=%d at=%lu valid=%d conn=%d page=%d sliding=%d pair=%d call=%d fx=%d stale=%d",
     showLight,inNav,lightNow,trafficLightLab.valid(lightNow),conn,page,sliding,pairOn,callOn,fxOn,staleShown);
   lightShown=showLight;
 
