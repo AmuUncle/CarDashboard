@@ -146,7 +146,8 @@ void renderPage(int p, int detail) {
   int keepDetail = wxDetail;
   bool ks = sliding;
   page = p; sliding = false;
-  if (p == 3) drawGInstrument();
+  if (p == 4) drawDialSettings();
+  else if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
   else if (p == 1) { wxDetail = detail; drawWeather(); }
   else if (inNav) drawNavFrame();
@@ -255,7 +256,9 @@ void slideCommit() {
   pageAt = millis();
   memcpy(gfx->getFramebuffer(), slideNew, BYTES);
   needFlush = true; frameIsMap = false;
-  if (page == 3) {
+  if (page == 4) {
+    onWaitScreen = false; dialSettingsDirty = false;
+  } else if (page == 3) {
     onWaitScreen = false;
   } else if (page == 2) {
     onWaitScreen = false; musicDirty = true; pendingEvt = "T,M,Q";
@@ -273,7 +276,8 @@ void slideCommit() {
 void slideCancel() {
   sliding = false; dragging = false;
   renderPage(page, wxDetail);
-  if (page == 3) onWaitScreen = false;
+  if (page == 4) onWaitScreen = false;
+  else if (page == 3) onWaitScreen = false;
   else if (page == 2) musicDirty = true;
   else if (page == 1) wxDirty = false;
   else if (inNav) navDirty = true;

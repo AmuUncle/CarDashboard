@@ -25,11 +25,9 @@ void drawBattery(int x0, int y0, bool backing = false) {
   gfx->print(String(batPct));
 }
 
+// 顶部连接指示：已完全移除（原断开图标 + 底垫会在表盘顶部留下黑色块）。
+// 保留空函数，调用点不用改。
 void drawStatus() {
-  gfx->fillRect(CX - 9, 21, 9 + 14 + 24 + 2 + 5 + 18 + 4, 19, C_BLACK);   // v7.2 先擦掉旧的（只重画状态栏时用）
-  aaDisc(CX, 30, 7, bleConnected ? C_GREEN : C_GREY);
-  drawBattery(CX + 14, 24);                               // v6.8 电量（蓝牙小圆点右边）
-  needFlush = true;
 }
 
 // ================= 车速和限速牌 =================

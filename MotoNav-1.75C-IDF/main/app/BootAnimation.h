@@ -1,14 +1,16 @@
 #pragma once
-// Shared by both boards. Draws only into the existing 466 x 466 canvas.
-// Stable brand IDs are also used by BootBrand.kt. No heap allocation or external files at runtime.
+// Car dashboard boot screen: a centered logo on black for 10 seconds.
+// Draws only into the existing 466 x 466 canvas; no heap allocation or files at runtime.
+// Brand IDs are kept for protocol/NVS compatibility, but the old bike animation is unused.
 #include <stdint.h>
 #include <math.h>
 #include <string.h>
 #include "resources/BrandLogos.h"
+#include "resources/CarBootLogo.h"
 
 namespace BootAnimation {
 static const int Size = 466;
-static const uint32_t Duration = 1900;
+static const uint32_t Duration = 5000;
 struct Brand { const char *name; uint32_t color; };
 static const Brand Brands[] = {
   {"MOTONAV",0x38E6C1}, {"HONDA",0xFF354D}, {"YAMAHA",0x5688FF},
@@ -154,33 +156,26 @@ inline void drawBadge(Painter &p,int id,float gain,uint32_t ms) {
 }
 
 inline void render(uint16_t *fb,uint32_t ms,int id) {
+  // 车图静止显示，正下方一个旋转等待弧提示"正在启动/连接"；整帧重画保持简单。
   if(!fb) return;
   memset(fb,0,Size*Size*sizeof(uint16_t));
-  id=valid(id);
-  if(id==Off) return;
-  Painter p(fb);
-  uint32_t color=Brands[id].color;
-  float intro=ease(ms/420.f), fade=1-ease((ms-1670.f)/230.f);
-  float gain=intro*fade;
-  float progress=ease(ms/1300.f);
-  // Instrument bezel, moving sweep and sparse index marks.
-  p.arc(233,233,211,-90,270,1,0x32414E,gain*.7f);
-  p.arc(233,233,211,-90,-90+360*progress,3,color,gain*.85f);
-  float head=-90+360*progress;
-  p.arc(233,233,203,head-22,head,2,0xF3FAFF,gain*.8f);
-  for(int a=0;a<360;a+=15) {
-    float r=a*.01745329252f;
-    float inner=(a%45==0)?191:196;
-    p.line(233+cosf(r)*inner,233+sinf(r)*inner,
-           233+cosf(r)*199,233+sinf(r)*199,1,0x667583,gain*.65f);
+  const int x0=(Size-CarBootLogo::W)/2, y0=(Size-CarBootLogo::H)/2;
+  if(x0>=0 && y0>=0 && x0+CarBootLogo::W<=Size && y0+CarBootLogo::H<=Size) {
+    uint16_t *dst=fb+y0*Size+x0;
+    int col=0;
+    for(uint32_t i=0;i<CarBootLogo::pairs;++i) {
+      const uint16_t count=CarBootLogo::data[i*2];
+      const uint16_t color=CarBootLogo::data[i*2+1];
+      for(uint16_t j=0;j<count;++j) {
+        *dst++=color;
+        if(++col==CarBootLogo::W) { col=0; dst+=Size-CarBootLogo::W; }
+      }
+    }
   }
-  p.text("MOTONAV",89,1,0x92A4B4,gain,4);
-  float bike=ease((ms-120.f)/500.f)*fade;
-  drawBadge(p,id,bike,ms);
-  float title=ease((ms-320.f)/500.f)*fade;
-  int scale=strlen(Brands[id].name)>12?4:strlen(Brands[id].name)>8?5:6;
-  p.text(Brands[id].name,263+(int)((1-title)*9),scale,0xEFF7FC,title,scale);
-  p.line(205,324,261,324,2,color,title);
-  p.text("RIDE YOUR WAY",348,1,0x8D9BA7,title,3);
+  // 等待弧：logo 正下方（326 高的图底在 y=396，弧放在 y=424 不出圆屏边界）
+  Painter p(fb);
+  p.arc(Size/2,424,12,0,360,3,0x2A2E33);                  // 底环（暗灰）
+  const float head=ms*0.45f;                              // 旋转亮弧，约 1.3s 一圈
+  p.arc(Size/2,424,12,head,head+120,3,0x38E6C1);
 }
 } // namespace BootAnimation

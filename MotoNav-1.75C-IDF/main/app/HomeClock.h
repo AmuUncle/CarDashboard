@@ -7,7 +7,7 @@
 // Advancing on every loop handles millis() rollover without needing an RTC.
 class HomeClock {
 public:
-  struct Reading { int year,month,day,hour,minute; };
+  struct Reading { int year,month,day,hour,minute,second,millisecond; };
   bool synced() const { return valid; }
   void tick(uint32_t now) {
     if(!valid)return;
@@ -44,6 +44,8 @@ public:
     tick(now);if(!valid)return false;
     int64_t seconds=localMillis/1000;
     out.hour=static_cast<int>((seconds/3600)%24);out.minute=static_cast<int>((seconds/60)%60);
+    out.second=static_cast<int>(seconds%60);
+    out.millisecond=static_cast<int>(localMillis%1000);
     int days=static_cast<int>(seconds/86400);
     out.year=1970;
     for(;;){int n=leap(out.year)?366:365;if(days<n)break;days-=n;++out.year;}

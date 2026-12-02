@@ -37,6 +37,10 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)pendingBootAck.c_str(), pendingBootAck.length());
     txChar->notify(); pendingBootAck = "";
   }
+  if (pendingDialAck.length()) {
+    txChar->setValue((uint8_t *)pendingDialAck.c_str(), pendingDialAck.length());
+    txChar->notify(); pendingDialAck = "";
+  }
   if (pendingBuildingCapability) {
     txChar->setValue((uint8_t *)"CAP,BLD,1", 9); txChar->notify();
     txChar->setValue((uint8_t *)"CAP,CTL,1",9);txChar->notify();

@@ -33,6 +33,11 @@ String pendingGStreamStatus;
 #include "../../DragonRadar.h"
 int bootBrand = 0;
 String pendingBootAck;
+// ===== 表盘样式：0=经典指针 1=数字极简 2=运动双环 3=车速仪表 =====
+enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3, DIAL_COUNT = 4 };
+int dialStyle = DIAL_CLASSIC;
+bool dialSettingsDirty = true;
+String pendingDialAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式

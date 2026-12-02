@@ -111,6 +111,13 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
+  // 表盘样式切换：#DIAL,0..3，回 ACK "DIAL,n"（失败时回当前值）
+  if (m.startsWith("#DIAL,")) {
+    const int id = m.substring(6).toInt();
+    if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
+    pendingDialAck = "DIAL," + String(dialStyle);
+    return;
+  }
   if (m == "#AMS?") { appleMedia.resend(); return; }
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
   if (m.startsWith("#ZACK,")) {

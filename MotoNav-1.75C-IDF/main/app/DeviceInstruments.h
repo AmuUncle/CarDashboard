@@ -125,7 +125,8 @@ void gInstrumentBegin(){
   Preferences p;p.begin("motonav",true);
   GInstrument::Mount mount;
   // A new key invalidates old unverified PCB mappings without rewriting historical records.
-  if(p.getBytesLength("gmount2")==sizeof(mount))p.getBytes("gmount2",&mount,sizeof(mount));p.end();
+  if(p.getBytesLength("gmount2")==sizeof(mount))p.getBytes("gmount2",&mount,sizeof(mount));
+  p.end();
   if(mount.valid&&mount.ref>=0&&mount.ref<=2&&mount.angle>=0&&mount.angle<=359&&
      fabsf(GInstrument::norm(mount.forward)-1)<0.01f&&GInstrument::norm(mount.bias)<15){
     gEstimator.mount=mount;gState=1;

@@ -44,6 +44,34 @@
 #include "src/connectivity/DeviceName.h"
 #include "src/diagnostics/RenderBenchmarks.h"
 
+// 取出蓝牙接收队列里的消息逐条处理（最多 30 条，避免卡住画面）。
+// 主循环和开机动画循环共用：开机期间手机连上后发来的校时等命令立即生效。
+void pumpRx() {
+  static RxMsg local;
+  for (int i = 0; i < 30; i++) {
+    bool got = false;
+    portENTER_CRITICAL(&mux);
+    if (rxTail != rxHead) {
+      local.len = rxq[rxTail].len;
+      local.receivedAt=rxq[rxTail].receivedAt;local.epoch=rxq[rxTail].epoch;local.authenticated=rxq[rxTail].authenticated;
+      memcpy(local.data, rxq[rxTail].data, local.len);
+      rxTail = (rxTail + 1) % RXQ_SLOTS;
+      got = true;
+    }
+    portEXIT_CRITICAL(&mux);
+    if (!got) break;
+    if(local.len>=4&&!memcmp(local.data,"#GM,",4)) {
+      if(local.len==5) {
+        char command[6];memcpy(command,local.data,5);command[5]=0;
+        gMotion.receiveQueued(command,local.receivedAt,local.authenticated,local.epoch,
+          millis(),bleConnected&&bleAuthed,mediaConnectionEpoch);
+      }
+      continue;
+    }
+    handleMessage(local.data, local.len);
+  }
+}
+
 // 初始化：硬件、画布、持久化设置及蓝牙服务。
 void setup() {
   makeBleName();                                       // v7.0 先算好蓝牙名（首页要显示）
@@ -65,6 +93,7 @@ void setup() {
     screenRot = pr.getInt("rot", 0) & 3;                            // v6.2 圆屏方向
     setScreenDeg(pr.getInt("rotd", screenRot * 90), false);         // v6.4 任意角度
     bootBrand = BootAnimation::valid(pr.getInt("bootbrand", 0));
+    dialStyle = constrain(pr.getInt("dialstyle", DIAL_CLASSIC), 0, DIAL_COUNT - 1);
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     uint32_t powerSettings=pr.getUInt("powersave",(600UL<<16)|120);
@@ -93,27 +122,9 @@ void setup() {
   helperInit();                                                     // v5.7 另一个核心帮忙画底图
 
   const bool animateBoot=bootBrand != BootAnimation::Off && gfx->getFramebuffer();
-  if (animateBoot) {
-    bootSoundBegin();
-    uint32_t bootAt = millis();
-    const uint32_t bootDuration = BootAnimation::duration(bootBrand);
-    while (millis() - bootAt < bootDuration) {
-      bootSoundTick();
-      controlBootTick();
-      uint32_t frameAt = millis();
-      BootAnimation::render(gfx->getFramebuffer(), frameAt - bootAt, bootBrand);
-      flushSync();
-      uint32_t spent = millis() - frameAt;
-      delay(spent < 33 ? 33 - spent : 1);
-    }
-  }
-  drawWaiting(WAIT_NOLINK);
-  flushSync();
-  needFlush = false;
 
-#if FPS_SELFTEST
-  runFpsSelfTest();
-#endif
+  // BLE 先于开机画面启动：蓝牙栈在独立任务里运行，开机动画期间手机就能连接、
+  // 配对并发送校时等命令（开机循环里的 pumpRx 消化命令队列），不再串行等待。
   BLEDevice::init(bleName);                    // v7.0 名字带地址后 4 位；名字放不进广播包时库会自动放到扫描应答里
   BLEDevice::setMTU(517);     // 允许手机协商大数据包，用来传文字图片
 #if defined(CONFIG_NIMBLE_ENABLED)
@@ -152,6 +163,29 @@ void setup() {
   adv->setAppearance(GENERIC_HID);
   adv->setScanResponse(true);
   BLEDevice::startAdvertising();
+
+  if (animateBoot) {
+    bootSoundBegin();
+    uint32_t bootAt = millis();
+    const uint32_t bootDuration = BootAnimation::duration(bootBrand);
+    while (millis() - bootAt < bootDuration) {
+      bootSoundTick();
+      controlBootTick();
+      pumpRx();                                          // 开机期间同步处理蓝牙命令（校时等）
+      uint32_t frameAt = millis();
+      BootAnimation::render(gfx->getFramebuffer(), frameAt - bootAt, bootBrand);
+      flushSync();
+      uint32_t spent = millis() - frameAt;
+      delay(spent < 33 ? 33 - spent : 1);
+    }
+  }
+  drawWaiting(WAIT_NOLINK);
+  flushSync();
+  needFlush = false;
+
+#if FPS_SELFTEST
+  runFpsSelfTest();
+#endif
   const MotoNavIpcStackStatus ipc=motoNavIpcStackStatus();
   Serial.printf("IPC stacks bytes=%lu/%lu free-min=%lu/%lu\n",
       (unsigned long)ipc.bytes[0],(unsigned long)ipc.bytes[1],
@@ -227,30 +261,8 @@ void loop() {
     }
   }
 
-  // 2. 取出队列里的所有消息逐条处理（最多 30 条，避免卡住画面）
-  static RxMsg local;
-  for (int i = 0; i < 30; i++) {
-    bool got = false;
-    portENTER_CRITICAL(&mux);
-    if (rxTail != rxHead) {
-      local.len = rxq[rxTail].len;
-      local.receivedAt=rxq[rxTail].receivedAt;local.epoch=rxq[rxTail].epoch;local.authenticated=rxq[rxTail].authenticated;
-      memcpy(local.data, rxq[rxTail].data, local.len);
-      rxTail = (rxTail + 1) % RXQ_SLOTS;
-      got = true;
-    }
-    portEXIT_CRITICAL(&mux);
-    if (!got) break;
-    if(local.len>=4&&!memcmp(local.data,"#GM,",4)) {
-      if(local.len==5) {
-        char command[6];memcpy(command,local.data,5);command[5]=0;
-        gMotion.receiveQueued(command,local.receivedAt,local.authenticated,local.epoch,
-          millis(),bleConnected&&bleAuthed,mediaConnectionEpoch);
-      }
-      continue;
-    }
-    handleMessage(local.data, local.len);
-  }
+  // 2. 取出队列里的所有消息逐条处理（pumpRx，开机动画期间也在用）
+  pumpRx();
 
   pollRasterWork();
   updateStats();

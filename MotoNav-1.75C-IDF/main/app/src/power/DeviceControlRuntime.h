@@ -124,11 +124,17 @@ void controlSendStatus() {
 void controlDrawLock() {
   const bool feedback=controlFeedbackUntil && int32_t(controlFeedbackUntil-millis())>0;
   if(!needFlush && !feedback)return;
-  // v7.12.10-pages.175c.9：锁定徽标移到左上 CX-44，与蓝牙点、电池和百分比让出间距；
-  // 先擦后画——锁定时画徽标，解锁时仅擦除，整屏重绘即使被跳过也不留残影。
-  // 状态栏局部刷新的擦除矩形（CX-9 起）在徽标右侧，不会再误擦锁图标。
-  TouchLockBadge::erase(CX);
-  if(deviceControls.locked) TouchLockBadge::draw(CX);
+  // 锁定徽标：锁定时每帧叠画（页面每帧全清重绘会把徽标冲掉，必须跟着重画）；
+  // 解锁时只在"锁定→解锁"切换的那一帧擦一次残留，之后什么都不画——
+  // 旧的"每帧无条件擦除矩形"会在所有表盘顶部每帧挖出一个 19x22 的黑块。
+  static bool badgeOnScreen=false;
+  if(deviceControls.locked) {
+    TouchLockBadge::draw(CX);
+    badgeOnScreen=true;
+  } else if(badgeOnScreen) {
+    TouchLockBadge::erase(CX);
+    badgeOnScreen=false;
+  }
   needFlush=true;
   if(feedback) {
     gfx->fillRoundRect(CX-100,46,200,28,6,C_BLACK);

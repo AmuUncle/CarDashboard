@@ -1,20 +1,31 @@
 #pragma once
-// 首页骑手动画和等待画面。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
+#include <math.h>
+// 首页汽车拟物表盘和等待画面。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
 // ================= 整屏画面 =================
 
 #define WAIT_READY  0
 #define WAIT_NOLINK 1
 #define WAIT_LOST   2
 
+// 466x466 圆屏中心（CX 已在 DeviceContext.h 中定义为 233；这里补一个本地 y，避免依赖其他页面的宏）
+static const int CY = 233;
+
 // ================= v4.6 首页像素骑手（代替 v3.6 的猫猫） =================
 // 原创的像素女骑手 + 小摩托：连上手机时围巾和马尾随风飘、偶尔眨眼、每隔几秒挥挥手；
 // 没连上时摩托车灯熄灭、她闭眼打瞌睡，头上飘 z
 // v4.6 首页像素骑手（原创角色）：40×26，每格放大 RIDER_S 倍；由 rider2.py 生成
 #include "../../resources/RiderSprites.h"
+#include "../../resources/BrandMark.h"
 #include "../../HomeClock.h"
 HomeClock homeClock;
 char homeClockTime[6]={};
 char homeClockDate[11]={};
+// 表盘模块会引用 homeClockDate / speedKmh 等，必须在这些全局变量之后包含。
+#include "dials/DialCommon.h"
+#include "dials/DialClassic.h"
+#include "dials/DialDigital.h"
+#include "dials/DialSport.h"
+#include "dials/DialSpeed.h"
 uint16_t riderColor(char ch) {
   switch (ch) {
     case 'K': return 0x18C6;
@@ -73,8 +84,9 @@ void drawRider(int f, int zph) {
   }
 }
 
-// 每 0.1 秒检查一次，样子变了才重画（函数名沿用 v3.6）
+// 汽车待机表盘取代了像素骑手；保留函数以兼容现有调用点，不再绘制。
 void animateCat() {
+#if 0  // 旧骑手动画，汽车表盘不再使用
   if (!onWaitScreen || sliding) return;
   static unsigned long last = 0;
   unsigned long now = millis();
@@ -97,6 +109,7 @@ void animateCat() {
   riderPrevF = f; riderPrevZ = zph;
   drawRider(f, zph);
   needFlush = true;
+#endif
 }
 
 #include "../../FixedPageLayout.h"
@@ -110,22 +123,52 @@ unsigned long pageAt = 0;
 // 具体画法在 FixedPageLayout::drawPageDots（G 仪表页复用同一份逻辑）。
 void drawPageDots() { FixedPageLayout::drawPageDots(page, wxDetail, inNav); }
 
-// Update just the clock rectangle once its displayed minute/date changes.
+// ===== 表盘样式切换：状态保存、循环、设置页 =====
+#include "dials/DialSettings.h"
+void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
+void dialStyleSave() {
+  Preferences pr;
+  if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.end(); }
+}
+void dialStyleSet(int id) {
+  if (id < 0 || id >= DIAL_COUNT) return;
+  dialStyle = id;
+  dialStyleSave();
+  if (page == 4) { DialSettings::draw(); }
+  else if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
+}
+void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
+
+// 表盘设置页（page == 4）；由 PageNavigation::renderPage 调用。
+void drawDialSettings() { DialSettings::draw(); }
+void dialSettingsTap(int x, int y) {
+  float dx = x - CX, dy = y - CY;               // 和 G 仪表页一样做屏幕旋转校正
+  touchVectorToCanvas(dx, dy);
+  DialSettings::tap(lroundf(CX + dx), lroundf(CY + dy));
+}
+
 void drawHomeClock(bool force=false) {
   if(deviceControls.asleep)return;
   if(!onWaitScreen||sliding||page!=0||inNav)return;
-  static int64_t drawnMinute=-2;
   const uint32_t now=millis();
-  const int64_t minute=homeClock.minuteKey(now);
-  if(!force&&minute==drawnMinute)return;
-  char time[6],date[11];
-  const bool valid=homeClock.format(now,time,date);
-  drawnMinute=minute;
-  if(!force&&strcmp(time,homeClockTime)==0&&strcmp(date,homeClockDate)==0)return;
-  memcpy(homeClockTime,time,sizeof(time));memcpy(homeClockDate,date,sizeof(date));
-  gfx->fillRect(CX-155,204,310,106,C_BLACK);
-  printCentered(time,CX,210,8,valid?C_WHITE:C_GREY);
-  printCentered(date,CX,290,2,C_GREY);
+  static uint32_t lastDraw=0;
+  if(!force&&(uint32_t)(now-lastDraw)<16)return;   // ~60fps 扫秒
+  lastDraw=now;
+
+  homeClock.format(now,homeClockTime,homeClockDate);   // CLOCK 同步日志仍用这两个字符串
+  HomeClock::Reading t;
+  const bool valid=homeClock.read(now,t);
+  const int hour=valid?t.hour:12, minute=valid?t.minute:0;
+  const float second=valid?(t.second+t.millisecond/1000.f):0.f;
+
+  switch (dialStyle) {
+    case DIAL_DIGITAL: DialDigital::draw(valid,hour,minute,second); break;
+    case DIAL_SPORT:   DialSport::draw(valid,hour,minute,second);   break;
+    case DIAL_SPEED:   DialSpeed::draw(valid,hour,minute,second);   break;
+    default:           DialClassic::draw(valid,hour,minute,second); break;
+  }
+  // 连接状态已合并到顶部 drawStatus()：连上不显示，未连显示断开图标。
+  drawStatus();
   needFlush=true;
 }
 
@@ -133,26 +176,12 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
+  if (page == 4) { onWaitScreen = false; return; }   // 表盘设置页
   if (page == 3) { onWaitScreen = false; return; }
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画
   gfx->fillScreen(C_BLACK);
-  onWaitScreen = true; waitSt = st;          // v3.6 首页猫猫 → v4.6 像素骑手
-  riderPrevF = -1; riderPrevZ = -2;
-  catForce = true;
-  animateCat();
+  onWaitScreen = true; waitSt = st;          // 汽车拟物表盘；连接状态由 drawHomeClock 绘制
   drawHomeClock(true);
-  if (st == WAIT_READY) {
-    printCentered("ready", CX, 324, 2, C_GREEN);
-  } else if (st == WAIT_NOLINK) {
-    printCentered("no link", CX, 324, 2, C_GREY);
-  } else {
-    drawRedRing();
-    printCentered("LINK LOST", CX, 324, 2, C_RED);
-  }
-  printCentered(bleName, CX, 356, 2, C_GREY);                          // v7.0 这块圆屏的蓝牙名
-  printCentered(String("fw ") + FW_VERSION + "  " + String(qspiMHz) + "MHz", CX, 386, 1, C_GREY);
-  drawStatus();
-  drawPageDots();
   needFlush = true;
 }
