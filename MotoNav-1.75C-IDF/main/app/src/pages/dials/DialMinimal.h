@@ -59,7 +59,7 @@ inline void draw(bool valid, int hour, int minute, float second) {              
   const float majDeg[4] = {0.f, 90.f, 180.f, 270.f};                                                                // 与 MAJ 一一对应的角度：12 点=0°、3 点=90°、6 点=180°、9 点=270°
   for (int k = 0; k < 4; ++k) {                                                                                     // 逐个绘制四个主数字
     float x, y; DialCommon::point(majDeg[k], R - 42.f, x, y);                                                       // 数字中心：该方位半径 233-42=191px（向盘心内缩 42px，给第 1 层刻度条留出重叠空间）；x,y 为输出
-    label(MAJ[k], x, y, 3, PAL_INK);                                                                                // 字号 3：每字符 18×24px（"12" 两位共 36px 宽），白色，以 (x,y) 为视觉中心
+    label(MAJ[k], x, y, 4, PAL_INK);                                                                                // 字号 3：每字符 18×24px（"12" 两位共 36px 宽），白色，以 (x,y) 为视觉中心
   }
 
   // ---- 【第 2.5 层】时间未校准占位符 ----
