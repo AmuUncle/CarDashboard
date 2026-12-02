@@ -1,13 +1,15 @@
 #pragma once
-// 表盘设置页：七款缩略图列表，点按即选中并立即生效（静默，无提示文字）。
+// 表盘设置页：十款缩略图单列列表，点按即选中并立即生效（静默，无提示文字）。
+// 10 行版式：行高压缩到 38、缩略图半径 16、名字字号 1（7→10 款时重排）。
 void dialStyleSet(int id);   // 由 HomePage.h 实现
 namespace DialSettings {
-static const int ROW_TOP = 62;
-static const int ROW_H = 52;
-static const int MINI_X = 112;
-static const float MINI_R = 22.f;
+static const int ROW_TOP = 56;
+static const int ROW_H = 38;
+static const int MINI_X = 118;
+static const float MINI_R = 16.f;
 static const char *NAMES[DIAL_COUNT] = {"CLASSIC", "DIGITAL", "SPORT", "SPEED",
-                                        "ROMAN", "CREAM", "BLACK"};
+                                        "ROMAN", "CREAM", "BLACK",
+                                        "SIMPLE", "ORANGE", "GREEN"};
 
 inline void drawMini(int id, int cx, int cy) {
   switch (id) {
@@ -18,26 +20,28 @@ inline void drawMini(int id, int cx, int cy) {
     case DIAL_ROMAN:   DialRoman::mini(cx, cy, MINI_R); break;
     case DIAL_ARABIC:  DialArabic::mini(cx, cy, MINI_R); break;
     case DIAL_BLACK:   DialBlack::mini(cx, cy, MINI_R); break;
+    case DIAL_MINIMAL: DialMinimal::mini(cx, cy, MINI_R); break;
+    case DIAL_BIGORANGE: DialBigOrange::mini(cx, cy, MINI_R); break;
+    case DIAL_BIGGREEN:  DialBigGreen::mini(cx, cy, MINI_R); break;
   }
 }
 
 inline void draw() {
   gfx->fillScreen(C_BLACK);
-  printCentered("DIAL STYLE", CX, 38, 2, C_WHITE);
+  printCentered("DIAL STYLE", CX, 30, 2, C_WHITE);
   for (int i = 0; i < DIAL_COUNT; ++i) {
     const int top = ROW_TOP + i * ROW_H;
     const int cy = top + ROW_H / 2;
     const bool selected = (i == dialStyle);
     if (selected) {
-      gfx->drawRect(48, top + 3, 338, ROW_H - 8, C_WHITE);
-      gfx->drawRect(49, top + 4, 336, ROW_H - 10, 0x2187);
+      gfx->drawRect(82, top + 1, 272, ROW_H - 4, C_WHITE);
+      gfx->drawRect(83, top + 2, 270, ROW_H - 6, 0x2187);
     }
     drawMini(i, MINI_X, cy);
-    printCentered(NAMES[i], 200, cy - 8, 2, selected ? C_WHITE : 0x9536);
-    if (selected) printCentered("SELECTED", 200, cy + 12, 1, 0x1B6D);
-    gfx->drawFastHLine(60, top + ROW_H - 5, 314, 0x10C4);
+    printCentered(NAMES[i], 240, cy - 5, 1, selected ? C_WHITE : 0x9536);
+    gfx->drawFastHLine(92, top + ROW_H - 3, 250, 0x10C4);
   }
-  printCentered("TAP TO SELECT", CX, 440, 1, C_GREY);   // 7 行列表到 y=426，提示下移到 440
+  printCentered("TAP TO SELECT", CX, 446, 1, C_GREY);   // 10 行到 y=436
   FixedPageLayout::drawPageDots(page, wxDetail, inNav);   // 右侧竖向分页点，标出当前在设置页
   needFlush = true;
 }

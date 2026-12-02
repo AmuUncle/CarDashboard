@@ -112,8 +112,8 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..6（0 经典 / 1 数字 / 2 运动 / 3 车速 / 4 罗马 / 5 奶油 / 6 黑盘），
-  // 回 ACK "DIAL,n"（失败时回当前值）
+  // 表盘样式切换：#DIAL,0..9（0 经典 / 1 数字 / 2 运动 / 3 车速 / 4 罗马 / 5 奶油 / 6 黑盘
+  // / 7 极简黑盘 / 8 橙扇大数字 / 9 绿大数字），回 ACK "DIAL,n"（失败时回当前值）
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
     if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);

@@ -35,7 +35,8 @@ int bootBrand = 0;
 String pendingBootAck;
 // ===== 表盘样式：0=经典指针 1=数字极简 2=运动双环 3=车速仪表 4=罗马怀表 5=奶油阿拉伯 6=黑盘银壳 =====
 enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3,
-                   DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6, DIAL_COUNT = 7 };
+                   DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6,
+                   DIAL_MINIMAL = 7, DIAL_BIGORANGE = 8, DIAL_BIGGREEN = 9, DIAL_COUNT = 10 };
 int dialStyle = DIAL_CLASSIC;
 bool dialSettingsDirty = true;
 String pendingDialAck;

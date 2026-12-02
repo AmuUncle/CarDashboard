@@ -31,6 +31,10 @@ char homeClockDate[11]={};
 #include "dials/DialRoman.h"
 #include "dials/DialArabic.h"
 #include "dials/DialBlack.h"
+// 独立绘制三款（极简黑盘/橙扇大数字/绿大数字）：各自自包含，只依赖 DialCommon/DialClassic 工具。
+#include "dials/DialMinimal.h"
+#include "dials/DialBigOrange.h"
+#include "dials/DialBigGreen.h"
 uint16_t riderColor(char ch) {
   switch (ch) {
     case 'K': return 0x18C6;
@@ -173,6 +177,9 @@ void drawHomeClock(bool force=false) {
     case DIAL_ROMAN:   DialRoman::draw(valid,hour,minute,second);   break;
     case DIAL_ARABIC:  DialArabic::draw(valid,hour,minute,second);  break;
     case DIAL_BLACK:   DialBlack::draw(valid,hour,minute,second);   break;
+    case DIAL_MINIMAL: DialMinimal::draw(valid,hour,minute,second); break;
+    case DIAL_BIGORANGE: DialBigOrange::draw(valid,hour,minute,second); break;
+    case DIAL_BIGGREEN:  DialBigGreen::draw(valid,hour,minute,second);  break;
     default:           DialClassic::draw(valid,hour,minute,second); break;
   }
   // 连接状态已合并到顶部 drawStatus()：连上不显示，未连显示断开图标。

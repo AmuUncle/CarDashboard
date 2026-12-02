@@ -14,4 +14,5 @@
 | T-006 | 12-02 | 建立开发流程规范与文档体系 | B | DEV-WORKFLOW.md | 已完成 | 用户确认 |
 | T-007 | 12-02 | 全局串口日志模块（四级日志+NVS 持久化）与串口命令（$LOG/$REBOOT/$OFF/$BT/$STAT/$HELP） | A | docs/plans/PLAN-009-serial-log-console.md | 待验收 | 实施完成；串口输入口待用户环境确认后关闭 |
 | T-008 | 12-02 | 参考 electric-pocket-watch 扩充 3 款指针表盘（罗马/阿拉伯/黑盘，4→7 款） | A | docs/plans/PLAN-010-pocket-watch-dials.md | 已完成 | 12-02 15:46 用户验收通过（7 款均可） |
-| T-009 | 12-02 | App 定时推送 GPS 速度 + 位置，板子接收（防抖 + 心跳 + 锁屏可用），款3/4/5/6 显示速度 | A | docs/plans/PLAN-011-gps-telemetry.md | 待验收 | 实施完成（16:0x 补锁屏推送改造），待烧录 + 真机定位验收 |
+| T-009 | 12-02 | App 定时推送 GPS 速度 + 位置，板子接收（防抖 + 心跳 + 锁屏可用），款3/4/5/6 显示速度 | A | docs/plans/PLAN-011-gps-telemetry.md | 已完成 | 12-02 16:25 用户验收通过（含锁屏后台、匀速心跳、回归项） |
+| T-010 | 12-02 | 新增三款独立源码表盘（极简黑盘/橙扇大数字/绿大数字，7→10 款，图4 彩虹数字钟暂不做） | A | docs/plans/PLAN-012-three-independent-dials.md | 待验收 | 实施完成（12-02 16:35），待烧录验收 |
