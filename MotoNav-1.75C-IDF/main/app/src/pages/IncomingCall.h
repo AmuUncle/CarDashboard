@@ -76,10 +76,9 @@ void touchPoll() {
       if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) musicTap(touchX0, touchY0);
       if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
-      // 首页轻点循环切表盘（导航中不切）；设置页轻点选中款式。均为静默切换。
+      // 首页轻点循环切表盘（导航中不切），静默切换。
       const bool dialTap = !dragging && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
       if (page == 0 && dialTap && !inNav) dialCycle();
-      if (page == 4 && dialTap) dialSettingsTap(touchX0, touchY0);
       dragEnd();
     }
     touchEat = false;

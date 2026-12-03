@@ -38,7 +38,6 @@ enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEE
                    DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6,
                    DIAL_MINIMAL = 7, DIAL_BIGORANGE = 8, DIAL_BIGGREEN = 9, DIAL_COUNT = 10 };
 int dialStyle = DIAL_CLASSIC;
-bool dialSettingsDirty = true;
 String pendingDialAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)

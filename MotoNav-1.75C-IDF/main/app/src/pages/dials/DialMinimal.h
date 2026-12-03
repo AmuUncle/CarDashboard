@@ -89,16 +89,16 @@ inline void draw(bool valid, int hour, int minute, float second) {              
 
 // ============ 设置页缩略图 ============
 /**
- * 在表盘设置页画本款的迷你缩略图（画在列表行的任意位置）。
+ * 迷你缩略图绘制（原表盘设置页已移除，保留供后续列表/选择器复用）。
  * @param cx  缩略图圆心横坐标（设置页传入，**不是**屏幕中心 CX！）
  * @param cy  缩略图圆心纵坐标
  * @param r   缩略图半径（当前版式 MINI_R=16px）
  * 坐标系陷阱：不能用 DialCommon::point —— 它固定绕**屏幕圆心**换算极坐标，而缩略图
  * 圆心是参数 (cx,cy)；误用会导致刻度画到屏幕别处。本函数用局部三角函数以 (cx,cy) 计算。
  */
-inline void mini(int cx, int cy, float r) {                                                                         // 签名与 DialClassic::mini 等保持一致，DialSettings::drawMini 按 id 分发调用
+inline void mini(int cx, int cy, float r) {                                                                         // 签名与 DialClassic::mini 等保持一致（预留给未来的缩略图选择器按 id 分发）
   gfx->fillCircle(cx, cy, r, PAL_DIAL);                                                                             // 缩略盘面：以 (cx,cy) 为圆心的黑色实心圆
-  gfx->drawCircle(cx, cy, r, 0x4228);                                                                               // 轮廓圈：深灰描边（0x4228），让黑盘在设置页黑底上仍有边界可辨
+  gfx->drawCircle(cx, cy, r, 0x4228);                                                                               // 轮廓圈：深灰描边（0x4228），让黑盘在深色底上仍有边界可辨
   for (int k = 0; k < 4; ++k) {              // 四个主刻度点（mini 圆心，非屏幕圆心）
     const float a = (k * 90.f - 90.f) * 3.14159265f / 180.f;                                                        // 弧度角：-90° 偏移使 k=0 对准正上方，k 依次覆盖 0°/90°/180°/270° 方位；度→弧度系数 π/180
     const float ux = cosf(a), uy = sinf(a);                                                                         // 该方位的二维单位方向向量（相对 mini 圆心），后续两端点乘不同半径复用

@@ -26,7 +26,7 @@ char homeClockDate[11]={};
 #include "dials/DialDigital.h"
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
-// 怀表风三款：共用一个参数化模板（DialPocket），必须先于 DialSettings.h。
+// 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
 #include "dials/DialPocket.h"
 #include "dials/DialRoman.h"
 #include "dials/DialArabic.h"
@@ -132,8 +132,8 @@ unsigned long pageAt = 0;
 // 具体画法在 FixedPageLayout::drawPageDots（G 仪表页复用同一份逻辑）。
 void drawPageDots() { FixedPageLayout::drawPageDots(page, wxDetail, inNav); }
 
-// ===== 表盘样式切换：状态保存、循环、设置页 =====
-#include "dials/DialSettings.h"
+// ===== 表盘样式切换：状态保存、循环（设置页已移除，入口=主页点按 + BLE #DIAL）=====
+#include "FontGallery.h"   // page 4 字体展示页
 void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
 void dialStyleSave() {
   Preferences pr;
@@ -143,18 +143,12 @@ void dialStyleSet(int id) {
   if (id < 0 || id >= DIAL_COUNT) return;
   dialStyle = id;
   dialStyleSave();
-  if (page == 4) { DialSettings::draw(); }
-  else if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
+  if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
 }
 void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
 
-// 表盘设置页（page == 4）；由 PageNavigation::renderPage 调用。
-void drawDialSettings() { DialSettings::draw(); }
-void dialSettingsTap(int x, int y) {
-  float dx = x - CX, dy = y - CY;               // 和 G 仪表页一样做屏幕旋转校正
-  touchVectorToCanvas(dx, dy);
-  DialSettings::tap(lroundf(CX + dx), lroundf(CY + dy));
-}
+// 字体展示页入口（page == 4）；由 PageNavigation::renderPage 调用。
+void drawFontGallery() { FontGallery::draw(); }
 
 void drawHomeClock(bool force=false) {
   if(deviceControls.asleep)return;
@@ -191,7 +185,7 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
-  if (page == 4) { onWaitScreen = false; return; }   // 表盘设置页
+  if (page == 4) { onWaitScreen = false; return; }   // 字体展示页
   if (page == 3) { onWaitScreen = false; return; }
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画
