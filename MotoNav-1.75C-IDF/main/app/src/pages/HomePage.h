@@ -147,8 +147,8 @@ void dialStyleSet(int id) {
 }
 void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
 
-// 字体展示页入口（page == 4）；由 PageNavigation::renderPage 调用。
-void drawFontGallery() { FontGallery::draw(); }
+// 字体展示页（page 4）已迁为 ui::Page 子类，见 src/ui/pages/FontGalleryPage.h；
+// 由 PageNavigation::renderPage 通过 uiPages.draw() 统一分发，旧 drawFontGallery() 已删除。
 
 void drawHomeClock(bool force=false) {
   if(deviceControls.asleep)return;
@@ -185,7 +185,7 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
-  if (page == 4) { onWaitScreen = false; return; }   // 字体展示页
+  if (page == 4 || page == 5 || page == 6 || page == 7) { onWaitScreen = false; return; }  // 字体页/绘制测试页/拟真时钟页（PLAN-017/018）
   if (page == 3) { onWaitScreen = false; return; }
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画

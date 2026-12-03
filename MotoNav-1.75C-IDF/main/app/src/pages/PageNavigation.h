@@ -56,6 +56,19 @@ void gInstrumentPageTick() {
   last=millis();drawGInstrument();
 }
 
+// PLAN-018 T-016：拟真时钟页持续刷新（~60fps 扫秒），走 ui::Page 注册表，
+// 与 gInstrumentPageTick 同范式；静态页（4/5/6）仍只在唤醒帧重绘。
+void classicWatchPageTick() {
+  static uint32_t last = 0;
+  if (page != 7 || callOn || pairOn || sliding || millis() - last < 16) return;
+  last = millis();
+  ui::Painter painter;
+  ui::DrawContext ctx;
+  ctx.page = page; ctx.detail = wxDetail; ctx.preview = false; ctx.now = last;
+  ui::uiPages.draw(page, painter, ctx);
+  needFlush = true;
+}
+
 // ---- v5.5 跟手换页 ----
 // 触摸坐标和画面方向相反时改成 1（拖动时画面往手指反方向走就是反了）
 #define TOUCH_FLIP_X 1      // v5.5.1 实测左右是反的
@@ -146,7 +159,16 @@ void renderPage(int p, int detail) {
   int keepDetail = wxDetail;
   bool ks = sliding;
   page = p; sliding = false;
-  if (p == 4) drawFontGallery();
+  if (p == 4 || p == 5 || p == 6 || p == 7) {
+    // PLAN-016 字体页；PLAN-017 绘制 API 测试页；PLAN-018 拟真时钟页。均走 ui::Page 注册表。
+    // preview=true 表示这是一张独立帧（滑屏预渲染/取消重建/主循环绘制共用），
+    // 页面内不得写全局状态；needFlush 由本适配层统一置位（slidePrepare 之后会强制清掉）。
+    ui::Painter painter;
+    ui::DrawContext ctx;
+    ctx.page = p; ctx.detail = detail; ctx.preview = true; ctx.now = millis();
+    ui::uiPages.draw(p, painter, ctx);
+    needFlush = true;
+  }
   else if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
   else if (p == 1) { wxDetail = detail; drawWeather(); }
@@ -256,7 +278,7 @@ void slideCommit() {
   pageAt = millis();
   memcpy(gfx->getFramebuffer(), slideNew, BYTES);
   needFlush = true; frameIsMap = false;
-  if (page == 4) {
+  if (page == 4 || page == 5 || page == 6 || page == 7) {
     onWaitScreen = false;
   } else if (page == 3) {
     onWaitScreen = false;
@@ -276,7 +298,7 @@ void slideCommit() {
 void slideCancel() {
   sliding = false; dragging = false;
   renderPage(page, wxDetail);
-  if (page == 4) onWaitScreen = false;
+  if (page == 4 || page == 5 || page == 6 || page == 7) onWaitScreen = false;
   else if (page == 3) onWaitScreen = false;
   else if (page == 2) musicDirty = true;
   else if (page == 1) wxDirty = false;
