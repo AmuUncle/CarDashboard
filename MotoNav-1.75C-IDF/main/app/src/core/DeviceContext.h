@@ -33,10 +33,10 @@ String pendingGStreamStatus;
 #include "../../DragonRadar.h"
 int bootBrand = 0;
 String pendingBootAck;
-// ===== 表盘样式：0~7 现有款；8=渐变纯速度 =====
+// ===== 表盘样式：0~7 现有款；8=渐变纯速度；9=小财犬动画 =====
 enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3,
                    DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6,
-                   DIAL_MINIMAL = 7, DIAL_GRADIENT_SPEED = 8, DIAL_COUNT = 9 };
+                   DIAL_MINIMAL = 7, DIAL_GRADIENT_SPEED = 8, DIAL_DOG = 9, DIAL_COUNT = 10 };
 int dialStyle = DIAL_CLASSIC;
 String pendingDialAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名

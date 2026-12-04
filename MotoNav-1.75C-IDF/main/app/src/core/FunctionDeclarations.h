@@ -85,6 +85,7 @@ void drawWaiting(int st);
 void drawHomeClock(bool force);
 void dialStyleSet(int id);
 void dialCycle();
+void dialDogRelease();
 void drawPairScreen();
 static float frand(float a, float b);
 void startArriveFx(bool wp);

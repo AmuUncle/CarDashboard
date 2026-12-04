@@ -115,7 +115,7 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..8（8 为渐变纯速度）；旧编号 10 作为兼容别名。
+  // 表盘样式切换：#DIAL,0..9（8 为渐变纯速度、9 为小财犬）；旧编号 10 作为兼容别名。
   // 回 ACK "DIAL,n"（失败时回当前值）。
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
@@ -386,7 +386,7 @@ void handleText(const String &m) {
   if (m.startsWith("#w,")) { cleanOn = m.substring(3).toInt() != 0; navDirty = true; return; }   // v4.9 清爽模式
   if (m.startsWith("#z,")) {                             // v4.8 巡航模式开关
     cruiseOn = m.substring(3).toInt() != 0;
-    if (cruiseOn) { inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0; }
+    if (cruiseOn) { dialDogRelease(); inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0; }
     navDirty = true;
     return;
   }
@@ -426,6 +426,7 @@ void handleText(const String &m) {
       navDist = m.substring(comma + 1).toInt();
       navAngle = NAN;
     }
+    dialDogRelease();
     inNav = true;
     if (navDir != "A") idlePowerOffReset(&idlePowerOffTimer, millis());
     updateRingTarget();

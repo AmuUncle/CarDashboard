@@ -5,11 +5,12 @@
 # 关键约定：
 #   - nvs 保持 0x9000/0x5000 不变 → Preferences / BLE 绑定 / dialstyle / 日志等级不丢
 #   - app0 用 factory subtype → 无 otadata 时 bootloader 无条件启动（官方单 app 约定）
-#   - app0 0x10000 + 0x1FE0000 = 0x1FF0000 = 31.875 MiB，正好接上末尾 coredump
-#   - coredump 保留 64K（独立 data 分区，不在合并范围内）
+#   - 小财犬 RLE 放独立 dogres data 分区，不进入 app .rodata/PSRAM 映射窗口
+#   - dogres 与 coredump 与 app0 一起收尾到 32 MiB Flash 边界
 #   - 改分区表后必须 idf.py fullclean 重建（CMake configure 缓存了分区信息）
 #   - 16MB XIP 边界说明见 docs/plans/PLAN-019-single-app-partition.md §4
 # Name,   Type, SubType, Offset,    Size,      Flags
 nvs,      data, nvs,      0x9000,   0x5000,
-app0,     app,  factory,  0x10000,  0x1FE0000,
-coredump, data, coredump, 0x1FF0000, 0x10000,
+app0,     app,  factory,  0x10000,  0x1F60000,
+coredump, data, coredump,  0x1F70000, 0x10000,
+dogres,   data, 0x40,       0x1F80000, 0x80000,

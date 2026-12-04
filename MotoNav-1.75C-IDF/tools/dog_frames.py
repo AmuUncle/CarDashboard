@@ -31,6 +31,7 @@ bin 格式（小端，头部 16 B）：
 
 用法（在 MotoNav-1.75C-IDF 目录下）:
   python tools/dog_frames.py --bin main/app/resources/dog_frames.bin   # 烧分区用（当前）
+  python tools/dog_frames.py --scale 0.50 --bin main/app/resources/dog_frames.bin # 当前表盘尺寸
   python tools/dog_frames.py                                           # 回退：生成 .h/.cpp 编进 app
   python tools/dog_frames.py --colors 128                              # 更小、有轻微色带
   python tools/dog_frames.py --src <图片目录>                           # 覆盖素材路径
@@ -60,7 +61,7 @@ def rgb565(r, g, b):
     return ((int(r) >> 3) << 11) | ((int(g) >> 2) << 5) | (int(b) >> 3)
 
 
-def load_and_flatten(src_dir):
+def load_and_flatten(src_dir, scale=1.0):
     """读全部帧，返回 (frames_rgb_uint8[H,W,3], (W,H), bbox)。"""
     files = sorted(glob.glob(os.path.join(src_dir, "img_arr_0000_*.png")))
     if not files:
@@ -85,6 +86,13 @@ def load_and_flatten(src_dir):
         af = a[:, :, 3:4].astype(np.float32) / 255.0
         rgb = np.rint(a[:, :, :3].astype(np.float32) * af).clip(0, 255).astype(np.uint8)
         out.append(rgb[y0:y1 + 1, x0:x1 + 1])
+    if scale < 0.999:
+        out_w = max(1, int(round(w * scale)))
+        out_h = max(1, int(round(h * scale)))
+        out = [np.array(Image.fromarray(rgb, "RGB").resize(
+                    (out_w, out_h), Image.Resampling.LANCZOS), dtype=np.uint8)
+               for rgb in out]
+        w, h = out_w, out_h
     return out, (w, h), (x0, y0)
 
 
@@ -152,13 +160,17 @@ def main():
     ap.add_argument("--out-dir", default=DEFAULT_OUT, help="输出目录")
     ap.add_argument("--colors", type=int, default=256, help="调色板色数（<=256）")
     ap.add_argument("--fps", type=int, default=12, help="播放帧率（写进宏，供页面用）")
+    ap.add_argument("--scale", type=float, default=1.0,
+                    help="alpha 预乘后缩放比例（0 < scale <= 1；默认原尺寸）")
     ap.add_argument("--bin", default=None,
                     help="输出裸 bin（烧到 dogres 分区）；给了此项就不再生成 .h/.cpp")
     args = ap.parse_args()
     if not (2 <= args.colors <= 256):
         sys.exit("--colors 必须在 2..256")
+    if not (0.0 < args.scale <= 1.0):
+        sys.exit("--scale 必须在 (0, 1] 范围")
 
-    frames_rgb, (w, h), (ox, oy) = load_and_flatten(args.src)
+    frames_rgb, (w, h), (ox, oy) = load_and_flatten(args.src, args.scale)
     q, pal = build_palette(frames_rgb, args.colors)
     idxs = quantize_frames(frames_rgb, q)
 

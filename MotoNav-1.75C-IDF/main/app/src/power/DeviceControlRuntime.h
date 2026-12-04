@@ -35,6 +35,7 @@ void controlBootTick() {
   if(event==3)controlWake();
 }
 void controlSleep() {
+  dialDogRelease();
   controlCancelGestures();
   if(flushDone)xSemaphoreTake(flushDone,portMAX_DELAY);
   deviceControls.asleep=true;deviceControls.dirty=true;

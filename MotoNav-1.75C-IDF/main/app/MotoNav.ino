@@ -96,15 +96,32 @@ void setup() {
     setScreenDeg(pr.getInt("rotd", screenRot * 90), false);         // v6.4 任意角度
     bootBrand = BootAnimation::valid(pr.getInt("bootbrand", 0));
     const int savedDialStyle = pr.getInt("dialstyle", DIAL_CLASSIC);
-    if (savedDialStyle == 10) dialStyle = DIAL_GRADIENT_SPEED;  // 旧版 10 号渐变速度表盘
-    else if (savedDialStyle >= DIAL_CLASSIC && savedDialStyle <= DIAL_MINIMAL) dialStyle = savedDialStyle;
-    else dialStyle = DIAL_CLASSIC;                              // 已移除的旧 8/9 与其他非法值
+    const int savedDialRevision = pr.getInt("dialrev", 0);
+    const bool migrateDialStyle = savedDialRevision < 1;
+    if (savedDialRevision >= 1) {
+      dialStyle = (savedDialStyle >= 0 && savedDialStyle < DIAL_COUNT)
+          ? savedDialStyle : DIAL_CLASSIC;
+    } else if (savedDialStyle == 10) {
+      dialStyle = DIAL_GRADIENT_SPEED;                          // 旧版 10 号渐变速度表盘
+    } else if (savedDialStyle >= DIAL_CLASSIC && savedDialStyle <= DIAL_MINIMAL) {
+      dialStyle = savedDialStyle;
+    } else {
+      dialStyle = DIAL_CLASSIC;                                 // 旧 8/9 含义冲突，安全回到经典
+    }
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）
     uint32_t powerSettings=pr.getUInt("powersave",(600UL<<16)|120);
     deviceControls.setPower(powerSettings>>16,powerSettings&0xffff);
     pr.end();
+    if (migrateDialStyle) {
+      Preferences writePr;
+      if (writePr.begin("motonav", false)) {
+        writePr.putInt("dialstyle", dialStyle);
+        writePr.putInt("dialrev", 1);
+        writePr.end();
+      }
+    }
     if (qspiMHz != 40 && qspiMHz != 60 && qspiMHz != 80) qspiMHz = 40;
   }
   gInstrumentBegin();

@@ -47,6 +47,7 @@ idf_component_register(
         esp_system
         esp_timer
         esp_psram
+        esp_partition
         driver
         bt
         freertos

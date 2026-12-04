@@ -11,6 +11,10 @@ idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=xTaskCreatePinnedToCore" APPEND)
 
 project(motonav_175c)
 
+# 小财犬帧数据放独立 Flash data 分区，避免 RLE 进入 app .rodata/PSRAM 映射窗口。
+esptool_py_flash_to_partition(flash "dogres"
+    "${CMAKE_CURRENT_SOURCE_DIR}/main/app/resources/dog_frames.bin")
+
 # 源工程 Arduino 构建未开 -Werror；源头文件里有同行的 if/else 紧凑写法（AppleMediaClient.h:135、
 # DeviceInstruments.h:128），IDF 的 -Werror=misleading-indentation 会拒绝。保持源工程零改动，关掉该警告。
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=misleading-indentation" APPEND)

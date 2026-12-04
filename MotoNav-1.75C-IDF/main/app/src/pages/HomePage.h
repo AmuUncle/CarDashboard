@@ -27,6 +27,8 @@ char homeClockDate[11]={};
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
 #include "dials/DialGradientSpeed.h"
+#include "../core/DogAnim.h"
+#include "dials/DialDog.h"
 // 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
 #include "dials/DialPocket.h"
 #include "dials/DialRoman.h"
@@ -133,12 +135,15 @@ void drawPageDots() { FixedPageLayout::drawPageDots(page, wxDetail, inNav); }
 
 // ===== 表盘样式切换：状态保存、循环（设置页已移除，入口=主页点按 + BLE #DIAL）=====
 void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
+void dialDogRelease() { DogAnim::releaseBuffers(); }
 void dialStyleSave() {
   Preferences pr;
-  if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.end(); }
+  if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.putInt("dialrev", 1); pr.end(); }
 }
 void dialStyleSet(int id) {
   if (id < 0 || id >= DIAL_COUNT) return;
+  if (dialStyle == DIAL_DOG && id != DIAL_DOG) dialDogRelease();
+  if (dialStyle != DIAL_DOG && id == DIAL_DOG) DialDog::enter(millis());
   dialStyle = id;
   dialStyleSave();
   if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
@@ -146,7 +151,8 @@ void dialStyleSet(int id) {
 void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
 
 void drawHomeClock(bool force=false) {
-  if(deviceControls.asleep)return;
+  if(deviceControls.asleep) { if (dialStyle == DIAL_DOG) dialDogRelease(); return; }
+  if (dialStyle == DIAL_DOG && (!onWaitScreen || sliding || page != 0 || inNav)) dialDogRelease();
   if(!onWaitScreen||sliding||page!=0||inNav)return;
   const uint32_t now=millis();
   if (dialStyle == DIAL_GRADIENT_SPEED) {
@@ -158,6 +164,27 @@ void drawHomeClock(bool force=false) {
     lastSpeed = currentSpeed;
     lastSpeedValid = hasSpeed;
     DialGradientSpeed::draw();
+    drawStatus();
+    needFlush = true;
+    return;
+  }
+  if (dialStyle == DIAL_DOG) {
+    static int lastDogFrame = -1;
+    static bool dogErrorShown = false;
+    if (force) { DialDog::enter(now); lastDogFrame = -1; dogErrorShown = false; }
+    if (!DogAnim::ensureBuffers()) {
+      if (!dogErrorShown) {
+        DialDog::drawUnavailable(); drawStatus(); needFlush = true; dogErrorShown = true;
+      }
+      return;
+    }
+    dogErrorShown = false;
+    const int frame = DialDog::frameAt(now);
+    if (!force && frame == lastDogFrame) return;
+    lastDogFrame = frame;
+    if (!DialDog::draw(now)) {
+      DialDog::drawUnavailable(); dogErrorShown = true;
+    }
     drawStatus();
     needFlush = true;
     return;
@@ -190,6 +217,7 @@ void drawHomeClock(bool force=false) {
 
 void drawWaiting(int st) {
   waitSt = st;
+  if (dialStyle == DIAL_DOG && (page != 0 || inNav)) dialDogRelease();
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
   if (page == 3) { onWaitScreen = false; return; }
