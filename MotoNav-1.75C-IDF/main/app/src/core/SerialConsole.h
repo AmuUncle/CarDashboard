@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "driver/uart.h"
+#include "esp_heap_caps.h"      // $MEM 用 heap_caps_print_heap_info / largest / minEver
 
 #define CONSOLE_MAX 64
 char consoleBuf[CONSOLE_MAX];
@@ -42,6 +43,7 @@ void serialConsolePrintHelp() {
   consoleOut("$OFF     power off");
   consoleOut("$BT      bluetooth status");
   consoleOut("$STAT    heap/uptime/flush stats");
+  consoleOut("$MEM     heap detail: free/largest/minEver + per-bin");
   consoleOut("$HELP    this list");
 }
 
@@ -73,13 +75,33 @@ void serialConsoleExec(const char *cmd) {
   }
   if (!strcmp(cmd, "$STAT")) {
     // 本项目 ESPClass 未暴露 heap 方法，直接用 IDF heap_caps API（与 RadarEffects/RenderSelfTest 一致）
-    consoleOutf("STAT heap=%u/%u psram=%u/%u uptime=%lu flushFrames=%lu flushAvgMs=%lu",
+    // psramLargest = 最大连续空闲块：判断"还能不能分配"看这个，free 总量会被碎片骗。
+    consoleOutf("STAT heap=%u/%u psram=%u/%u uptime=%lu flushFrames=%lu flushAvgMs=%lu psramLargest=%u",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                 (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
                 (unsigned long)millis(), (unsigned long)flushCnt,
-                (unsigned long)(flushCnt ? flushMsAcc / flushCnt : 0));
+                (unsigned long)(flushCnt ? flushMsAcc / flushCnt : 0),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    return;
+  }
+  if (!strcmp(cmd, "$MEM")) {
+    // 内存体检：free 是"还剩多少"，largest 是"一次最多能给多少"，minEver 是开机以来最低水位。
+    // 三个一起看才能区分「真的没内存」和「总量够但碎成小块」。
+    consoleOutf("MEM psram free=%u total=%u largest=%u minEver=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+    consoleOutf("MEM int   free=%u total=%u largest=%u minEver=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    // 分档明细：每个 size class 的空闲量与最大块。只有 UART0(monitor) 可见（printf 直出）。
+    heap_caps_print_heap_info(MALLOC_CAP_SPIRAM);
+    heap_caps_print_heap_info(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     return;
   }
   if (!strcmp(cmd, "$HELP")) { serialConsolePrintHelp(); return; }

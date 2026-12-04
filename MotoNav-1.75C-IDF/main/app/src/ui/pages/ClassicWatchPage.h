@@ -72,11 +72,14 @@ class ClassicWatchPage : public ui::Page {
       memcpy(weekTxt, weekNames[wd], 4);              // UTF-8 汉字 3 字节 + '\0'
       snprintf(dayTxt, sizeof(dayTxt), "%02d", t.day);
     }
-    const int wx = CX + 69, wy = CY - 17;             // 窗口左上角，避开「3」数字
+    const int wx = CX + 69 - 10, wy = CY - 17;             // 窗口左上角，避开「3」数字
     p.fillRect(wx, wy, 30, 34, C_WHITE);
     p.fillRect(wx + 34, wy, 34, 34, C_WHITE);
-    p.cnTextCentered(cn24, weekTxt, wx + 15, wy + 17, C_BLACK, 1.f);
-    p.textCentered(dayTxt, wx + 51, wy + 9, 2, C_BLACK);
+    // cnTextCentered 的 cy 是字面底部（基线），不是几何中心：
+    // 底层换算 y = cy - ascent*scale（cn24 ascent=23），字面主体落在 [cy-24, cy]。
+    // 窗口高 34px，要让 24px 字上下各留 5px，cy 取 wy+29。
+    p.cnTextCentered(cn24, weekTxt, wx + 15, wy + 27, C_BLACK, 1.f);
+    p.textCentered(dayTxt, wx + 51, wy + 11, 2, C_BLACK);
 
     // ── 时分针：抗锯齿锥形，银白色 ────────────────────────────────
     p.needle(CX, CY, (hour % 12 + minute / 60.f) * 30.f, 105.f, 14.f, 8.f, C_WHITE);

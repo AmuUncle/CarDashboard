@@ -1,4 +1,5 @@
 #pragma once
+#include "esp_heap_caps.h"      // heap_caps_get_largest_free_block（分配失败时用于定位缺口）
 #include "../../RasterBuildingCarry.h"
 #include "../../RasterSmoothing.h"
 #if MOTONAV_RASTER_SMOOTHING
@@ -19,7 +20,58 @@ uint16_t rasPal[16];
 
 // 罪恶都市局部边界几何；其它风格仍读取原来的 4 位材质图。
 uint16_t *rasterVice = nullptr;
-size_t rasterAllocatedBytes = RASTER_BUF_BYTES;
+// PLAN-023：两块栅格缓冲按实际地图尺寸分配，这两个变量记录各自的真实容量。
+// 交换像素块时必须成对交换（installDecodedRaster），否则容量判断会错位。
+size_t rasterAllocatedBytes = 0;   // rasterBuf 容量（0 = 尚未分配）
+size_t rasterBackBytes = 0;        // rasterBackBuf 容量
+
+// 按实际地图尺寸准备两块栅格缓冲。容量只增不减：地图缩放导致的尺寸抖动
+// 不会反复 free/malloc，稳态后不再重分配。need 来自 header 的 bytes 字段，
+// 协议上限仍由 rasterCheck 的 capacity 参数（RASTER_BUF_BYTES）把关。
+// 上限场景（1300×1300）行为与旧代码完全一致；常见 512~768 见方省 1 MB 以上。
+// withBack=false 时只保证前图缓冲（legacy / VCE 路径直接写 rasterBuf，不占双份）。
+// 关键：普通路径只扩容**后备块**，前图继续显示旧图，等解码完成后由 installDecodedRaster
+// 交换才换新块——否则尺寸一变就把正在显示的画面丢掉，解码那几百毫秒会花屏。
+bool rasterEnsure(size_t need, bool withBack = true) {
+  if (need == 0) return false;
+  const size_t cap = (need + 511) & ~(size_t)511;      // 512 对齐，留少量余量
+  uint8_t *nb = nullptr, *nf = nullptr;                // 本次新分配的块；任何一步失败都回滚
+  bool grew = false;
+
+  // 双缓冲必须「两块都拿到」才算成功。旧实现是拿到一块就写进全局变量，第二块失败时
+  // 那块 720 KB 会白占着不放（实测 free 从 1.47 MB 掉到 745 KB 且不再回升），
+  // 而且下次重试时因为容量已够不会再申请，形成永久的半残状态。
+  if (withBack && (!rasterBackBuf || rasterBackBytes < need)) {
+    nb = (uint8_t *)ps_malloc(cap);
+    if (!nb) {
+      LOGE("RASTER alloc back fail need=%u free=%u largest=%u", (unsigned)need,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+      return false;
+    }
+  }
+  const bool needFront = withBack ? (rasterBuf == nullptr)
+                                  : (rasterBuf == nullptr || rasterAllocatedBytes < need);
+  if (needFront) {
+    nf = (uint8_t *)ps_malloc(cap);
+    if (!nf) {
+      LOGE("RASTER alloc front fail need=%u free=%u largest=%u", (unsigned)need,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+      if (nb) free(nb);                                // 回滚，绝不留下半残占用
+      return false;
+    }
+  }
+  // 全部申请成功后一次性替换，旧图在分配期间始终有效。
+  if (nb) { free(rasterBackBuf); rasterBackBuf = nb; rasterBackBytes = cap; grew = true; }
+  if (nf) { free(rasterBuf); rasterBuf = nf; rasterAllocatedBytes = cap; grew = true; }
+  if (grew) {   // 只在真正扩容时打一次，避免每秒刷屏
+    LOGD("RASTER alloc need=%u cap=%u front=%u back=%u free=%u",
+         (unsigned)need, (unsigned)cap, (unsigned)rasterAllocatedBytes, (unsigned)rasterBackBytes,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  }
+  return true;
+}
 bool rasterViceValid = false;
 tinfl_decompressor *viceInflater = nullptr;
 uint16_t viceEdgePal[7][257];
@@ -89,14 +141,10 @@ void parseViceGeometry(const uint8_t *p, uint32_t len, uint32_t pos, int bw, int
     size_t cellsBytes = (size_t)bw * bh * 512;
     size_t needed = cellsBytes + (size_t)patchCount * 8;
     if (packed == len - pos - header && needed <= RASTER_BUF_BYTES * 4 + 2047 * 8) {
-      if (rasterAllocatedBytes != needed) {
-        free(rasterBuf);
-        rasterBuf = (uint8_t *)ps_malloc(needed);
-        rasterAllocatedBytes = rasterBuf ? needed : 0;
-      }
+      if (!rasterEnsure(needed, false)) { rasterViceValid = false; return; }
       rasterVice = (uint16_t *)rasterBuf;
       if (!viceInflater) viceInflater = (tinfl_decompressor *)malloc(sizeof(tinfl_decompressor));
-      if (rasterVice && rasterAllocatedBytes == needed && viceInflater) {
+      if (rasterVice && viceInflater) {
         tinfl_init(viceInflater);
         size_t inBytes = packed, outBytes = needed;
         tinfl_status result = tinfl_decompress(viceInflater, p + pos + header, &inBytes,
@@ -174,13 +222,8 @@ void parseRasterLegacy(const uint8_t *p, uint32_t len) {
   if (!hasPal) parseViceGeometry(p, len, pos, bw, bh);
   if (!rasterViceValid) {
     // 不带扩展的地图、卫星图或扩展解码失败，回到原来的 4 位格式。
-    if (!rasterBuf || rasterAllocatedBytes != RASTER_BUF_BYTES) {
-      free(rasterBuf);
-      rasterBuf = (uint8_t *)ps_malloc(RASTER_BUF_BYTES);
-      rasterAllocatedBytes = rasterBuf ? RASTER_BUF_BYTES : 0;
-    }
+    if (!rasterEnsure(legacyBytes, false)) return;
     rasterVice = nullptr;
-    if (!rasterBuf) return;
     memset(rasterBuf, 0, legacyBytes);
     pos = dataStart; i = 0;
     int x = 0, y = 0;
@@ -219,7 +262,7 @@ static inline RasterHeader currentRasterHeader() {
 }
 static inline bool canKeepRaster(const RasterHeader &old,const RasterHeader &next) {
   return rasterValid && !rasterViceValid && !rasHasPal && !next.palette &&
-      rasterFrame==next.frame && old.mm==next.mm && rasterAllocatedBytes==RASTER_BUF_BYTES;
+      rasterFrame==next.frame && old.mm==next.mm && rasterAllocatedBytes>=old.bytes;   // 旧图实际占用，非固定宏
 }
 static inline void installDecodedRaster(const uint8_t *p,const RasterHeader &next,const RasterHeader &old,bool keep,bool tilesReady=false) {
 #if MOTONAV_RASTER_SMOOTHING
@@ -231,8 +274,10 @@ static inline void installDecodedRaster(const uint8_t *p,const RasterHeader &nex
   uint8_t *oldPixels=rasterBuf;
   rasterBuf=rasterBackBuf;
   rasterBackBuf=oldPixels;
-  if (rasterAllocatedBytes!=RASTER_BUF_BYTES) { free(rasterBackBuf); rasterBackBuf=nullptr; keep=false; }
-  rasterAllocatedBytes=RASTER_BUF_BYTES;
+  // 容量变量必须跟着像素块一起换，否则下次 rasterEnsure 会用错容量判断而越界。
+  size_t oldCapBytes=rasterAllocatedBytes;
+  rasterAllocatedBytes=rasterBackBytes;
+  rasterBackBytes=oldCapBytes;
   rasterBackHeader=old; rasterBackValid=keep;
   rasterVice=nullptr; rasterViceValid=false; vicePatchData=nullptr; vicePatchCount=0;
   rasBW=next.blocksWide; rasX0=next.x0; rasY0=next.y0; rasW=next.width; rasH=next.height;
@@ -252,8 +297,7 @@ bool parseRaster(const uint8_t *p, uint32_t len) {
     parseRasterLegacy(p,len);
     return rasterValid;
   }
-  if (!rasterBackBuf) rasterBackBuf=(uint8_t *)ps_malloc(RASTER_BUF_BYTES);
-  if (!rasterBackBuf) return false;
+  if (!rasterEnsure(next.bytes)) return false;
   RasterHeader old=currentRasterHeader();
   const bool keep=canKeepRaster(old,next);
   rasterBackValid=false;
@@ -279,7 +323,7 @@ void setRasterBuildingCarry(bool on) {
   if(on) return;
   if(rasterValid && !rasHasPal && !rasterViceValid) {
     RasterHeader h={};h.bytes=(size_t)rasBW*((rasH+15)/16)*128;
-    if(h.bytes<=RASTER_BUF_BYTES) rasterClearRoofs(rasterBuf,h);
+    if(h.bytes<=rasterAllocatedBytes) rasterClearRoofs(rasterBuf,h);
     rasterCarriesBuildings=false;
   }
   if(rasterBackValid) rasterClearRoofs(rasterBackBuf,rasterBackHeader);

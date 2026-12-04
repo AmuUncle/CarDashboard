@@ -75,6 +75,9 @@ void classicWatchPageTick() {
 #define TOUCH_FLIP_Y 1      // 实机坐标确认：上下也反向；点按和手势使用同一校正
 #define DRAG_START  16        // 手指移动超过这么多像素才开始拖
 uint16_t *slideOld = nullptr, *slideNew = nullptr;
+// 三缓冲合成输出（T-022）：434 KB，滑动期间临时占用，结束即释放。
+// 分配失败时退回「原地合成」——功能仍可用，但重叠区域可能有轻微残影。
+uint16_t *slideOut = nullptr;
 int16_t chordHalf[LCD_HEIGHT];   // 每一行在圆里的半宽（圆外不用算）
 bool chordReady = false;
 void drawNavFrame();
@@ -144,6 +147,7 @@ float dragP = 0, dragV = 0;                 // 新页面已经进来多少像素
 unsigned long dragT = 0;
 
 uint16_t *shownFrame() {
+  if (flushSrcOverride) return flushSrcOverride;   // 滑动中：屏幕上是合成输出块
   if (fbBuf[1] && flushSrc) return flushSrc;
   return gfx->getFramebuffer();
 }
@@ -160,7 +164,7 @@ void renderPage(int p, int detail) {
   bool ks = sliding;
   page = p; sliding = false;
   if (p == 4 || p == 5 || p == 6 || p == 7) {
-    // PLAN-016 字体页；PLAN-017 绘制 API 测试页；PLAN-018 拟真时钟页。均走 ui::Page 注册表。
+    // PLAN-016 字体页；PLAN-017 绘制 API 测试页；PLAN-018 拟真时钟页，均走 ui::Page 注册表。
     // preview=true 表示这是一张独立帧（滑屏预渲染/取消重建/主循环绘制共用），
     // 页面内不得写全局状态；needFlush 由本适配层统一置位（slidePrepare 之后会强制清掉）。
     ui::Painter painter;
@@ -177,12 +181,11 @@ void renderPage(int p, int detail) {
   page = keep; wxDetail = keepDetail; sliding = ks;
 }
 
-// 准备滑动：存下屏幕上的旧画面，在画布上画好目标页面存起来
+// 准备滑动：旧画面借用刷屏的空闲块，新页画在画布上，合成结果写入独立输出块（T-022 三缓冲）。
+// 早期版本为省内存做过"同块原地合成"，会被自身写入污染、逐帧累积成拖影，已废弃。
 bool slidePrepare(int target, int detail) {
   const size_t BYTES = (size_t)LCD_WIDTH * LCD_HEIGHT * 2;
-  if (!slideOld) slideOld = (uint16_t *)heap_caps_malloc(BYTES, MALLOC_CAP_SPIRAM);
-  if (!slideNew) slideNew = (uint16_t *)heap_caps_malloc(BYTES, MALLOC_CAP_SPIRAM);
-  if (!slideOld || !slideNew) return false;
+  if (!fbBuf[1]) return false;                    // 没有第二块缓冲：不支持跟手，退回直切
   if (!chordReady) {
     for (int y = 0; y < LCD_HEIGHT; y++) {
       float d = y + 0.5f - LCD_HEIGHT / 2.0f, r = LCD_WIDTH / 2.0f + 1;
@@ -190,10 +193,23 @@ bool slidePrepare(int target, int detail) {
     }
     chordReady = true;
   }
-  if (fbBuf[1]) { flushWait(); xSemaphoreGive(flushDone); }   // 等正在推的那帧推完，旧画面才完整
-  memcpy(slideOld, shownFrame(), BYTES);
-  renderPage(target, detail);
-  memcpy(slideNew, gfx->getFramebuffer(), BYTES);
+  flushWait();                                    // 等正在推的那帧推完，才能安全改动缓冲
+  xSemaphoreGive(flushDone);                      // 归还"空闲"，供随后的 flushAsync 消费
+  // 当前画布上就是屏幕最新画面；把另一块空出来当旧画面备份。
+  // 不强制 fbCur=0：fbBuf[0]/[1] 是轮换的，强制切块会拿到上一帧的陈旧内容。
+  slideNew = gfx->getFramebuffer();
+  slideOld = (slideNew == fbBuf[0]) ? fbBuf[1] : fbBuf[0];
+  memcpy(slideOld, slideNew, BYTES);
+  // 三缓冲（T-022）：再要一块独立的合成输出，让「读旧页 / 读新页 / 写结果」落在三块
+  // 不同内存上，任何横向、纵向重叠都不可能发生。空载 PSRAM 约 626 KB，434 KB 可满足。
+  // 分配失败不返回 false：退回原地合成，滑动仍然可用（旧方案，重叠区可能轻微残影）。
+  if (!slideOut) {
+    slideOut = (uint16_t *)heap_caps_malloc(BYTES, MALLOC_CAP_SPIRAM);
+    if (slideOut) memset(slideOut, 0, BYTES);     // 圆外区域保持黑，不留未初始化像素
+  }
+  flushSrcOverride = slideOut;
+  slideFbFixed = true;                            // 合成期间画布不许换块
+  renderPage(target, detail);                     // 目标页画在当前画布（= slideNew）
   sliding = true;
   needFlush = false; frameIsMap = false;
   return true;
@@ -204,7 +220,12 @@ void slideCompose(int p) {
   const int W = LCD_WIDTH, H = LCD_HEIGHT;
   if (p < 0) p = 0;
   if (p > (dragHoriz ? W : H)) p = dragHoriz ? W : H;
-  uint16_t *fb = gfx->getFramebuffer();
+  // 画布固定后是原地合成，写之前必须等上一帧推完，否则会撕裂正在传的那一帧。
+  flushWait(); xSemaphoreGive(flushDone);
+  // 原地合成（无独立输出块）时 fb 与 slideNew 同块，必须每帧重建防止跨帧累积；
+  // 三缓冲模式读源与写目标已分离，只在 slidePrepare 画一次即可。
+  if (!slideOut) renderPage(dragTarget, dragWeatherDetail);
+  uint16_t *fb = slideOut ? slideOut : gfx->getFramebuffer();
   int full = dragHoriz ? W : H;
   int q = p * 3 / 10;                                   // 旧页面退后的距离
   uint32_t k0 = 32 - (uint32_t)(p * 13 / full);         // 旧页面整体亮度：100% → 约 60%
@@ -225,11 +246,11 @@ void slideCompose(int p) {
       const uint16_t *o = slideOld + (size_t)y * W, *n = slideNew + (size_t)y * W;
       if (dragSign > 0) {                               // 新页面从左边进来
         int a = xa, b = min(p, xb);
-        if (b > a) memcpy(row + a, n + (W - p) + a, (b - a) * 2);
+        if (b > a) memmove(row + a, n + (W - p) + a, (b - a) * 2);   // 原地合成，源目标同块可能重叠
         for (int x = max(p, xa); x < xb; x++) row[x] = colK[x] >= 32 ? o[x - q] : dim565(o[x - q], colK[x]);
       } else {                                          // 新页面从右边进来
         int a = max(W - p, xa), b = xb;
-        if (b > a) memcpy(row + a, n + (a - (W - p)), (b - a) * 2);
+        if (b > a) memmove(row + a, n + (a - (W - p)), (b - a) * 2);
         for (int x = xa; x < min(W - p, xb); x++) row[x] = colK[x] >= 32 ? o[x + q] : dim565(o[x + q], colK[x]);
       }
       // 新页面前沿一道细亮边，看得出是一张“卡片”盖过来
@@ -241,27 +262,40 @@ void slideCompose(int p) {
       }
     }
   } else {
-    for (int y = 0; y < H; y++) {
+    // 纵向分两遍扫描：先把新页整块一次搬到位，再逐行画旧页。
+    // 一遍扫描时新/旧交织逐行写，而逐行 memmove 无法感知跨行重叠：
+    // dragSign<0 且 p>H/2 时，第 y 行要读 y-(H-p) 行，那行已被前面的迭代写过 → 残影。
+    if (p > 0) {
+      if (dragSign > 0) memmove(fb, slideNew + (size_t)(H - p) * W, (size_t)p * W * 2);
+      else              memmove(fb + (size_t)(H - p) * W, slideNew, (size_t)p * W * 2);
+    }
+    // 旧页剩余区：dragSign>0 是 [p,H)，dragSign<0 是 [0,H-p)。p=H 时为空区间。
+    const int y0 = dragSign > 0 ? p : 0;
+    const int y1 = dragSign > 0 ? H : H - p;
+    for (int y = y0; y < y1; y++) {
       int h = chordHalf[y];
       if (!h) continue;
       int xa = max(0, W / 2 - h), xb = min(W, W / 2 + h);
       uint16_t *row = fb + (size_t)y * W;
-      bool isNew = dragSign > 0 ? y < p : y >= H - p;
-      if (isNew) {
-        int sy = dragSign > 0 ? y + (H - p) : y - (H - p);
-        memcpy(row + xa, slideNew + (size_t)sy * W + xa, (xb - xa) * 2);
-        int edge = dragSign > 0 ? p - 1 : H - p;                // 前沿细亮边
-        if (p > 1 && p < H - 1 && (y == edge || y == edge + (dragSign > 0 ? -1 : 1))) {
-          uint16_t ec = y == edge ? 0x4A69 : 0x2945;
-          for (int x = xa; x < xb; x++) row[x] = ec;
-        }
-      } else {
-        int sy = dragSign > 0 ? y - q : y + q;
-        int dist = dragSign > 0 ? y - p : (H - p - 1) - y;
-        uint32_t k = k0;
-        if (p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
-        const uint16_t *o = slideOld + (size_t)sy * W;
-        for (int x = xa; x < xb; x++) row[x] = k >= 32 ? o[x] : dim565(o[x], k);
+      int sy = dragSign > 0 ? y - q : y + q;
+      int dist = dragSign > 0 ? y - p : (H - p - 1) - y;
+      uint32_t k = k0;
+      if (p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
+      const uint16_t *o = slideOld + (size_t)sy * W;
+      for (int x = xa; x < xb; x++) row[x] = k >= 32 ? o[x] : dim565(o[x], k);
+    }
+    // 新页前沿一道细亮边，压在它与旧页的交界上
+    if (p > 1 && p < H - 1) {
+      int edge = dragSign > 0 ? p - 1 : H - p;
+      for (int t = 0; t < 2; t++) {
+        int y = edge + (dragSign > 0 ? -t : t);
+        if (y < 0 || y >= H) continue;
+        int h = chordHalf[y];
+        if (!h) continue;
+        int xa = max(0, W / 2 - h), xb = min(W, W / 2 + h);
+        uint16_t *row = fb + (size_t)y * W;
+        uint16_t ec = t == 0 ? 0x4A69 : 0x2945;
+        for (int x = xa; x < xb; x++) row[x] = ec;
       }
     }
   }
@@ -269,14 +303,27 @@ void slideCompose(int p) {
   needFlush = false; frameIsMap = false;
 }
 
+// 结束滑动：等最后一帧推完 → 交还合成输出块 → 解锁画布。
+// flushDone 必须 take 后立刻 give（与 slideCompose 开头一致），否则空闲令牌被吃掉，
+// 后续 flushAsync 会等到 3 秒超时并触发 saveAndRestart。
+// flushSrc 也要改回有效块，避免指向已释放的 slideOut。
+void slideTeardown() {
+  flushWait();
+  xSemaphoreGive(flushDone);
+  flushSrcOverride = nullptr;
+  if (slideOut) { free(slideOut); slideOut = nullptr; }
+  if (fbBuf[1]) flushSrc = fbBuf[fbCur];
+  slideFbFixed = false;
+}
+
 // 换页完成
 void slideCommit() {
-  const size_t BYTES = (size_t)LCD_WIDTH * LCD_HEIGHT * 2;
+  slideTeardown();                                            // 先交还输出块、解锁画布
   sliding = false; dragging = false;
   page = dragTarget;
   if (page == 1) wxDetail = dragWeatherDetail;
   pageAt = millis();
-  memcpy(gfx->getFramebuffer(), slideNew, BYTES);
+  // 合成到终点时画布上已经是完整的新页面，不需要再拷贝
   needFlush = true; frameIsMap = false;
   if (page == 4 || page == 5 || page == 6 || page == 7) {
     onWaitScreen = false;
@@ -296,6 +343,7 @@ void slideCommit() {
 
 // 没换成：回到原页面
 void slideCancel() {
+  slideTeardown();                                            // 交还输出块、解锁画布
   sliding = false; dragging = false;
   renderPage(page, wxDetail);
   if (page == 4 || page == 5 || page == 6 || page == 7) onWaitScreen = false;
@@ -343,9 +391,16 @@ void dragMove(int dx, int dy, unsigned long now) {
     int d = dragHoriz ? dx : dy;
     dragSign = d > 0 ? 1 : -1;
     const auto next = FixedPageLayout::move(page, wxDetail, dragHoriz, dragSign);
-    if (!next.allowed) return;
+    if (!next.allowed) {
+      static unsigned long denyLogAt = 0;
+      if (now - denyLogAt > 800) { denyLogAt = now; LOGI("DRAG deny p=%d h=%d dx=%d dy=%d", page, (int)dragHoriz, dx, dy); }
+      return;
+    }
     dragTarget = next.page; dragWeatherDetail = next.detail;
-    if (!slidePrepare(dragTarget, dragWeatherDetail)) return;
+    if (!slidePrepare(dragTarget, dragWeatherDetail)) {
+      LOGE("DRAG prep fail p=%d->%d fbBuf1=%d", page, dragTarget, (int)(fbBuf[1] != nullptr));
+      return;
+    }
     dragging = true;
     dragP = 0; dragV = 0; dragT = now;
   }
@@ -373,7 +428,11 @@ void dragEnd() {
 
 // 来电等情况：直接放弃拖动
 void dragAbort() {
-  if (!dragging) return;
+  if (!dragging && !sliding) {                // 非滑动路径：只保证不留锁
+    slideFbFixed = false;
+    return;
+  }
+  slideTeardown();                            // 等推完、还输出块、解锁画布
   sliding = false; dragging = false;
   if (page == 3) onWaitScreen = false;
   else if (page == 2) musicDirty = true; else if (page == 1) wxDirty = true; else if (inNav) navDirty = true;

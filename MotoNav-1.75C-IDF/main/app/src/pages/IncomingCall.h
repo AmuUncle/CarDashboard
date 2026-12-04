@@ -69,6 +69,11 @@ void touchPoll() {
     if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
   } else if (touchDown && now - touchLastSeen > 80) {
+    // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
+    // 若按住很久 gap 也很大，说明手指还在屏上却读不到点。
+    LOGI("TOUCH up p=%d a=(%d,%d) b=(%d,%d) hold=%lu gap=%lu",
+         page, touchX0, touchY0, touchX1, touchY1,
+         (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;
     touchHoldAt = 0;
     if (callOn || pairOn || touchEat || fxOn) dragAbort();

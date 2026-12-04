@@ -3,6 +3,12 @@
 // ---- v2.2 双缓冲：核心 0 上的刷屏任务 ----
 uint16_t *fbBuf[2] = {nullptr, nullptr};
 int fbCur = 0;                    // 画布当前用的是哪一块
+// 滑动换页期间锁定画布在 fbBuf[0]：此时 fbBuf[1] 被借去存旧画面，
+// 不能再让 flushAsync 把画布换过去（见 PageNavigation::slidePrepare）。
+bool slideFbFixed = false;
+// 滑动合成的独立输出块（三缓冲）。非空时推屏读它，画布保持不动，
+// 从而让「读旧页/读新页」与「写合成结果」落在三块不同内存上，彻底消除重叠污染。
+uint16_t *flushSrcOverride = nullptr;
 SemaphoreHandle_t flushReq = nullptr, flushDone = nullptr;
 uint16_t *volatile flushSrc = nullptr;
 volatile uint32_t flushMsAcc = 0, flushCnt = 0;
@@ -211,8 +217,9 @@ void flushAsync() {
   if(deviceControls.asleep)return;
   if (!fbBuf[1]) { gfx->flush(); return; }
   flushWait();                                    // 等上一帧推完
-  flushSrc = fbBuf[fbCur];
+  flushSrc = flushSrcOverride ? flushSrcOverride : fbBuf[fbCur];
   xSemaphoreGive(flushReq);
+  if (slideFbFixed) return;                       // 滑动中：画布固定，不换缓冲
   fbCur ^= 1;
   gfx->setFramebuffer(fbBuf[fbCur]);
 }

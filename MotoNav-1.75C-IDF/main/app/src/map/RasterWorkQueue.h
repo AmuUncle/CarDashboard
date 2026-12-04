@@ -31,8 +31,7 @@ bool queueRasterWork(const uint8_t *p,uint32_t len,int id) {
     if(!parseRaster(p,len))return false; // Existing synchronous geometry compatibility path.
     rasterCommitTiming(rasterQueuedAt);return true;
   }
-  if(!rasterBackBuf)rasterBackBuf=(uint8_t *)ps_malloc(RASTER_BUF_BYTES);
-  if(!rasterBackBuf)return false;
+  if(!rasterEnsure(next.bytes))return false;
   RasterHeader old=currentRasterHeader();
   pendingRasterKeep=canKeepRaster(old,next);
   // The back map is now work-in-progress. Keep drawing the untouched front.

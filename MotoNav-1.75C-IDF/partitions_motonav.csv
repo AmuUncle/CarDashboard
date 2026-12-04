@@ -1,13 +1,15 @@
-﻿# MotoNav-1.75C-IDF partition table — 32 MB flash
-# 权威原件：arduino-esp32 3.3.12 tools/partitions/large_fat_32MB.csv
-# 源工程 build.py:11 的 PartitionScheme=app5M_fat24M_32MB 在
-# arduino-esp32 3.3.12 boards.txt 中映射到 build.partitions=large_fat_32MB。
-# 本文件与该 CSV 的每一行/每个偏移逐字一致（含 otadata + 两个 4.8MB OTA 槽）。
-# 注：IDF 2nd stage bootloader 自己处理 OTA 槽选择，不需要 Arduino 的 boot_app0.bin。
-# Name,   Type, SubType, Offset,  Size, Flags
-nvs,      data, nvs,     0x9000,  0x5000,
-otadata,  data, ota,     0xe000,  0x2000,
-app0,     app,  ota_0,   0x10000, 0x480000,
-app1,     app,  ota_1,   0x490000,0x480000,
-ffat,     data, fat,     0x910000,0x16E0000,
-coredump, data, coredump,0x1FF0000,0x10000,
+﻿# MotoNav-1.75C-IDF partition table — 32 MB flash, single factory app, no OTA, no FAT
+# PLAN-019 / T-017 (2026-12-03): 只保留一个 app，去掉 otadata/app1/ffat，三者空间全部并入 app0。
+# 原表为 arduino-esp32 3.3.12 官方 large_fat_32MB.csv 的逐字复刻（见 PLAN-004）。
+#
+# 关键约定：
+#   - nvs 保持 0x9000/0x5000 不变 → Preferences / BLE 绑定 / dialstyle / 日志等级不丢
+#   - app0 用 factory subtype → 无 otadata 时 bootloader 无条件启动（官方单 app 约定）
+#   - app0 0x10000 + 0x1FE0000 = 0x1FF0000 = 31.875 MiB，正好接上末尾 coredump
+#   - coredump 保留 64K（独立 data 分区，不在合并范围内）
+#   - 改分区表后必须 idf.py fullclean 重建（CMake configure 缓存了分区信息）
+#   - 16MB XIP 边界说明见 docs/plans/PLAN-019-single-app-partition.md §4
+# Name,   Type, SubType, Offset,    Size,      Flags
+nvs,      data, nvs,      0x9000,   0x5000,
+app0,     app,  factory,  0x10000,  0x1FE0000,
+coredump, data, coredump, 0x1FF0000, 0x10000,

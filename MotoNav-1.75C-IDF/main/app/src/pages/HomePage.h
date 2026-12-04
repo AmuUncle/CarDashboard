@@ -185,7 +185,7 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
-  if (page == 4 || page == 5 || page == 6 || page == 7) { onWaitScreen = false; return; }  // 字体页/绘制测试页/拟真时钟页（PLAN-017/018）
+  if (page == 4 || page == 5 || page == 6 || page == 7) { onWaitScreen = false; return; }  // 字体页/绘制测试页/时钟页（PLAN-017/018）
   if (page == 3) { onWaitScreen = false; return; }
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画

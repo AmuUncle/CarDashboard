@@ -15,7 +15,6 @@ inline Target move(int page, int detail, bool horizontal, int sign) {
   }
   // 主页 / G 仪表 / 字体展示 / 绘制测试1 / 绘制测试2 / 拟真时钟 构成竖向循环：
   // sign<0（下滑）方向 0 → 3 → 4 → 5 → 6 → 7 → 0；sign>0 反向闭合。
-  // （PLAN-018 T-016 扩展，原为 0→3→4→5→6→0 五页环）
   if (page == 0) return sign < 0 ? Target{3, 0, true} : Target{7, 0, true};
   if (page == 3) return sign < 0 ? Target{4, 0, true} : Target{0, 0, true};
   if (page == 4) return sign < 0 ? Target{5, 0, true} : Target{3, 0, true};
@@ -46,7 +45,7 @@ inline void drawPageDots(int page, int detail, bool inNav) {
   if (page == 0 || page == 3 || page == 4 || page == 5 || page == 6 || page == 7) {
     const int sel = page == 0 ? 0 : page == 3 ? 1 : page == 4 ? 2
                   : page == 5 ? 3 : page == 6 ? 4 : 5;
-    for (int i = 0; i < 6; i++) aaDisc(438, CX + (i - 2.5f) * 10, 3, i == sel ? C_WHITE : DOT_DIM);
+    for (int i = 0; i < 6; i++) aaDisc(438, CX + (i * 2 - 5) * 5, 3, i == sel ? C_WHITE : DOT_DIM);
   }
   if (page == 1) for (int i = 0; i < 3; i++) {
     aaDisc(438, CX + (i - 1) * 18, 3, i == weatherRow(detail) ? C_WHITE : DOT_DIM);

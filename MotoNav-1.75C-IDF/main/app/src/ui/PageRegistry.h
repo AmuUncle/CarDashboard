@@ -27,6 +27,7 @@ namespace ui {
 
 class PageRegistry {
  public:
+  // 槽位上限：0..7（page 0/3/4/5/6/7 已注册，留 1/2 给左右页迁移）。
   static const int MAX_PAGES = 8;
 
   PageRegistry() { memset(slots_, 0, sizeof(slots_)); }

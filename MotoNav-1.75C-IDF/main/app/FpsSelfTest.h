@@ -27,7 +27,7 @@ void runFpsSelfTest() {
   setScreenDeg(oldDeg,false);themeIdx=1;nightOn=false;
   rasW=rasH=1200;rasBW=75;rasMpp=2;rasX0=-1200;rasY0=1200;
   rasHasPal=false;rasterViceValid=false;rasterBackValid=false;
-  memset(rasterBuf,0,RASTER_BUF_BYTES);
+  if(rasterBuf)memset(rasterBuf,0,rasterAllocatedBytes);   // PLAN-023：容量按实际分配
   for(int y=0;y<1200;y++) {
     if((y&31)==0)delay(0);
     for(int x=0;x<1200;x++) {

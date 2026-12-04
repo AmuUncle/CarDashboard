@@ -104,7 +104,9 @@ int ghostN = 0, ghostFrame = -1;
 #include "../../RasterContinuity.h"
 #define RASTER_MAX_BYTES (500 * 1024)   // 压缩后最大字节数
 #define RASTER_MAX_PX    (1300 * 1300)  // 最多像素数
-#define RASTER_BUF_BYTES (((1300 + 15) / 16) * ((1300 + 15) / 16) * 128)   // v2.6 按 16×16 小块存放
+// v2.6 按 16×16 小块存放。PLAN-023 起这只是**协议上限**（1300×1300），不再是分配尺寸：
+// 实际缓冲按每块地图的 header 算出（512×512 只需 131,072 B），由 rasterEnsure() 惰性分配。
+#define RASTER_BUF_BYTES (((1300 + 15) / 16) * ((1300 + 15) / 16) * 128)
 int rasBW = 0;                          // 每行多少个小块
 uint8_t *rasterBuf = nullptr;           // 每像素 4 位颜色编号
 bool rasterValid = false;
