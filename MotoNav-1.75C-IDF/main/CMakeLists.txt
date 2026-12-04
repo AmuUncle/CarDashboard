@@ -31,9 +31,7 @@ idf_component_register(
         "app/libraries/GFX_Library_for_Arduino/src/databus/Arduino_ESP32QSPI.cpp"
         "app/libraries/GFX_Library_for_Arduino/src/display/Arduino_CO5300.cpp"
         "app/libraries/GFX_Library_for_Arduino/src/canvas/Arduino_Canvas.cpp"
-        # PLAN-013：中文点阵字体数据（tools/cn_assets.py 预渲染，约 1.14MB Flash）。
-        # 纯 const 数组、不碰业务符号，独立编译单元不违反单编译单元原则（同 GFX 库 .cpp）。
-        "app/resources/cn_assets.cpp"
+        # cn_assets.cpp 与生成字库保留在源码树；当前固件不引用展示/测试页，因此暂不编译进镜像。
     INCLUDE_DIRS
         "."
         "compat"

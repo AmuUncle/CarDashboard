@@ -116,7 +116,7 @@ bool slidePrepare(int target, int detail);
 void slideCompose(int p);
 void slideCommit();
 void slideCancel();
-void slideAnimate(float p0, float p1, int ms);
+void slideAnimationTick();
 void touchVectorToCanvas(float &dx, float &dy);
 void musicTick();
 void weatherTick();
@@ -216,6 +216,7 @@ void makeBleName();
 void setup();
 void idlePowerOffShutdown();
 void serialConsoleTick();                                // 串口命令行（SerialConsole.h，loop 与开机循环共用）
+void speedTestSetRealSpeed(int speed, uint32_t at);       // 串口速度模拟期间缓存真实 BLE 车速
 void gInstrumentNotify();
 bool controlTouchGate(bool down, uint32_t now);
 void drawTrafficLightLab(uint32_t now);

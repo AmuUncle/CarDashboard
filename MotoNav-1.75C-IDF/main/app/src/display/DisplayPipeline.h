@@ -13,6 +13,8 @@ uint16_t *flushSrcOverride = nullptr;
 SemaphoreHandle_t flushReq = nullptr, flushDone = nullptr;
 uint16_t *volatile flushSrc = nullptr;
 volatile uint32_t flushMsAcc = 0, flushCnt = 0;
+// End-to-end flushTask time for slide-composition frames (packing + QSPI); read/reset after flushDone.
+uint32_t slideFlushTaskUsTotal = 0, slideFlushTaskUsMax = 0, slideFlushTaskCount = 0;
 enum DisplayPipelineMode : uint8_t { DISPLAY_UNAVAILABLE, DISPLAY_SYNC_SINGLE, DISPLAY_ASYNC_DOUBLE };
 DisplayPipelineMode displayPipelineMode = DISPLAY_UNAVAILABLE;
 
@@ -44,6 +46,11 @@ void displayEndSlide() {
 
 void displayUnlockCanvas() { slideFbFixed = false; }
 uint16_t *displayOutputOverride() { return flushSrcOverride; }
+void displayResetSlideMetrics() {
+  slideFlushTaskUsTotal = 0;
+  slideFlushTaskUsMax = 0;
+  slideFlushTaskCount = 0;
+}
 
 // ---- v2.6 快速刷屏：自己往屏幕数据线上排队发送，两块缓冲轮流用（一块在传、一块在准备）----
 #include "../../QuarterTurnBlit.h"
@@ -239,10 +246,18 @@ void __attribute__((optimize("O3"))) fastPush(const uint16_t *fb) {
 void flushTask(void *arg) {
   for (;;) {
     xSemaphoreTake(flushReq, portMAX_DELAY);
+    const bool slideFrame = slideFbFixed;
     uint32_t t0 = millis();
+    uint32_t slideT0 = micros();
     if (fastDev) fastPush(flushSrc);
     else panel->draw16bitRGBBitmap(0, 0, flushSrc, LCD_WIDTH, LCD_HEIGHT);
     flushMsAcc += millis() - t0; flushCnt++;
+    if (slideFrame) {
+      const uint32_t elapsed = micros() - slideT0;
+      slideFlushTaskUsTotal += elapsed;
+      if (elapsed > slideFlushTaskUsMax) slideFlushTaskUsMax = elapsed;
+      slideFlushTaskCount++;
+    }
     xSemaphoreGive(flushDone);
   }
 }

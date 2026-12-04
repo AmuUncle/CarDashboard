@@ -26,6 +26,7 @@ char homeClockDate[11]={};
 #include "dials/DialDigital.h"
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
+#include "dials/DialGradientSpeed.h"
 // 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
 #include "dials/DialPocket.h"
 #include "dials/DialRoman.h"
@@ -33,8 +34,6 @@ char homeClockDate[11]={};
 #include "dials/DialBlack.h"
 // 独立绘制三款（极简黑盘/橙扇大数字/绿大数字）：各自自包含，只依赖 DialCommon/DialClassic 工具。
 #include "dials/DialMinimal.h"
-#include "dials/DialBigOrange.h"
-#include "dials/DialBigGreen.h"
 uint16_t riderColor(char ch) {
   switch (ch) {
     case 'K': return 0x18C6;
@@ -133,7 +132,6 @@ unsigned long pageAt = 0;
 void drawPageDots() { FixedPageLayout::drawPageDots(page, wxDetail, inNav); }
 
 // ===== 表盘样式切换：状态保存、循环（设置页已移除，入口=主页点按 + BLE #DIAL）=====
-#include "FontGallery.h"   // page 4 字体展示页
 void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
 void dialStyleSave() {
   Preferences pr;
@@ -147,13 +145,23 @@ void dialStyleSet(int id) {
 }
 void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
 
-// 字体展示页（page 4）已迁为 ui::Page 子类，见 src/ui/pages/FontGalleryPage.h；
-// 由 PageNavigation::renderPage 通过 uiPages.draw() 统一分发，旧 drawFontGallery() 已删除。
-
 void drawHomeClock(bool force=false) {
   if(deviceControls.asleep)return;
   if(!onWaitScreen||sliding||page!=0||inNav)return;
   const uint32_t now=millis();
+  if (dialStyle == DIAL_GRADIENT_SPEED) {
+    const bool hasSpeed = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
+    static int lastSpeed = -2;
+    static bool lastSpeedValid = false;
+    const int currentSpeed = hasSpeed ? speedKmh : -1;
+    if (!force && currentSpeed == lastSpeed && hasSpeed == lastSpeedValid) return;
+    lastSpeed = currentSpeed;
+    lastSpeedValid = hasSpeed;
+    DialGradientSpeed::draw();
+    drawStatus();
+    needFlush = true;
+    return;
+  }
   static uint32_t lastDraw=0;
   if(!force&&(uint32_t)(now-lastDraw)<16)return;   // ~60fps 扫秒
   lastDraw=now;
@@ -168,12 +176,11 @@ void drawHomeClock(bool force=false) {
     case DIAL_DIGITAL: DialDigital::draw(valid,hour,minute,second); break;
     case DIAL_SPORT:   DialSport::draw(valid,hour,minute,second);   break;
     case DIAL_SPEED:   DialSpeed::draw(valid,hour,minute,second);   break;
+    case DIAL_GRADIENT_SPEED: DialGradientSpeed::draw(); break;
     case DIAL_ROMAN:   DialRoman::draw(valid,hour,minute,second);   break;
     case DIAL_ARABIC:  DialArabic::draw(valid,hour,minute,second);  break;
     case DIAL_BLACK:   DialBlack::draw(valid,hour,minute,second);   break;
     case DIAL_MINIMAL: DialMinimal::draw(valid,hour,minute,second); break;
-    case DIAL_BIGORANGE: DialBigOrange::draw(valid,hour,minute,second); break;
-    case DIAL_BIGGREEN:  DialBigGreen::draw(valid,hour,minute,second);  break;
     default:           DialClassic::draw(valid,hour,minute,second); break;
   }
   // 连接状态已合并到顶部 drawStatus()：连上不显示，未连显示断开图标。
@@ -185,7 +192,6 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
-  if (page == 4 || page == 5 || page == 6 || page == 7) { onWaitScreen = false; return; }  // 字体页/绘制测试页/时钟页（PLAN-017/018）
   if (page == 3) { onWaitScreen = false; return; }
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画

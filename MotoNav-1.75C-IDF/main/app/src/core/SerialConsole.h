@@ -10,12 +10,97 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include "driver/uart.h"
 #include "esp_heap_caps.h"      // $MEM 用 heap_caps_print_heap_info / largest / minEver
 
 #define CONSOLE_MAX 64
 char consoleBuf[CONSOLE_MAX];
 uint8_t consoleLen = 0;
+
+struct SpeedTestState {
+  bool active;
+  uint32_t startedAt, durationMs;
+  int targetKmh;
+  int realSpeedKmh;
+  uint32_t realSpeedAt;
+};
+SpeedTestState speedTest = {};
+static void consoleOut(const char *line);
+static void consoleOutf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// Real #v samples are held aside while the synthetic ramp owns speedKmh.
+void speedTestSetRealSpeed(int speed, uint32_t at) {
+  if (speedTest.active) {
+    speedTest.realSpeedKmh = speed;
+    speedTest.realSpeedAt = at;
+  } else {
+    speedKmh = speed;
+    speedAt = at;
+  }
+}
+
+static void speedTestStart(uint32_t durationMs, int targetKmh) {
+  if (!speedTest.active) {
+    speedTest.realSpeedKmh = speedKmh;
+    speedTest.realSpeedAt = speedAt;
+  }
+  speedTest.active = true;
+  speedTest.startedAt = millis();
+  speedTest.durationMs = durationMs;
+  speedTest.targetKmh = targetKmh;
+  speedKmh = 0;
+  speedAt = speedTest.startedAt;
+  navDirty = true;
+  consoleOutf("SPEEDTEST ramp 0->%d km/h in %lu s; target holds until $SPEEP,STOP",
+              targetKmh, (unsigned long)(durationMs / 1000));
+}
+
+static void speedTestStop() {
+  if (!speedTest.active) { consoleOut("SPEEDTEST not active"); return; }
+  const uint32_t now = millis();
+  speedTest.active = false;
+  if (speedTest.realSpeedKmh >= 0 && (uint32_t)(now - speedTest.realSpeedAt) < 5000) {
+    speedKmh = speedTest.realSpeedKmh;
+    speedAt = speedTest.realSpeedAt;
+  } else {
+    speedKmh = -1;
+    speedAt = 0;
+  }
+  navDirty = true;
+  consoleOutf("SPEEDTEST stopped; restored real speed=%d", speedKmh);
+}
+
+static void speedTestTick() {
+  if (!speedTest.active) return;
+  const uint32_t now = millis();
+  const uint32_t elapsed = now - speedTest.startedAt;
+  const float progress = elapsed >= speedTest.durationMs
+      ? 1.0f : elapsed / (float)speedTest.durationMs;
+  const int simulated = (int)(speedTest.targetKmh * progress + 0.5f);
+  if (simulated != speedKmh) navDirty = true;
+  speedKmh = simulated;
+  speedAt = now; // Keeps the held target valid until the explicit STOP command.
+}
+
+static bool consoleIsSpeedTestCommand(const char *cmd) {
+  return !strncmp(cmd, "$SPEEP,", 7) || !strncmp(cmd, "$SPEED,", 7);
+}
+
+static bool consoleParseSpeedTest(const char *cmd, uint32_t &durationMs, int &targetKmh) {
+  const char *comma = strchr(cmd, ',');
+  if (!comma) return false;
+  const char *secondsText = comma + 1;
+  char *end = nullptr;
+  const long seconds = strtol(secondsText, &end, 10);
+  if (end == secondsText || *end != ',') return false;
+  const char *targetText = end + 1;
+  const long target = strtol(targetText, &end, 10);
+  if (end == targetText || *end != '\0' || seconds < 1 || seconds > 120 || target < 0 || target > 999) return false;
+  durationMs = (uint32_t)seconds * 1000UL;
+  targetKmh = (int)target;
+  return true;
+}
 
 static bool consoleUart0Ready = false;      // UART0 RX 驱动只装一次
 // 临时诊断：每条输入路径首次收到字节时打一行（定位 monitor 该接哪个口后删除）
@@ -26,7 +111,6 @@ static void consoleOut(const char *line) {
   Serial.println(line);
   if (consoleUart0Ready) ESP_LOGI("console", "%s", line);
 }
-static void consoleOutf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void consoleOutf(const char *fmt, ...) {
   char line[256];
   va_list ap;
@@ -44,6 +128,8 @@ void serialConsolePrintHelp() {
   consoleOut("$BT      bluetooth status");
   consoleOut("$STAT    heap/uptime/flush stats");
   consoleOut("$MEM     heap detail: free/largest/minEver + per-bin");
+  consoleOut("$SPEEP,10,150  ramp speed 0->150 km/h in 10s (also $SPEED)");
+  consoleOut("$SPEEP,STOP    stop simulation and restore live speed");
   consoleOut("$HELP    this list");
 }
 
@@ -108,6 +194,18 @@ void serialConsoleExec(const char *cmd) {
     return;
   }
   if (!strcmp(cmd, "$HELP")) { serialConsolePrintHelp(); return; }
+  if (consoleIsSpeedTestCommand(cmd)) {
+    const char *args = strchr(cmd, ',') + 1;
+    if (!strcmp(args, "STOP")) { speedTestStop(); return; }
+    uint32_t durationMs = 0;
+    int targetKmh = 0;
+    if (!consoleParseSpeedTest(cmd, durationMs, targetKmh)) {
+      consoleOut("ERR: use $SPEEP,<seconds 1..120>,<km/h 0..999> or $SPEEP,STOP");
+      return;
+    }
+    speedTestStart(durationMs, targetKmh);
+    return;
+  }
   consoleOut("ERR unknown command, $HELP for list");
 }
 
@@ -144,6 +242,7 @@ static void consoleFeedChar(char c) {
 }
 
 void serialConsoleTick() {
+  speedTestTick();
   if (!consoleUart0Ready) {
     // 接管 UART0 主 console 的 RX：IDF 默认不装 RX 驱动，monitor 敲进来的字节没人读。
     // TX 仍由 ESP_LOG 正常使用（走 FIFO 写），互不影响。懒加载一次即可。

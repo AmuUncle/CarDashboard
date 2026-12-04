@@ -18,16 +18,6 @@
 #include "src/graphics/TextBitmaps.h"
 #include "src/protocol/TextBitmapReceiver.h"
 #include "src/pages/HomePage.h"
-// PLAN-015 UI 骨架（T-013）与 PLAN-016 迁移批 1（T-014）：
-// 三件套必须放在 HomePage.h 之后（此时 gfx/aaDisc/cnText/CnFont 均已就位）、
-// PageNavigation.h 之前（renderPage 的字体页分支要用 uiPages/ui::Painter）。
-#include "src/ui/Painter.h"
-#include "src/ui/Page.h"
-#include "src/ui/PageRegistry.h"
-#include "src/ui/pages/FontGalleryPage.h"
-#include "src/ui/pages/DrawTestTextPage.h"        // PLAN-017：page5 绘制测试（文字+线条）
-#include "src/ui/pages/DrawTestGeometryPage.h"    // PLAN-017：page6 绘制测试（图形+图片）
-#include "src/ui/pages/ClassicWatchPage.h"        // PLAN-018：page7 拟真指针时钟页
 #include "src/pages/PairingPage.h"
 #include "src/pages/ArrivalAnimation.h"
 #include "src/pages/IncomingCall.h"
@@ -86,10 +76,6 @@ void pumpRx() {
 
 // 初始化：硬件、画布、持久化设置及蓝牙服务。
 void setup() {
-  ui::uiPages.add(4, &fontGalleryPage);                // PLAN-016 批 1：挂载字体展示页
-  ui::uiPages.add(5, &drawTestTextPage);               // PLAN-017：挂载绘制测试页 1/2
-  ui::uiPages.add(6, &drawTestGeometryPage);           // PLAN-017：挂载绘制测试页 2/2
-  ui::uiPages.add(7, &classicWatchPage);               // PLAN-018：挂载拟真时钟页
   makeBleName();                                       // v7.0 先算好蓝牙名（首页要显示）
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);   // 没打开串口监视器时打印不等待（v1.2 的修复）
@@ -109,7 +95,10 @@ void setup() {
     screenRot = pr.getInt("rot", 0) & 3;                            // v6.2 圆屏方向
     setScreenDeg(pr.getInt("rotd", screenRot * 90), false);         // v6.4 任意角度
     bootBrand = BootAnimation::valid(pr.getInt("bootbrand", 0));
-    dialStyle = constrain(pr.getInt("dialstyle", DIAL_CLASSIC), 0, DIAL_COUNT - 1);
+    const int savedDialStyle = pr.getInt("dialstyle", DIAL_CLASSIC);
+    if (savedDialStyle == 10) dialStyle = DIAL_GRADIENT_SPEED;  // 旧版 10 号渐变速度表盘
+    else if (savedDialStyle >= DIAL_CLASSIC && savedDialStyle <= DIAL_MINIMAL) dialStyle = savedDialStyle;
+    else dialStyle = DIAL_CLASSIC;                              // 已移除的旧 8/9 与其他非法值
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）
@@ -310,6 +299,7 @@ void loop() {
 
   controlPowerKeyTick();
   touchPoll();
+  slideAnimationTick();
   batPoll();
   idlePowerPollSupply();
   const bool navigating = idlePowerOffNavigationActive(
@@ -324,7 +314,6 @@ void loop() {
   gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3));
   if(!deviceControls.asleep) {
   gInstrumentPageTick();
-  classicWatchPageTick();                              // PLAN-018：page7 扫秒持续重绘
   if(controlWakeFrame) {
     if(pairOn)drawPairScreen();
     else if(callOn)drawCallScreen();

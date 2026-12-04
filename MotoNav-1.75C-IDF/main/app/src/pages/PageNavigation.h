@@ -56,19 +56,6 @@ void gInstrumentPageTick() {
   last=millis();drawGInstrument();
 }
 
-// PLAN-018 T-016：拟真时钟页持续刷新（~60fps 扫秒），走 ui::Page 注册表，
-// 与 gInstrumentPageTick 同范式；静态页（4/5/6）仍只在唤醒帧重绘。
-void classicWatchPageTick() {
-  static uint32_t last = 0;
-  if (page != 7 || callOn || pairOn || sliding || millis() - last < 16) return;
-  last = millis();
-  ui::Painter painter;
-  ui::DrawContext ctx;
-  ctx.page = page; ctx.detail = wxDetail; ctx.preview = false; ctx.now = last;
-  ui::uiPages.draw(page, painter, ctx);
-  needFlush = true;
-}
-
 // ---- v5.5 跟手换页 ----
 // 触摸坐标和画面方向相反时改成 1（拖动时画面往手指反方向走就是反了）
 #define TOUCH_FLIP_X 1      // v5.5.1 实测左右是反的
@@ -76,6 +63,19 @@ void classicWatchPageTick() {
 #define DRAG_START  16        // 手指移动超过这么多像素才开始拖
 uint16_t *slideOld = nullptr, *slideNew = nullptr;
 uint16_t *slideOutBorrowed = nullptr;  // display pipeline owned; borrowed only for frame composition
+static const uint32_t SLIDE_FRAME_INTERVAL_MS = 16;
+struct SlidePerfStats {
+  uint32_t prepWaitUs, prepCopyUs, prepBufferUs, prepRenderUs;
+  uint32_t composeUsTotal, composeUsMax;
+  uint32_t frameGapUsTotal, frameGapUsMax;
+  uint32_t lastComposeUs;
+  uint16_t frames;
+  bool active;
+};
+SlidePerfStats slidePerf = {};
+bool slideAnimActive = false, slideFinalQueued = false, slideAnimCommit = false;
+float slideAnimFrom = 0, slideAnimTo = 0;
+uint32_t slideAnimStartAt = 0, slideAnimDurationMs = 0, slideLastFrameAt = 0;
 // 三缓冲合成输出（T-022）：434 KB，滑动期间临时占用，结束即释放。
 // 分配失败时退回「原地合成」——功能仍可用，但重叠区域可能有轻微残影。
 int16_t chordHalf[LCD_HEIGHT];   // 每一行在圆里的半宽（圆外不用算）
@@ -163,17 +163,7 @@ void renderPage(int p, int detail) {
   int keepDetail = wxDetail;
   bool ks = sliding;
   page = p; sliding = false;
-  if (p == 4 || p == 5 || p == 6 || p == 7) {
-    // PLAN-016 字体页；PLAN-017 绘制 API 测试页；PLAN-018 拟真时钟页，均走 ui::Page 注册表。
-    // preview=true 表示这是一张独立帧（滑屏预渲染/取消重建/主循环绘制共用），
-    // 页面内不得写全局状态；needFlush 由本适配层统一置位（slidePrepare 之后会强制清掉）。
-    ui::Painter painter;
-    ui::DrawContext ctx;
-    ctx.page = p; ctx.detail = detail; ctx.preview = true; ctx.now = millis();
-    ui::uiPages.draw(p, painter, ctx);
-    needFlush = true;
-  }
-  else if (p == 3) drawGInstrument();
+  if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
   else if (p == 1) { wxDetail = detail; drawWeather(); }
   else if (inNav) drawNavFrame();
@@ -193,19 +183,32 @@ bool slidePrepare(int target, int detail) {
     }
     chordReady = true;
   }
+  uint32_t prepT0 = micros();
   flushWait();                                    // 等正在推的那帧推完，才能安全改动缓冲
+  const uint32_t prepWaitUs = micros() - prepT0;
   xSemaphoreGive(flushDone);                      // 归还"空闲"，供随后的 flushAsync 消费
+  memset(&slidePerf, 0, sizeof(slidePerf));
+  slidePerf.active = true;
+  slidePerf.prepWaitUs = prepWaitUs;
+  displayResetSlideMetrics();
   // 当前画布上就是屏幕最新画面；把另一块空出来当旧画面备份。
   // 不强制 fbCur=0：fbBuf[0]/[1] 是轮换的，强制切块会拿到上一帧的陈旧内容。
   slideNew = gfx->getFramebuffer();
   slideOld = (slideNew == fbBuf[0]) ? fbBuf[1] : fbBuf[0];
+  uint32_t t0 = micros();
   memcpy(slideOld, slideNew, BYTES);
+  slidePerf.prepCopyUs = micros() - t0;
   // 三缓冲（T-022）：再要一块独立的合成输出，让「读旧页 / 读新页 / 写结果」落在三块
   // 不同内存上，任何横向、纵向重叠都不可能发生。空载 PSRAM 约 626 KB，434 KB 可满足。
   // 分配失败不返回 false：退回原地合成，滑动仍然可用（旧方案，重叠区可能轻微残影）。
+  t0 = micros();
   slideOutBorrowed = displayBeginSlide(BYTES);
+  slidePerf.prepBufferUs = micros() - t0;
   resourceMarkStage(RESOURCE_STAGE_SLIDE, slideOutBorrowed ? "slide-buffer" : "slide-fallback");
+  t0 = micros();
   renderPage(target, detail);                     // 目标页画在当前画布（= slideNew）
+  slidePerf.prepRenderUs = micros() - t0;
+  slideLastFrameAt = millis() - SLIDE_FRAME_INTERVAL_MS;
   sliding = true;
   needFlush = false; frameIsMap = false;
   return true;
@@ -213,11 +216,11 @@ bool slidePrepare(int target, int detail) {
 
 // 合成一帧：新页面已经进来 p 像素（盖在上面），旧页面往同方向退 30%、变暗，交界处一道阴影
 void slideCompose(int p) {
+  const uint32_t composeT0 = micros();
   const int W = LCD_WIDTH, H = LCD_HEIGHT;
   if (p < 0) p = 0;
   if (p > (dragHoriz ? W : H)) p = dragHoriz ? W : H;
-  // 画布固定后是原地合成，写之前必须等上一帧推完，否则会撕裂正在传的那一帧。
-  flushWait(); xSemaphoreGive(flushDone);
+  // 调用方只在 flushDone 空闲令牌可立即取得时进入；动画帧不会阻塞主循环等传屏。
   // 原地合成（无独立输出块）时 fb 与 slideNew 同块，必须每帧重建防止跨帧累积；
   // 三缓冲模式读源与写目标已分离，只在 slidePrepare 画一次即可。
   if (!slideOutBorrowed) renderPage(dragTarget, dragWeatherDetail);
@@ -297,6 +300,24 @@ void slideCompose(int p) {
   }
   flushAsync();                                         // 两块画布轮流：推这一帧的同时画下一帧
   needFlush = false; frameIsMap = false;
+  const uint32_t nowUs = micros();
+  const uint32_t composeUs = nowUs - composeT0;
+  slidePerf.composeUsTotal += composeUs;
+  if (composeUs > slidePerf.composeUsMax) slidePerf.composeUsMax = composeUs;
+  if (slidePerf.lastComposeUs) {
+    const uint32_t gapUs = nowUs - slidePerf.lastComposeUs;
+    slidePerf.frameGapUsTotal += gapUs;
+    if (gapUs > slidePerf.frameGapUsMax) slidePerf.frameGapUsMax = gapUs;
+  }
+  slidePerf.lastComposeUs = nowUs;
+  if (slidePerf.frames < UINT16_MAX) slidePerf.frames++;
+}
+
+// Non-blocking readiness probe: restore the token immediately if the prior frame finished.
+bool slideFrameReady() {
+  if (!flushDone || xSemaphoreTake(flushDone, 0) != pdTRUE) return false;
+  xSemaphoreGive(flushDone);
+  return true;
 }
 
 // 结束滑动：等最后一帧推完 → 交还合成输出块 → 解锁画布。
@@ -308,6 +329,20 @@ void slideTeardown() {
   xSemaphoreGive(flushDone);
   displayEndSlide();
   slideOutBorrowed = nullptr;
+  slideAnimActive = false;
+  slideFinalQueued = false;
+  if (slidePerf.active) {
+    const uint32_t composeAvg = slidePerf.frames ? slidePerf.composeUsTotal / slidePerf.frames : 0;
+    const uint32_t gapAvg = slidePerf.frames > 1 ? slidePerf.frameGapUsTotal / (slidePerf.frames - 1) : 0;
+    const uint32_t flushAvg = slideFlushTaskCount ? slideFlushTaskUsTotal / slideFlushTaskCount : 0;
+    LOGI("SLIDE PERF prepWait=%luus prepCopy=%luus prepBuf=%luus prepDraw=%luus frames=%u composeAvg=%luus composeMax=%luus gapAvg=%luus gapMax=%luus flushAvg=%luus flushMax=%luus flushN=%lu",
+         (unsigned long)slidePerf.prepWaitUs, (unsigned long)slidePerf.prepCopyUs,
+         (unsigned long)slidePerf.prepBufferUs, (unsigned long)slidePerf.prepRenderUs,
+         (unsigned)slidePerf.frames, (unsigned long)composeAvg, (unsigned long)slidePerf.composeUsMax,
+         (unsigned long)gapAvg, (unsigned long)slidePerf.frameGapUsMax,
+         (unsigned long)flushAvg, (unsigned long)slideFlushTaskUsMax, (unsigned long)slideFlushTaskCount);
+    slidePerf.active = false;
+  }
 }
 
 // 换页完成
@@ -319,9 +354,7 @@ void slideCommit() {
   pageAt = millis();
   // 合成到终点时画布上已经是完整的新页面，不需要再拷贝
   needFlush = true; frameIsMap = false;
-  if (page == 4 || page == 5 || page == 6 || page == 7) {
-    onWaitScreen = false;
-  } else if (page == 3) {
+  if (page == 3) {
     onWaitScreen = false;
   } else if (page == 2) {
     onWaitScreen = false; musicDirty = true; pendingEvt = "T,M,Q";
@@ -340,8 +373,7 @@ void slideCancel() {
   slideTeardown();                                            // 交还输出块、解锁画布
   sliding = false; dragging = false;
   renderPage(page, wxDetail);
-  if (page == 4 || page == 5 || page == 6 || page == 7) onWaitScreen = false;
-  else if (page == 3) onWaitScreen = false;
+  if (page == 3) onWaitScreen = false;
   else if (page == 2) musicDirty = true;
   else if (page == 1) wxDirty = false;
   else if (inNav) navDirty = true;
@@ -349,16 +381,29 @@ void slideCancel() {
   needFlush = true;
 }
 
-// 从 p0 顺势滑到 p1（先快后慢）；ms = 时长
-void slideAnimate(float p0, float p1, int ms) {
-  unsigned long t0 = millis();
-  for (;;) {
-    float t = (millis() - t0) / (float)ms;
-    if (t >= 1) break;
-    float e = 1 - (1 - t) * (1 - t) * (1 - t);         // ease-out
-    slideCompose((int)(p0 + (p1 - p0) * e));
+// Progress drag and release frames from the main loop; never spin/wait for a frame here.
+void slideAnimationTick() {
+  if (!sliding) return;
+  const uint32_t now = millis();
+  if (slideAnimActive) {
+    if (slideFinalQueued) {
+      if (!slideFrameReady()) return;
+      if (slideAnimCommit) slideCommit(); else slideCancel();
+      return;
+    }
+    if (now - slideLastFrameAt < SLIDE_FRAME_INTERVAL_MS || !slideFrameReady()) return;
+    float t = slideAnimDurationMs ? (now - slideAnimStartAt) / (float)slideAnimDurationMs : 1.0f;
+    if (t > 1.0f) t = 1.0f;
+    const float e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); // ease-out
+    slideCompose((int)(slideAnimFrom + (slideAnimTo - slideAnimFrom) * e));
+    slideLastFrameAt = now;
+    if (t >= 1.0f) slideFinalQueued = true;
+    return;
   }
-  slideCompose((int)p1);
+  if (dragging && now - slideLastFrameAt >= SLIDE_FRAME_INTERVAL_MS && slideFrameReady()) {
+    slideCompose((int)dragP); // touchPoll coalesces naturally: use the newest sampled position
+    slideLastFrameAt = now;
+  }
 }
 
 // 触摸向量统一换算：先修正芯片坐标的镜像，再按刷屏的逆旋转映射到画布。
@@ -397,13 +442,15 @@ void dragMove(int dx, int dy, unsigned long now) {
     }
     dragging = true;
     dragP = 0; dragV = 0; dragT = now;
+    slideLastFrameAt = now - SLIDE_FRAME_INTERVAL_MS;
   }
   float p = (dragHoriz ? dx : dy) * dragSign;
   if (p < 0) p = 0;
+  const int full = dragHoriz ? LCD_WIDTH : LCD_HEIGHT;
+  if (p > full) p = full;
   float dt = now - dragT;
   if (dt > 0) dragV = dragV * 0.5f + ((p - dragP) / dt) * 0.5f;
   dragP = p; dragT = now;
-  slideCompose((int)p);
 }
 
 // 松手：拖过 30% 或者往前甩出去 → 顺势滑完；否则弹回
@@ -416,8 +463,15 @@ void dragEnd() {
   float left = fabsf(target - dragP);
   int ms = 140 + (int)(260 * left / full);
   if (go && dragV > 0.5f) ms = max(140, (int)(ms * 0.75f));   // 甩得快就滑得快
-  slideAnimate(dragP, target, ms);
-  if (go) slideCommit(); else slideCancel();
+  slideAnimFrom = dragP;
+  slideAnimTo = target;
+  slideAnimStartAt = millis();
+  slideAnimDurationMs = (uint32_t)ms;
+  slideAnimCommit = go;
+  slideAnimActive = true;
+  slideFinalQueued = false;
+  dragging = false;
+  slideLastFrameAt = slideAnimStartAt - SLIDE_FRAME_INTERVAL_MS;
 }
 
 // 来电等情况：直接放弃拖动

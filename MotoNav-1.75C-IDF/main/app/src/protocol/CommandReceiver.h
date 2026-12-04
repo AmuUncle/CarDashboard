@@ -14,7 +14,7 @@ void resetNavState() {
   ghostN = 0;                                           // v4.4
   cruiseOn = false;                                     // v4.8
   trafN = 0; rerouteAt = 0; fasterAt = 0; gpsWeak = false;   // v5.0
-  speedKmh = -1; speedAt = 0;
+  speedTestSetRealSpeed(-1, 0);
   gpsValid = false; gpsAt = 0; gpsCourse = -1; gpsAcc = -1;   // v7.13 断开/清屏：位置一并失效
   hasCam = false;
   laneN = 0;
@@ -115,11 +115,12 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..9（0 经典 / 1 数字 / 2 运动 / 3 车速 / 4 罗马 / 5 奶油 / 6 黑盘
-  // / 7 极简黑盘 / 8 橙扇大数字 / 9 绿大数字），回 ACK "DIAL,n"（失败时回当前值）
+  // 表盘样式切换：#DIAL,0..8（8 为渐变纯速度）；旧编号 10 作为兼容别名。
+  // 回 ACK "DIAL,n"（失败时回当前值）。
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
-    if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
+    if (id == 10) dialStyleSet(DIAL_GRADIENT_SPEED);
+    else if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
     pendingDialAck = "DIAL," + String(dialStyle);
     return;
   }
@@ -141,8 +142,8 @@ void handleText(const String &m) {
   if (m == "C") { stopArriveFx(); progReset(); resetNavState(); drawWaiting(WAIT_READY); return; }
 
   if (m.startsWith("#v,")) {
-    speedKmh = constrain(m.substring(3).toInt(), -1, 999);
-    speedAt = speedKmh < 0 ? 0 : millis();   // v7.13 -1 = 无有效速度，时间戳也要清（否则被当成新鲜数据）
+    const int incomingSpeed = constrain(m.substring(3).toInt(), -1, 999);
+    speedTestSetRealSpeed(incomingSpeed, incomingSpeed < 0 ? 0 : millis()); // -1 表示无有效速度
     navDirty = true;
     return;
   }
