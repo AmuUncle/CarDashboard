@@ -17,8 +17,19 @@ void helperLoop(void *) {
 void helperInit() {
   helpGo = xSemaphoreCreateBinary();
   helpDone = xSemaphoreCreateBinary();
+  if (!helpGo || !helpDone) {
+    LOGW("ROW helper disabled: semaphore allocation failed");
+    if (helpGo) { vSemaphoreDelete(helpGo); helpGo = nullptr; }
+    if (helpDone) { vSemaphoreDelete(helpDone); helpDone = nullptr; }
+    return;
+  }
   // v5.8 优先级比推屏任务高：画底图只要几毫秒，推屏晚一点开始没关系（它不卡画面）
-  if (xTaskCreatePinnedToCore(helperLoop, "help", 4096, nullptr, 3, &helperTask, 0) != pdPASS) helperTask = nullptr;   // v5.8 优先级 1 → 3
+  if (xTaskCreatePinnedToCore(helperLoop, "help", 4096, nullptr, 3, &helperTask, 0) != pdPASS) {
+    helperTask = nullptr;
+    vSemaphoreDelete(helpGo); helpGo = nullptr;
+    vSemaphoreDelete(helpDone); helpDone = nullptr;
+    LOGW("ROW helper disabled: task creation failed; rendering on caller core");
+  }
 }
 
 // 把 [y0, y1) 这些行分给两个核心：v6.0 主核心画上半，另一个核心画下半（圆形的东西上下对称，活一样多）

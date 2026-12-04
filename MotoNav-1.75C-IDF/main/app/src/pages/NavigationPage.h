@@ -28,6 +28,16 @@ void animateRing() {
 // 按当前全部状态画一整帧导航画面
 void drawNavFrame() {
   onWaitScreen = false;                                 // v3.6 离开首页，猫猫不再动
+  if (inNav) resourceMarkStage(RESOURCE_STAGE_NAV, "navigation");
+  if (inNav && !cruiseOn && !mapResourcesReady) {
+    gfx->fillScreen(C_BLACK);
+    drawStatus();
+    drawSpeedBlock(hasCam && camLimit > 0 && speedKmh > camLimit);
+    printCentered("MAP MEMORY LOW", CX, 285, 2, C_ORANGE);
+    printCentered("STOP NAV TO RETRY", CX, 320, 1, C_GREY);
+    needFlush = true;
+    return;
+  }
   if (mapModeActive()) { drawMapFrame(); return; }      // v2.0 小地图
   viewInit = false;
   if (cruiseOn) {                                       // v4.8 巡航但还没有地图：只显示车速和测速

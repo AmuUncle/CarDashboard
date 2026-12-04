@@ -2,6 +2,9 @@
 // 导航状态重置、文字命令和总消息入口。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
 void resetNavState() {
   cancelPendingRaster();
+  rasterReleaseBuffers();
+  mapReleaseResources();
+  resourceMarkStage(0, "map-released");
   trafficLightFrame.clear();trafficLightLab.clear();
   if (idlePowerOffNavigationActive(true, inNav, cruiseOn, navDir == "A"))
     idlePowerOffReset(&idlePowerOffTimer, millis());

@@ -72,6 +72,7 @@ bool rasterEnsure(size_t need, bool withBack = true) {
   }
   return true;
 }
+
 bool rasterViceValid = false;
 tinfl_decompressor *viceInflater = nullptr;
 uint16_t viceEdgePal[7][257];
@@ -85,6 +86,21 @@ uint8_t viceBaseShift = 13;
 uint8_t rasterViceVersion = 0;
 const uint16_t *vicePatchData = nullptr;
 uint16_t vicePatchCount = 0;
+
+// 导航清除/断连时释放会话级栅格缓存；固定地图索引缓冲另由 mapReleaseResources 管理。
+void rasterReleaseBuffers() {
+  free(rasterBuf); rasterBuf = nullptr; rasterAllocatedBytes = 0;
+  free(rasterBackBuf); rasterBackBuf = nullptr; rasterBackBytes = 0;
+#if MOTONAV_RASTER_SMOOTHING
+  free(rasterTiles); rasterTiles = nullptr;
+  free(rasterBackTiles); rasterBackTiles = nullptr;
+  rasterTilesValid = false;
+#endif
+  rasterValid = false; rasterBackValid = false; rasterVice = nullptr; rasterViceValid = false;
+  vicePatchData = nullptr; vicePatchCount = 0;
+  rasterFrame = -1; rasBW = 0; rasX0 = rasY0 = 0; rasW = 0; rasH = 0; rasterAt = 0;
+  rasterCarriesBuildings = false; rasterBackHeader = {};
+}
 
 void initViceSampling() {
   static bool ready = false;

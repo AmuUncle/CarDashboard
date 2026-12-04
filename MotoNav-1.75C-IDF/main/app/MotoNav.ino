@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include "src/core/DeviceContext.h"
 #include "src/core/Log.h"
+#include "src/diagnostics/ResourceDiagnostics.h"
 #include "src/core/FunctionDeclarations.h"
 #include "src/connectivity/Bluetooth.h"
 #include "src/display/DisplayPipeline.h"
@@ -122,11 +123,18 @@ void setup() {
   panel->setBrightness(200);
 
   iconBuf = (uint16_t *)ps_malloc(ICON_BUF_W * ICON_BUF_H * 2);   // v1.8.1 图标缓存
+  if (!iconBuf) resourceLogAllocFailure("icon-cache", ICON_BUF_W * ICON_BUF_H * 2, MALLOC_CAP_SPIRAM);
   buildRingLut();                                                   // v1.8.3 抗锯齿圆环查找表
-  mapInit();                                                        // v2.0 小地图缓冲
+  // 地图接收、索引和路线工作区在首批地图数据到达时再申请，避免空闲仪表常驻占用 PSRAM。
   for (int i = 0; i < IMG_SLOTS; i++) {
     imgs[i].show = (uint8_t *)ps_malloc(IMG_MAX);
     imgs[i].recv = (uint8_t *)ps_malloc(IMG_MAX);
+    if (!imgs[i].show) resourceLogAllocFailure("text-image-show", IMG_MAX, MALLOC_CAP_SPIRAM);
+    if (!imgs[i].recv) resourceLogAllocFailure("text-image-recv", IMG_MAX, MALLOC_CAP_SPIRAM);
+    if (!imgs[i].show || !imgs[i].recv) {
+      free(imgs[i].show); imgs[i].show = nullptr;
+      free(imgs[i].recv); imgs[i].recv = nullptr;
+    }
     imgs[i].showW = 0; imgs[i].showH = 0; imgs[i].recvId = -1;
   }
 
@@ -136,6 +144,7 @@ void setup() {
   initRotSpan();                                                    // v6.4 任意角度用
   initDoubleBuffer();                                               // v2.2 双缓冲 + 核心 0 刷屏
   helperInit();                                                     // v5.7 另一个核心帮忙画底图
+  resourceMarkStage(RESOURCE_STAGE_READY, "ready");
 
   const bool animateBoot=bootBrand != BootAnimation::Off && gfx->getFramebuffer();
 

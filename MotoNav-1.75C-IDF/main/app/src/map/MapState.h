@@ -124,6 +124,8 @@ String pendingAck = "";     // 待发给手机的确认
 
 // ---- 地图块（正在显示的）----
 uint8_t *mapShow = nullptr;
+bool mapResourcesReady = false;
+bool mapInitFailed = false;
 bool mapValid = false;
 int mapFrame = -1;
 int32_t mapOx = 0, mapOy = 0;     // 地图块原点（米，手机坐标系）

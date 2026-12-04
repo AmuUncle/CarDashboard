@@ -8,6 +8,7 @@ void handleBitmap(const uint8_t *d, int n) {
   int off = d[8] | (d[9] << 8);
   if (slot >= IMG_SLOTS) return;
   TextImg &im = imgs[slot];
+  if (!im.show || !im.recv) return;               // 该可选图片槽位未能完整分配，忽略位图包
   if (w == 0 || h == 0 || parts == 0) {          // 空图：清掉这一栏
     im.showW = 0; im.showH = 0; im.recvId = -1;
     navDirty = true;

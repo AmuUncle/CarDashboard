@@ -1,15 +1,19 @@
 #pragma once
 #include "GameRouteDots.h"
 // 路线接收、进度和路线绘制。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
+bool validateRoutePayload(const uint8_t *p, uint32_t len) {
+  if (!mapResourcesReady || len < 12) return false;
+  const uint16_t n = rdu16(p + 10);
+  return n >= 1 && n <= ROUTE_PTS && 12 + (uint32_t)(n - 1) * 4 <= len;
+}
+
 void parseRoute(const uint8_t *p, uint32_t len) {
+  if (!validateRoutePayload(p, len)) return;
   routeSegmentCache.clear();
   routeN = 0;
-  if (len < 12) return;
   int frame = rdu16(p);
   int32_t x = rd32(p + 2), y = rd32(p + 6);
   int n = rdu16(p + 10);
-  if (n > ROUTE_PTS) n = ROUTE_PTS;
-  if (n < 1 || 12 + (uint32_t)(n - 1) * 4 > len) return;
   routeX[0] = x; routeY[0] = y;
   for (int i = 1; i < n; i++) {
     x += rd16(p + 12 + 4 * (i - 1)); y += rd16(p + 14 + 4 * (i - 1));
@@ -170,14 +174,13 @@ void drawRouteRange(float a, float b, float cx, float cy, float sc, float cs, fl
 }
 
 // v4.4 原路线：格式和导航路线一样（坐标系、起点、点数、差值），后面的红绿灯不管
+bool validateGhostPayload(const uint8_t *p, uint32_t len);
 void parseGhost(const uint8_t *p, uint32_t len) {
+  if (!validateGhostPayload(p, len)) return;
   ghostN = 0;
-  if (!ghostX || len < 12) return;
   int frame = rdu16(p);
   int32_t x = rd32(p + 2), y = rd32(p + 6);
   int n = rdu16(p + 10);
-  if (n > GHOST_PTS) n = GHOST_PTS;
-  if (n < 2 || 12 + (uint32_t)(n - 1) * 4 > len) return;
   ghostX[0] = x; ghostY[0] = y;
   for (int i = 1; i < n; i++) {
     x += rd16(p + 12 + 4 * (i - 1)); y += rd16(p + 14 + 4 * (i - 1));
@@ -193,6 +196,12 @@ void parseGhost(const uint8_t *p, uint32_t len) {
     gbBox[4 * b] = x0; gbBox[4 * b + 1] = y0; gbBox[4 * b + 2] = x1; gbBox[4 * b + 3] = y1;
   }
   ghostN = n; ghostFrame = frame;
+}
+
+bool validateGhostPayload(const uint8_t *p, uint32_t len) {
+  if (!mapResourcesReady || !ghostX || len < 12) return false;
+  const uint16_t n = rdu16(p + 10);
+  return n >= 2 && n <= GHOST_PTS && 12 + (uint32_t)(n - 1) * 4 <= len;
 }
 
 // v4.4 画原路线：橙色细线，画在导航路线下面（两条重合的地方只看到导航路线，分开的地方才露出来）

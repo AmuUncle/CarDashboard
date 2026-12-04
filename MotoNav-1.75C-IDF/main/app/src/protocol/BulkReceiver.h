@@ -7,6 +7,15 @@ void handleBulk(const uint8_t *d, int n) {
   int parts = d[3] | (d[4] << 8), seq = d[5] | (d[6] << 8);
   uint32_t total = (uint32_t)rd32(d + 7), off = (uint32_t)rd32(d + 11);
   if (type < 1 || type > 4) return;
+  const uint32_t maxBytes = type == 1 ? MAP_MAX : type == 2 ? ROUTE_MAX :
+                            type == 3 ? RASTER_MAX_BYTES : GHOST_MAX;
+  if (total == 0 || total > maxBytes || parts == 0 || parts > 4096 || seq >= parts) return;
+  if (!mapResourcesReady) {
+    if (!mapInit()) {
+      pendingAck = "N," + String(type) + "," + String(id);
+      return;
+    }
+  }
   Bulk &b = bulks[type];
   if (!b.buf || total == 0 || total > b.cap || parts == 0 || parts > 4096 || seq >= parts) return;
   if (id != b.id || total != b.total || parts != b.parts) {     // 新的一份：从头开始收
@@ -27,11 +36,27 @@ void handleBulk(const uint8_t *d, int n) {
   if (b.got >= b.parts) {
     b.done = true;
     if (type == 1) {
+      if (!validateMapPayload(b.buf, total)) {
+        b.done = false; b.got = 0; memset(b.mask, 0, sizeof(b.mask));
+        pendingAck = "N," + String(type) + "," + String(id);
+        return;
+      }
       uint8_t *t = mapShow; mapShow = b.buf; b.buf = t;   // 交换：新图显示，旧缓冲留着收下一块
       parseMap(mapShow, total);
+      resourceMarkStage(RESOURCE_STAGE_MAP, "map-loaded");
     } else if (type == 2) {
+      if (!validateRoutePayload(b.buf, total)) {
+        b.done = false; b.got = 0; memset(b.mask, 0, sizeof(b.mask));
+        pendingAck = "N," + String(type) + "," + String(id);
+        return;
+      }
       parseRoute(b.buf, total);
     } else if (type == 4) {
+      if (!validateGhostPayload(b.buf, total)) {
+        b.done = false; b.got = 0; memset(b.mask, 0, sizeof(b.mask));
+        pendingAck = "N," + String(type) + "," + String(id);
+        return;
+      }
       parseGhost(b.buf, total);                        // v4.4 原路线
     } else {
       b.done=false;

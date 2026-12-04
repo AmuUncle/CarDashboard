@@ -89,6 +89,9 @@ void serialConsoleExec(const char *cmd) {
   if (!strcmp(cmd, "$MEM")) {
     // 内存体检：free 是"还剩多少"，largest 是"一次最多能给多少"，minEver 是开机以来最低水位。
     // 三个一起看才能区分「真的没内存」和「总量够但碎成小块」。
+    consoleOutf("MEM stage=%s seen=0x%02X", resourceLatestStage, resourceStagesSeen);
+    consoleOutf("MEM display=%s mapStorage=%s mapInitFailed=%d",
+                displayPipelineModeName(), mapResourcesReady ? "ready" : "lazy/unavailable", (int)mapInitFailed);
     consoleOutf("MEM psram free=%u total=%u largest=%u minEver=%u",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),

@@ -130,9 +130,15 @@ void drawLanesAt(float centerX, float y0, float maxW, float h) {
   if (laneN <= 0) return;
   if (!laneCol) {
     laneCol = (uint16_t *)malloc(LANE_BUF_W * LANE_BUF_H * 2);
-    laneA = (uint8_t *)malloc(LANE_BUF_W * LANE_BUF_H);
-    if (!laneCol || !laneA) return;
+    if (!laneCol) resourceLogAllocFailure("lane-color", LANE_BUF_W * LANE_BUF_H * 2,
+                                          MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   }
+  if (!laneA) {
+    laneA = (uint8_t *)malloc(LANE_BUF_W * LANE_BUF_H);
+    if (!laneA) resourceLogAllocFailure("lane-alpha", LANE_BUF_W * LANE_BUF_H,
+                                        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+  if (!laneCol || !laneA) return;
   float lw = fminf(36 * h / 32, maxW / laneN);
   float x0 = centerX - lw * laneN / 2;
   // 1. 记录所有车道的图形

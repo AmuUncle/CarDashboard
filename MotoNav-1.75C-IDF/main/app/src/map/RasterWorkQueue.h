@@ -67,6 +67,7 @@ void pollRasterWork() {
 #endif
           );
       b.done=true;pendingAck="K,3,"+String(pendingRasterId);navDirty=true;
+      resourceMarkStage(RESOURCE_STAGE_MAP, "map-loaded");
       rasterCommitTiming(started);
       rasterWorkCancel(pendingRasterWork);
       return;

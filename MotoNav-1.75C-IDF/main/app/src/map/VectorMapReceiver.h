@@ -18,7 +18,40 @@ unsigned long lastMapDraw = 0;
 // 画图用的临时数组（内部内存，速度快）
 float *tmpX = nullptr, *tmpY = nullptr;
 
-void mapInit() {
+float *mapAllocWorkspace(size_t bytes, const char *name) {
+  float *p = (float *)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!p) {
+    p = (float *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p) LOGW("RESOURCE %s placed in PSRAM fallback bytes=%u", name, (unsigned)bytes);
+  }
+  if (!p) {
+    resourceLogAllocFailure(name, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    resourceLogAllocFailure(name, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+  return p;
+}
+
+void mapReleaseResources() {
+  for (int i = 1; i <= 4; ++i) {
+    free(bulks[i].buf); bulks[i].buf = nullptr; bulks[i].cap = 0;
+    bulks[i].id = -1; bulks[i].total = 0; bulks[i].parts = 0; bulks[i].got = 0; bulks[i].done = false;
+    memset(bulks[i].mask, 0, sizeof(bulks[i].mask));
+  }
+  free(ghostX); ghostX = nullptr; free(ghostY); ghostY = nullptr; free(gbBox); gbBox = nullptr;
+  free(mapShow); mapShow = nullptr; free(featOff); featOff = nullptr; free(featNp); featNp = nullptr;
+  free(featCls); featCls = nullptr; free(featBox); featBox = nullptr;
+  free(routeX); routeX = nullptr; free(routeY); routeY = nullptr; free(rbBox); rbBox = nullptr;
+  free(routeCum); routeCum = nullptr; free(routeCurv); routeCurv = nullptr;
+  free(lightX); lightX = nullptr; free(lightY); lightY = nullptr; free(lightU); lightU = nullptr;
+  free(tmpX); tmpX = nullptr; free(tmpY); tmpY = nullptr;
+  mapResourcesReady = false; mapInitFailed = false; mapValid = false; mapFeatN = 0;
+  routeN = 0; routeFrame = -1; lightN = 0; ghostN = 0; ghostFrame = -1;
+  routeSegmentCache.clear();
+}
+
+bool mapInit() {
+  if (mapResourcesReady) return true;
+  if (mapInitFailed) return false;
   mapCircleRows.init(CX,212.0f);
   routeSegmentCache.clear();
   bulks[1].cap = MAP_MAX;   bulks[1].buf = (uint8_t *)ps_malloc(MAP_MAX);
@@ -44,12 +77,57 @@ void mapInit() {
   lightX = (int32_t *)ps_malloc(sizeof(int32_t) * LIGHT_MAX);
   lightY = (int32_t *)ps_malloc(sizeof(int32_t) * LIGHT_MAX);
   lightU = (float *)ps_malloc(sizeof(float) * LIGHT_MAX);
-  tmpX = (float *)malloc(sizeof(float) * POLY_PTS);
-  tmpY = (float *)malloc(sizeof(float) * POLY_PTS);
+  tmpX = mapAllocWorkspace(sizeof(float) * POLY_PTS, "map-workspace-x");
+  tmpY = mapAllocWorkspace(sizeof(float) * POLY_PTS, "map-workspace-y");
+  const bool ok = bulks[1].buf && bulks[2].buf && bulks[3].buf && bulks[4].buf &&
+      ghostX && ghostY && gbBox && mapShow && featOff && featNp && featCls && featBox &&
+      routeX && routeY && rbBox && routeCum && routeCurv && lightX && lightY && lightU && tmpX && tmpY;
+  if (!ok) {
+    if (!bulks[1].buf) resourceLogAllocFailure("map-bulk", MAP_MAX, MALLOC_CAP_SPIRAM);
+    if (!bulks[2].buf) resourceLogAllocFailure("route-bulk", ROUTE_MAX, MALLOC_CAP_SPIRAM);
+    if (!bulks[3].buf) resourceLogAllocFailure("raster-bulk", RASTER_MAX_BYTES, MALLOC_CAP_SPIRAM);
+    if (!bulks[4].buf) resourceLogAllocFailure("ghost-bulk", GHOST_MAX, MALLOC_CAP_SPIRAM);
+    if (!mapShow) resourceLogAllocFailure("map-display", MAP_MAX, MALLOC_CAP_SPIRAM);
+    if (!ghostX) resourceLogAllocFailure("ghost-x", sizeof(int32_t) * GHOST_PTS, MALLOC_CAP_SPIRAM);
+    if (!ghostY) resourceLogAllocFailure("ghost-y", sizeof(int32_t) * GHOST_PTS, MALLOC_CAP_SPIRAM);
+    if (!gbBox) resourceLogAllocFailure("ghost-bounds", sizeof(int32_t) * 4 * (GHOST_PTS / RB_STEP + 2), MALLOC_CAP_SPIRAM);
+    if (!featOff) resourceLogAllocFailure("feature-offsets", sizeof(uint32_t) * FEAT_MAX, MALLOC_CAP_SPIRAM);
+    if (!featNp) resourceLogAllocFailure("feature-points", sizeof(uint16_t) * FEAT_MAX, MALLOC_CAP_SPIRAM);
+    if (!featCls) resourceLogAllocFailure("feature-classes", FEAT_MAX, MALLOC_CAP_SPIRAM);
+    if (!featBox) resourceLogAllocFailure("feature-bounds", sizeof(int16_t) * 4 * FEAT_MAX, MALLOC_CAP_SPIRAM);
+    if (!routeX || !routeY) resourceLogAllocFailure("route-coordinates", sizeof(int32_t) * ROUTE_PTS, MALLOC_CAP_SPIRAM);
+    if (!rbBox) resourceLogAllocFailure("route-bounds", sizeof(int32_t) * 4 * (ROUTE_PTS / RB_STEP + 2), MALLOC_CAP_SPIRAM);
+    if (!routeCum) resourceLogAllocFailure("route-distance", sizeof(float) * ROUTE_PTS, MALLOC_CAP_SPIRAM);
+    if (!routeCurv) resourceLogAllocFailure("route-curvature", ROUTE_PTS, MALLOC_CAP_SPIRAM);
+    if (!lightX || !lightY) resourceLogAllocFailure("light-coordinates", sizeof(int32_t) * LIGHT_MAX, MALLOC_CAP_SPIRAM);
+    if (!lightU) resourceLogAllocFailure("light-route-index", sizeof(float) * LIGHT_MAX, MALLOC_CAP_SPIRAM);
+    mapReleaseResources();
+    mapInitFailed = true;
+    return false;
+  }
+  mapResourcesReady = true;
+  return true;
+}
+
+// 在提交地图前验证所有点数和字节范围，防止临时绘图数组越界。
+bool validateMapPayload(const uint8_t *p, uint32_t len) {
+  if (!mapResourcesReady || len < 12) return false;
+  const uint16_t n = rdu16(p + 10);
+  if (n == 0 || n > FEAT_MAX) return false;
+  uint32_t pos = 12;
+  for (uint16_t i = 0; i < n; ++i) {
+    if (pos + 3 > len) return false;
+    const uint16_t np = rdu16(p + pos + 1);
+    pos += 3;
+    if (np > POLY_PTS || pos + (uint32_t)np * 4 > len) return false;
+    pos += (uint32_t)np * 4;
+  }
+  return true;
 }
 
 // 解析刚收齐的地图块，建立索引
 void parseMap(const uint8_t *p, uint32_t len) {
+  if (!validateMapPayload(p, len)) return;
   mapValid = false;
   if (len < 12) return;
   int frame = rdu16(p);

@@ -6,12 +6,44 @@ int fbCur = 0;                    // 画布当前用的是哪一块
 // 滑动换页期间锁定画布在 fbBuf[0]：此时 fbBuf[1] 被借去存旧画面，
 // 不能再让 flushAsync 把画布换过去（见 PageNavigation::slidePrepare）。
 bool slideFbFixed = false;
+uint16_t *slideOut = nullptr;       // 滑动合成缓冲归显示管线所有；页面仅借用指针
 // 滑动合成的独立输出块（三缓冲）。非空时推屏读它，画布保持不动，
 // 从而让「读旧页/读新页」与「写合成结果」落在三块不同内存上，彻底消除重叠污染。
 uint16_t *flushSrcOverride = nullptr;
 SemaphoreHandle_t flushReq = nullptr, flushDone = nullptr;
 uint16_t *volatile flushSrc = nullptr;
 volatile uint32_t flushMsAcc = 0, flushCnt = 0;
+enum DisplayPipelineMode : uint8_t { DISPLAY_UNAVAILABLE, DISPLAY_SYNC_SINGLE, DISPLAY_ASYNC_DOUBLE };
+DisplayPipelineMode displayPipelineMode = DISPLAY_UNAVAILABLE;
+
+const char *displayPipelineModeName() {
+  switch (displayPipelineMode) {
+    case DISPLAY_SYNC_SINGLE: return "sync-single";
+    case DISPLAY_ASYNC_DOUBLE: return "async-double";
+    default: return "unavailable";
+  }
+}
+
+uint16_t *displayBeginSlide(size_t bytes) {
+  if (!slideOut) {
+    slideOut = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (slideOut) memset(slideOut, 0, bytes);
+    else resourceLogAllocFailure("display-slide-output", bytes, MALLOC_CAP_SPIRAM);
+  }
+  flushSrcOverride = slideOut;
+  slideFbFixed = true;
+  return slideOut;
+}
+
+void displayEndSlide() {
+  flushSrcOverride = nullptr;
+  if (slideOut) { free(slideOut); slideOut = nullptr; }
+  if (fbBuf[1]) flushSrc = fbBuf[fbCur];
+  slideFbFixed = false;
+}
+
+void displayUnlockCanvas() { slideFbFixed = false; }
+uint16_t *displayOutputOverride() { return flushSrcOverride; }
 
 // ---- v2.6 快速刷屏：自己往屏幕数据线上排队发送，两块缓冲轮流用（一块在传、一块在准备）----
 #include "../../QuarterTurnBlit.h"
@@ -74,9 +106,19 @@ bool fastFlushInit() {
   if (spi_bus_add_device(SPI2_HOST, &dc, &fastDev) != ESP_OK) { fastDev = nullptr; return false; }
   for (int i = 0; i < 2; i++) {
     fastBuf[i] = (uint8_t *)heap_caps_aligned_alloc(16, FAST_PIX * 2, MALLOC_CAP_DMA);
-    if (!fastBuf[i]) { fastDev = nullptr; return false; }
+    if (!fastBuf[i]) {
+      resourceLogAllocFailure("display-dma", FAST_PIX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+      for (int j = 0; j < 2; ++j) { free(fastBuf[j]); fastBuf[j] = nullptr; }
+      spi_bus_remove_device(fastDev); fastDev = nullptr;
+      return false;
+    }
   }
   return true;
+}
+
+void fastFlushRelease() {
+  for (int i = 0; i < 2; ++i) { free(fastBuf[i]); fastBuf[i] = nullptr; }
+  if (fastDev) { spi_bus_remove_device(fastDev); fastDev = nullptr; }
 }
 
 // v7.7 RGB565 拆成 0x0GGRRBB 形式（绿、红、蓝之间留空），一次乘法就能三个颜色一起按权重混合
@@ -237,12 +279,39 @@ void flushSync() {
 
 void initDoubleBuffer() {
   fbBuf[0] = gfx->getFramebuffer();
+  if (!fbBuf[0]) {
+    LOGE("DISPLAY init failed: canvas framebuffer unavailable; drawing disabled");
+    return;
+  }
+  displayPipelineMode = DISPLAY_SYNC_SINGLE;
   fbBuf[1] = (uint16_t *)heap_caps_aligned_alloc(16, LCD_WIDTH * LCD_HEIGHT * 2, MALLOC_CAP_SPIRAM);
-  if (!fbBuf[1]) return;
+  if (!fbBuf[1]) {
+    resourceLogAllocFailure("display-backbuffer", (size_t)LCD_WIDTH * LCD_HEIGHT * 2, MALLOC_CAP_SPIRAM);
+    LOGW("DISPLAY using synchronous single-buffer mode");
+    return;
+  }
   memcpy(fbBuf[1], fbBuf[0], LCD_WIDTH * LCD_HEIGHT * 2);
-  if (fastFlushOn) fastFlushInit();                // v2.6 快速刷屏
+  if (fastFlushOn && !fastFlushInit()) LOGW("DISPLAY fast DMA unavailable; using panel fallback");
   flushReq = xSemaphoreCreateBinary();
   flushDone = xSemaphoreCreateBinary();
+  if (!flushReq || !flushDone) {
+    LOGE("DISPLAY async init failed: semaphore allocation");
+    if (flushReq) { vSemaphoreDelete(flushReq); flushReq = nullptr; }
+    if (flushDone) { vSemaphoreDelete(flushDone); flushDone = nullptr; }
+    fastFlushRelease();
+    free(fbBuf[1]); fbBuf[1] = nullptr;
+    LOGW("DISPLAY using synchronous single-buffer mode");
+    return;
+  }
   xSemaphoreGive(flushDone);
-  xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 2, nullptr, 0);
+  if (xTaskCreatePinnedToCore(flushTask, "flush", 4096, nullptr, 2, nullptr, 0) != pdPASS) {
+    LOGE("DISPLAY async init failed: flush task creation");
+    vSemaphoreDelete(flushReq); flushReq = nullptr;
+    vSemaphoreDelete(flushDone); flushDone = nullptr;
+    fastFlushRelease();
+    free(fbBuf[1]); fbBuf[1] = nullptr;
+    LOGW("DISPLAY using synchronous single-buffer mode");
+    return;
+  }
+  displayPipelineMode = DISPLAY_ASYNC_DOUBLE;
 }

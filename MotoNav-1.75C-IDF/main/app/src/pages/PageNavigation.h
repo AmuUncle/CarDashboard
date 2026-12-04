@@ -75,9 +75,9 @@ void classicWatchPageTick() {
 #define TOUCH_FLIP_Y 1      // 实机坐标确认：上下也反向；点按和手势使用同一校正
 #define DRAG_START  16        // 手指移动超过这么多像素才开始拖
 uint16_t *slideOld = nullptr, *slideNew = nullptr;
+uint16_t *slideOutBorrowed = nullptr;  // display pipeline owned; borrowed only for frame composition
 // 三缓冲合成输出（T-022）：434 KB，滑动期间临时占用，结束即释放。
 // 分配失败时退回「原地合成」——功能仍可用，但重叠区域可能有轻微残影。
-uint16_t *slideOut = nullptr;
 int16_t chordHalf[LCD_HEIGHT];   // 每一行在圆里的半宽（圆外不用算）
 bool chordReady = false;
 void drawNavFrame();
@@ -147,7 +147,7 @@ float dragP = 0, dragV = 0;                 // 新页面已经进来多少像素
 unsigned long dragT = 0;
 
 uint16_t *shownFrame() {
-  if (flushSrcOverride) return flushSrcOverride;   // 滑动中：屏幕上是合成输出块
+  if (displayOutputOverride()) return displayOutputOverride();   // 滑动中：屏幕上是合成输出块
   if (fbBuf[1] && flushSrc) return flushSrc;
   return gfx->getFramebuffer();
 }
@@ -203,12 +203,8 @@ bool slidePrepare(int target, int detail) {
   // 三缓冲（T-022）：再要一块独立的合成输出，让「读旧页 / 读新页 / 写结果」落在三块
   // 不同内存上，任何横向、纵向重叠都不可能发生。空载 PSRAM 约 626 KB，434 KB 可满足。
   // 分配失败不返回 false：退回原地合成，滑动仍然可用（旧方案，重叠区可能轻微残影）。
-  if (!slideOut) {
-    slideOut = (uint16_t *)heap_caps_malloc(BYTES, MALLOC_CAP_SPIRAM);
-    if (slideOut) memset(slideOut, 0, BYTES);     // 圆外区域保持黑，不留未初始化像素
-  }
-  flushSrcOverride = slideOut;
-  slideFbFixed = true;                            // 合成期间画布不许换块
+  slideOutBorrowed = displayBeginSlide(BYTES);
+  resourceMarkStage(RESOURCE_STAGE_SLIDE, slideOutBorrowed ? "slide-buffer" : "slide-fallback");
   renderPage(target, detail);                     // 目标页画在当前画布（= slideNew）
   sliding = true;
   needFlush = false; frameIsMap = false;
@@ -224,8 +220,8 @@ void slideCompose(int p) {
   flushWait(); xSemaphoreGive(flushDone);
   // 原地合成（无独立输出块）时 fb 与 slideNew 同块，必须每帧重建防止跨帧累积；
   // 三缓冲模式读源与写目标已分离，只在 slidePrepare 画一次即可。
-  if (!slideOut) renderPage(dragTarget, dragWeatherDetail);
-  uint16_t *fb = slideOut ? slideOut : gfx->getFramebuffer();
+  if (!slideOutBorrowed) renderPage(dragTarget, dragWeatherDetail);
+  uint16_t *fb = slideOutBorrowed ? slideOutBorrowed : gfx->getFramebuffer();
   int full = dragHoriz ? W : H;
   int q = p * 3 / 10;                                   // 旧页面退后的距离
   uint32_t k0 = 32 - (uint32_t)(p * 13 / full);         // 旧页面整体亮度：100% → 约 60%
@@ -310,10 +306,8 @@ void slideCompose(int p) {
 void slideTeardown() {
   flushWait();
   xSemaphoreGive(flushDone);
-  flushSrcOverride = nullptr;
-  if (slideOut) { free(slideOut); slideOut = nullptr; }
-  if (fbBuf[1]) flushSrc = fbBuf[fbCur];
-  slideFbFixed = false;
+  displayEndSlide();
+  slideOutBorrowed = nullptr;
 }
 
 // 换页完成
@@ -429,7 +423,7 @@ void dragEnd() {
 // 来电等情况：直接放弃拖动
 void dragAbort() {
   if (!dragging && !sliding) {                // 非滑动路径：只保证不留锁
-    slideFbFixed = false;
+    displayUnlockCanvas();
     return;
   }
   slideTeardown();                            // 等推完、还输出块、解锁画布
