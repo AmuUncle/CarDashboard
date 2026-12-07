@@ -207,3 +207,11 @@ static inline void cnTextCentered(const CnFont &f, const char *s, int cx, int cy
                                   uint16_t color, float scale = 1.f, int spacing = 0) {
   cnText(f, s, cx, (int)(cy - f.ascent * scale), color, 1, scale, spacing);
 }
+
+// PLAN-039 七段数码管车速：等宽数字以 cx 为中心水平居中，y 为行顶。
+// DSEG7 等宽（adv 恒定），cnText align=1 即按整串步进宽度居中，数字跳动不左右晃。
+// 语义封装，仅固定 align=1、默认 scale=1（80px 字模原尺寸显示）。
+static inline void cnNumber(const CnFont &f, const char *s, int cx, int y,
+                            uint16_t color, float scale = 1.f) {
+  cnText(f, s, cx, y, color, 1, scale);
+}

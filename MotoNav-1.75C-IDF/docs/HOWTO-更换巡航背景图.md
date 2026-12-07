@@ -7,7 +7,7 @@
 | 文件 | 作用 | 要不要手动改 |
 |---|---|---|
 | `res/background.png` | **源图**，你以后换的就是这个文件 | ✅ 换图覆盖它 |
-| `res/red_edge_glow_466_v2.png` | **超速红环素材**（PLAN-038，466×466 RGBA） | ✅ 想换红环效果才覆盖它 |
+| `res/red_edge_glow_466_outer_hd_30pct_w10.png` | **超速红环素材**（PLAN-038，RGBA 叠加层；任意尺寸自动裁到 466） | ✅ 想换红环效果才覆盖它，或改脚本 `DEFAULT_GLOW` |
 | `tools/cruise_bg.py` | 生成脚本（一次出正常 + 超速两张 RGB565 数组） | ❌ 不用动 |
 | `main/app/resources/cruise_bg.h/.cpp` | 正常背景（namespace `CruiseBg`） | ❌ 脚本生成，手改无效 |
 | `main/app/resources/cruise_bg_over.h/.cpp` | 超速背景（红环预合成，namespace `CruiseBgOver`） | ❌ 脚本生成，手改无效 |
@@ -52,7 +52,7 @@ python -m pip install pillow
 
 ```
 背景: ...\res\background.png
-红环: ...\res\red_edge_glow_466_v2.png
+红环: ...\res\red_edge_glow_466_outer_hd_30pct_w10.png
 尺寸: 466x466  每张 217156 像素 / 424.1 KiB（RGB565）
 已生成 cruise_bg.{h,cpp}      正常背景
 已生成 cruise_bg_over.{h,cpp} 超速背景（红环预合成）

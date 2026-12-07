@@ -7,7 +7,7 @@
     python tools/cruise_bg.py 别的图.png 别的红环.png    # 临时指定背景 + 红环素材
 
 默认源图: res/background.png（项目内，换图直接覆盖这个文件即可）
-默认红环: res/red_edge_glow_466_v2.png（PLAN-038，超速时叠加的红色发光环）
+默认红环: res/red_edge_glow_466_outer_hd_30pct_w10.png（PLAN-038，超速时叠加的红色发光环）
 非 466x466 的图会自动等比缩放 + 居中裁切到 466x466（cover 模式，不拉伸变形）。
 输出:
     main/app/resources/cruise_bg.{h,cpp}       正常背景 namespace CruiseBg
@@ -28,7 +28,7 @@ except ImportError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SRC = os.path.join(ROOT, "res", "background.png")
-DEFAULT_GLOW = os.path.join(ROOT, "res", "red_edge_glow_466_v2.png")
+DEFAULT_GLOW = os.path.join(ROOT, "res", "red_edge_glow_466_outer_hd_30pct_w10.png")
 OUT_DIR = os.path.join(ROOT, "main", "app", "resources")
 SIZE = 466
 
@@ -82,7 +82,7 @@ def main():
         raise SystemExit("找不到背景图: " + src + "\n请把图片放到 res/background.png 或传入完整路径")
     if not os.path.isfile(glow_src):
         raise SystemExit("找不到红环素材: " + glow_src + "\nPLAN-038 需要该素材生成超速背景；"
-                         "请放回 res/red_edge_glow_466_v2.png 或传入完整路径（不允许生成半成品）")
+                         "请放回 res/red_edge_glow_466_outer_hd_30pct_w10.png 或传入完整路径（不允许生成半成品）")
 
     # 1. 正常背景
     bg = Image.open(src)

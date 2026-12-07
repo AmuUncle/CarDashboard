@@ -42,8 +42,8 @@ struct DeviceControls {
     rawBoot=stableBoot=held; startupHeld=held; bootConsumed=held; rawAt=pressedAt=now;
   }
   void physicalChange() { ++revision; pending=true; dirty=true; }
-  // 1=tunnel, 2=lock, 3=wake. A wake consumes the entire press through release.
-  int bootPoll(bool held,uint32_t now) {
+  // 1=tunnel (unless suppressTunnel), 2=lock, 3=wake. A wake consumes the entire press through release.
+  int bootPoll(bool held,uint32_t now,bool suppressTunnel=false) {
     if(held!=rawBoot) { rawBoot=held;rawAt=now; }
     if(rawBoot!=stableBoot && uint32_t(now-rawAt)>=30) {
       stableBoot=rawBoot;
@@ -52,7 +52,8 @@ struct DeviceControls {
         if(asleep) { asleep=false;bootConsumed=true;dirty=true;return 3; }
       } else {
         if(startupHeld) {startupHeld=false;bootConsumed=false;return 0;}
-        if(!bootConsumed) { tunnel=!tunnel;physicalChange();return 1; }
+        // PLAN-040：巡航页短按由调用方切 DEMO/真实，吞掉原本的夜景模式副作用。
+        if(!bootConsumed) { if(!suppressTunnel){tunnel=!tunnel;physicalChange();} return 1; }
         bootConsumed=false;
       }
     }

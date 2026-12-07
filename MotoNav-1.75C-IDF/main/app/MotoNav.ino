@@ -365,11 +365,9 @@ void loop() {
   if (mapNow != wasMap) { wasMap = mapNow; navDirty = true; }   // 进出地图模式时整帧重画
   if (mapNow) navDirty = true;
 
-#if CRUISE_DEMO
-  // PLAN-037：DEMO 下 10fps 定时置脏，让本地模拟数据动起来（不改真实导航刷新逻辑）
+  // PLAN-040：运行期 DEMO 下 10fps 定时置脏，让本地模拟数据动起来（真实模式不加额外刷新）
   static uint32_t demoDirtyAt = 0;
-  if (millis() - demoDirtyAt >= 100) { demoDirtyAt = millis(); navDirty = true; }
-#endif
+  if (cruiseOn && cruiseDemoOn && millis() - demoDirtyAt >= 100) { demoDirtyAt = millis(); navDirty = true; }
 
   // 4. 需要时重画导航画面
   // v6.5 配对：整屏显示配对码，配好 / 失败 / 60 秒 / 断开后回到原来的画面
@@ -430,12 +428,11 @@ void loop() {
   }
 
   // 5. 导航中长时间收不到任何消息 → 数据中断提示
-#if !CRUISE_DEMO
-  if (inNav && conn && !fxOn && !callOn && !pairOn && page == 0 && !sliding && !staleShown && millis() - lastRxMs > STALE_MS) {
+  // PLAN-040：DEMO 巡航无 BLE 心跳，运行期屏蔽；切到真实后立即恢复该检测。
+  if (!(cruiseOn && cruiseDemoOn) && inNav && conn && !fxOn && !callOn && !pairOn && page == 0 && !sliding && !staleShown && millis() - lastRxMs > STALE_MS) {
     staleShown = true;
     drawStaleOverlay();
   }
-#endif  // !CRUISE_DEMO：DEMO 下无 BLE 心跳，编译期屏蔽避免模拟画面被盖
 
   // Compose over navigation, never replace the screen or alter route/arrival state.
   const uint32_t lightNow=millis();

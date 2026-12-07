@@ -145,6 +145,8 @@ bool cruiseOn = false;        // v4.8 巡航模式（没有目的地，只显示
 int cruiseDistM = 0, cruiseDurS = 0;      // 本次巡航已走里程(米)/时长(秒)，"#JL,distM,durS"
 char cruiseRoadTxt[64] = {0};            // 当前道路名，"#CN,<utf8>"（表外字 cnText 静默跳过）
 char cruiseWarnTxt[64] = {0};            // 前方设施预警，"#CW,<utf8>"
+// PLAN-040 运行期数据源：初值取编译宏（1=DEMO），巡航页短按 BOOT 翻转。
+bool cruiseDemoOn = (CRUISE_DEMO != 0);
 IdlePowerOffTimer idlePowerOffTimer = {0, false};
 IdlePowerSupply idlePowerSupply = {0, false, false};
 volatile bool powerOffPending = false;

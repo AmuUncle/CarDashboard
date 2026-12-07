@@ -35,7 +35,9 @@ void drawStatus() {
 void drawSpeedBlock(bool over) {
   if (speedKmh < 0) return;
   int sx = hasCam ? 200 : CX;
-  printCentered(String(speedKmh), sx, SPEED_Y, 5, over ? C_RED : C_WHITE);   // 每个字符 30x40
+  // PLAN-039 七段数码管车速：导航页图标区从 ICON_TOP=120 起，用 scale=0.5（字高≈40px）匹配原点阵尺寸，不挤压图标。
+  char spdBuf[8]; snprintf(spdBuf, sizeof(spdBuf), "%d", speedKmh);
+  cnNumber(spd80, spdBuf, sx, SPEED_Y, over ? C_RED : C_WHITE, 0.5f);
   printCentered("km/h", sx, SPEED_Y + 46, 2, over ? 0xFC10 : C_GREY);
   if (hasCam) {
     const int bx = 298, by = 76;
@@ -47,3 +49,24 @@ void drawSpeedBlock(bool over) {
     printCentered(distText(camDist), bx, by + 34, 2, over ? 0xFC10 : C_GREY);
   }
 }
+
+void drawSpeedBlockCruiseDashboard(bool over) {
+  if (speedKmh < 0) return;
+
+  int sx = CX;
+  int sy = 150;
+  // PLAN-039 巡航页：spd80 原尺寸 80px 显示（七段数码管），字高约 81px，150~231 区间无其它元素。
+  char spdBuf[8]; snprintf(spdBuf, sizeof(spdBuf), "%d", speedKmh);
+  cnNumber(spd80, spdBuf, sx, sy, over ? C_RED : C_WHITE, 1.0f);
+
+  if (hasCam) {
+    const int bx = CX, by = 60;
+    aaDisc(bx, by, 28, C_SIGNRED);
+    aaDisc(bx, by, 21, C_WHITE);
+    String lim = String(camLimit);
+    int sz = lim.length() >= 3 ? 2 : 3;
+    printCentered(lim, bx, by - 4 * sz, sz, C_BLACK);
+    printCentered(distText(camDist), bx, by + 34, 2, over ? 0xFC10 : C_GREY);
+  }
+}
+
