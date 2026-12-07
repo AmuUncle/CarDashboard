@@ -19,6 +19,8 @@
 #include "src/core/CnText.h"
 // PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
 #include "resources/cruise_bg.h"
+// PLAN-038：超速背景（红环预合成），纯声明。
+#include "resources/cruise_bg_over.h"
 #include "src/graphics/StatusWidgets.h"
 #include "src/graphics/LaneDrawing.h"
 #include "src/graphics/TextBitmaps.h"
@@ -244,6 +246,11 @@ void setup() {
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
   LOGI("MotoNav ready, firmware %s", FW_VERSION);
+#if CRUISE_DEMO
+  // PLAN-037：DEMO 绕过 BLE，开机直接进巡航仪表（不连手机也能看效果）
+  inNav = true; cruiseOn = true; navDir = "S"; page = 0;
+  navDirty = true;
+#endif
 }
 
 #include "src/power/Shutdown.h"
@@ -358,6 +365,11 @@ void loop() {
   if (mapNow != wasMap) { wasMap = mapNow; navDirty = true; }   // 进出地图模式时整帧重画
   if (mapNow) navDirty = true;
 
+#if CRUISE_DEMO
+  // PLAN-037：DEMO 下 10fps 定时置脏，让本地模拟数据动起来（不改真实导航刷新逻辑）
+  static uint32_t demoDirtyAt = 0;
+  if (millis() - demoDirtyAt >= 100) { demoDirtyAt = millis(); navDirty = true; }
+#endif
 
   // 4. 需要时重画导航画面
   // v6.5 配对：整屏显示配对码，配好 / 失败 / 60 秒 / 断开后回到原来的画面
@@ -418,10 +430,12 @@ void loop() {
   }
 
   // 5. 导航中长时间收不到任何消息 → 数据中断提示
+#if !CRUISE_DEMO
   if (inNav && conn && !fxOn && !callOn && !pairOn && page == 0 && !sliding && !staleShown && millis() - lastRxMs > STALE_MS) {
     staleShown = true;
     drawStaleOverlay();
   }
+#endif  // !CRUISE_DEMO：DEMO 下无 BLE 心跳，编译期屏蔽避免模拟画面被盖
 
   // Compose over navigation, never replace the screen or alter route/arrival state.
   const uint32_t lightNow=millis();

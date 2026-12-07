@@ -11,6 +11,10 @@ uint32_t trafficLightPreviewUntil=0;
 // 调试时想在串口监视器里看到每条收到的文字指令，把 0 改成 1
 #define DEBUG_SERIAL 0
 
+// PLAN-037 巡航仪表 DEMO 模式：1=固件本地生成全部模拟数据（不依赖手机/BLE），
+// 0=真实数据（默认）。仅影响巡航页绘制，不动导航状态机与协议。
+#define CRUISE_DEMO 1
+
 // 导航中超过这么久没收到任何消息（含心跳），就提示数据中断
 #define STALE_MS 6000
 

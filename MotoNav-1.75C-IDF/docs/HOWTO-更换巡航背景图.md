@@ -7,10 +7,11 @@
 | 文件 | 作用 | 要不要手动改 |
 |---|---|---|
 | `res/background.png` | **源图**，你以后换的就是这个文件 | ✅ 换图覆盖它 |
-| `tools/cruise_bg.py` | 生成脚本（PNG → RGB565 数组） | ❌ 不用动 |
-| `main/app/resources/cruise_bg.h` | 生成的声明（尺寸 + 数组名） | ❌ 脚本生成，手改无效 |
-| `main/app/resources/cruise_bg.cpp` | 生成的像素数组（约 1.8 MB 源码） | ❌ 脚本生成，手改无效 |
-| `src/pages/NavigationPage.h` | 绘制代码，调用 `CruiseBg::pixels` 贴图 | ❌ 已接好，不用动 |
+| `res/red_edge_glow_466_v2.png` | **超速红环素材**（PLAN-038，466×466 RGBA） | ✅ 想换红环效果才覆盖它 |
+| `tools/cruise_bg.py` | 生成脚本（一次出正常 + 超速两张 RGB565 数组） | ❌ 不用动 |
+| `main/app/resources/cruise_bg.h/.cpp` | 正常背景（namespace `CruiseBg`） | ❌ 脚本生成，手改无效 |
+| `main/app/resources/cruise_bg_over.h/.cpp` | 超速背景（红环预合成，namespace `CruiseBgOver`） | ❌ 脚本生成，手改无效 |
+| `src/pages/NavigationPage.h` | 绘制代码，按 `over` 选 `CruiseBg`/`CruiseBgOver` 贴图 | ❌ 已接好，不用动 |
 
 ---
 
@@ -18,8 +19,8 @@
 
 要求：
 
-- **尺寸 466 × 466 像素**（和圆形屏一致）。尺寸不对会留黑边或被裁切。
-- 格式 PNG；有透明通道（RGBA）也行，但**必须是完全不透明**（alpha 全 255）。半透明图片脚本会提示，建议先用图像工具合成到黑底。
+- **推荐 466 × 466 像素**（和圆形屏一致）。其他尺寸也行——脚本会自动**等比缩放 + 居中裁切**到 466×466（cover 模式，不拉伸变形），例如 1000×1000 的图直接丢进去就能用。小图放大会发糊，尽量用 ≥466 的方图。
+- 格式：PNG / JPEG 等 Pillow 能读的常见格式都行（实测 JPEG 可用）。若有透明通道（RGBA），**必须完全不透明**（alpha 全 255）；JPEG 本身无 alpha，无需担心。半透明图片脚本会提示，建议先用图像工具合成到黑底。
 - 深色底图效果最好：车速数字是白色，画在图的上半部（亮度 11–19 的暗区）；道路名/预警行自带深色胶囊底。
 - 图片里**自带车辆和车道**时效果最佳——固件不再额外画几何车模/车道，只叠加数据文字。
 
@@ -50,17 +51,26 @@ python -m pip install pillow
 成功时输出类似：
 
 ```
-源图: ...\res\background.png
-尺寸: 466x466  像素: 217156  RGB565: 424.1 KiB
-已生成: ...\main\app\resources\cruise_bg.h
-已生成: ...\main\app\resources\cruise_bg.cpp
+背景: ...\res\background.png
+红环: ...\res\red_edge_glow_466_v2.png
+尺寸: 466x466  每张 217156 像素 / 424.1 KiB（RGB565）
+已生成 cruise_bg.{h,cpp}      正常背景
+已生成 cruise_bg_over.{h,cpp} 超速背景（红环预合成）
 下一步: 重新编译并烧录固件（脚本不会自动编译）
 ```
+
+脚本一次生成**两张**背景：正常 + 超速（红环已预先合成进去）。超速时固件直接贴第二张，不在运行时做混合计算。红环素材缺失脚本会报错退出，不会生成不同步的半成品。
 
 如果临时想用别的图片试效果（不改 `res/background.png`），可以带路径参数：
 
 ```bash
-python tools/cruise_bg.py D:\图片\另一张背景.png
+python tools/cruise_bg.py res\background2.jpeg
+```
+
+想连红环素材也临时替换，传第二个参数：
+
+```bash
+python tools/cruise_bg.py res\background2.jpeg res\我的红环.png
 ```
 
 ### 3. 重新编译烧录
@@ -81,8 +91,8 @@ idf.py -p COM3 flash monitor
 **Q：脚本报「找不到源图」？**
 图片没放到 `res/background.png`，或路径不对。也可以直接把完整路径传给脚本。
 
-**Q：脚本警告尺寸不是 466×466？**
-用图像工具缩放到 466×466 再跑。固件按生成的 W/H 从屏幕 (0,0) 贴图，尺寸不符会留黑边或被裁掉。
+**Q：图片不是 466×466 怎么办？**
+不用管，脚本会提示「已等比缩放并居中裁切到 466x466」然后正常生成。等比缩放保证不变形，居中裁切保证铺满圆屏。若原图是长方形，左右（或上下）会被裁掉一部分——主体在中间的图最合适。
 
 **Q：提示图片含半透明像素？**
 脚本直接丢弃 alpha（不预乘），半透明处会偏亮。用图像工具把图片合成到黑底，导出完全不透明的 PNG。

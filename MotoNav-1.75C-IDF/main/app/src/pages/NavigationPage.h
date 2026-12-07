@@ -25,15 +25,49 @@ void animateRing() {
   navDirty = true;
 }
 
+// PLAN-037 DEMO 模拟数据源：仅 CRUISE_DEMO=1 编译，用 millis() 覆写巡航数据全局变量。
+// 写的变量与 #CN/#CW/#JL/#v 写入的完全相同，绘制代码零改动；默认 0 时整段不存在。
+#if CRUISE_DEMO
+void applyCruiseDemo() {
+  static uint32_t demoStart = 0;
+  if (demoStart == 0) demoStart = millis();
+  const int sec = (int)((millis() - demoStart) / 1000);
+
+  // 车速：0→40→70→95→60 每档 5s 循环（95 档 + 限速 80 触发超速红环）
+  static const int speeds[] = {0, 40, 70, 95, 60};
+  speedKmh = speeds[(sec / 5) % 5];
+
+  // 限速牌：固定 80，距离 900→0 每 30s 循环
+  hasCam = true;
+  camLimit = 80;
+  camDist = 900 - (sec % 30) * 30;
+
+  // 前方预警：每 8s 轮换
+  static const char *warns[] = {"前方学校 300米", "前方急弯 200米", "前方测速 500米"};
+  snprintf(cruiseWarnTxt, sizeof(cruiseWarnTxt), "%s", warns[(sec / 8) % 3]);
+
+  // 道路名：每 10s 轮换
+  static const char *roads[] = {"深南大道", "人民路", "建设路"};
+  snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", roads[(sec / 10) % 3]);
+
+  // 巡航里程 / 时长：按运行时长累加
+  cruiseDurS = sec;
+  cruiseDistM = sec * 18;
+}
+#endif
+
 // PLAN-034 巡航精简仪表 + PLAN-035 背景图：只显示锁屏后稳定可得的信息，不进地图渲染路径。
 // 背景为整幅 RGB565 实拍夜景（车身/车道已含在图中），叠加层只保留数据；不再画几何车模/车道/弧光带。
 // 中文用 cnText(cn24) 直画（表外字静默跳过）；布局坐标落在圆内 TEXT_R 安全区。
 void drawCruiseDashboard() {
-  // 整屏背景贴图（等价全清 + 内容）；GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
-  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBg::pixels), CruiseBg::W, CruiseBg::H);
+#if CRUISE_DEMO
+  applyCruiseDemo();                                   // DEMO：本地模拟数据覆盖，绕开 BLE
+#endif
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
-
-  if (over) fillRingBand(0, 1, 228, 233, C_RED);   // 超速红环（数据层）
+  // PLAN-038：超速时贴预合成红环发光背景，否则贴正常背景；二者尺寸相同，一次贴图完成。
+  // GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
+  const uint16_t *bg = over ? CruiseBgOver::pixels : CruiseBg::pixels;
+  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(bg), CruiseBg::W, CruiseBg::H);
   drawStatus();
   drawSpeedBlock(over);                            // 大车速 + 右上限速牌（现成）
 

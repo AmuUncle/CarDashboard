@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""巡航仪表背景图 → RGB565 裸数组（PLAN-035）。
+"""巡航仪表背景图 → RGB565 裸数组（PLAN-035 / PLAN-038）。
 
 用法:
-    python tools/cruise_bg.py                 # 默认读 res/background.png
-    python tools/cruise_bg.py 别的图.png       # 临时指定其它源图
+    python tools/cruise_bg.py                          # 默认背景 res/background.png + 默认红环素材
+    python tools/cruise_bg.py 别的图.png                # 临时指定其它背景图
+    python tools/cruise_bg.py 别的图.png 别的红环.png    # 临时指定背景 + 红环素材
 
 默认源图: res/background.png（项目内，换图直接覆盖这个文件即可）
+默认红环: res/red_edge_glow_466_v2.png（PLAN-038，超速时叠加的红色发光环）
+非 466x466 的图会自动等比缩放 + 居中裁切到 466x466（cover 模式，不拉伸变形）。
 输出:
-    main/app/resources/cruise_bg.h   声明 + 尺寸常量（W/H）
-    main/app/resources/cruise_bg.cpp W*H 个 uint16_t (RGB565, 行优先)
+    main/app/resources/cruise_bg.{h,cpp}       正常背景 namespace CruiseBg
+    main/app/resources/cruise_bg_over.{h,cpp}  超速背景 namespace CruiseBgOver（红环预合成）
 
 手改输出无效；换图后重跑本脚本覆盖，再重新编译烧录。
+红环素材缺失时直接报错退出，绝不生成不同步的半成品。
 依赖: Pillow（python -m pip install pillow）
 """
 import os
 import sys
+import math
 
 try:
     from PIL import Image
@@ -23,59 +28,91 @@ except ImportError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SRC = os.path.join(ROOT, "res", "background.png")
+DEFAULT_GLOW = os.path.join(ROOT, "res", "red_edge_glow_466_v2.png")
 OUT_DIR = os.path.join(ROOT, "main", "app", "resources")
+SIZE = 466
 
 
 def rgb565(r, g, b):
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
 
-def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
-    if not os.path.isfile(src):
-        raise SystemExit("找不到源图: " + src + "\n请把图片放到 res/background.png 或传入完整路径")
-
-    im = Image.open(src)
-    if im.mode == "RGBA":
-        alpha = im.getchannel("A").getextrema()
-        if alpha != (255, 255):
-            print("提示：图片含半透明像素 alpha=%s，将直接丢弃 alpha（RGB 通道不预乘），"
-                  "半透明处可能偏亮。建议先用图像工具合成到黑底。" % (alpha,))
-    im = im.convert("RGB")
+def cover466(im, label):
+    """等比缩放 + 居中裁切到 466x466（cover），保持原模式（RGB/RGBA 都可）。"""
     w, h = im.size
-    if w != 466 or h != 466:
-        print("警告：图片是 %dx%d，屏幕是 466x466；固件按生成的 W/H 从 (0,0) 贴图，"
-              "尺寸不符会留黑边或裁切。" % (w, h))
+    if w == SIZE and h == SIZE:
+        return im
+    scale = max(SIZE / float(w), SIZE / float(h))
+    nw, nh = int(math.ceil(w * scale)), int(math.ceil(h * scale))
+    im = im.resize((nw, nh), Image.LANCZOS)
+    left, top = (nw - SIZE) // 2, (nh - SIZE) // 2
+    print("提示：%s 是 %dx%d，已等比缩放并居中裁切到 466x466（不拉伸变形）" % (label, w, h))
+    return im.crop((left, top, left + SIZE, top + SIZE))
 
-    values = [rgb565(r, g, b) for (r, g, b) in im.getdata()]
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    hdr = os.path.join(OUT_DIR, "cruise_bg.h")
-    cpp = os.path.join(OUT_DIR, "cruise_bg.cpp")
-
+def emit(hdr_name, cpp_name, ns, values, src_note):
+    """输出一组头文件 + 数组源码。"""
+    hdr = os.path.join(OUT_DIR, hdr_name)
+    cpp = os.path.join(OUT_DIR, cpp_name)
     with open(hdr, "w", encoding="utf-8") as f:
         f.write("// 由 tools/cruise_bg.py 生成 — 手改无效，换图后重跑脚本覆盖。\n")
         f.write("#pragma once\n#include <stdint.h>\n\n")
-        f.write("namespace CruiseBg {\n")
-        f.write("static const int W = %d;\n" % w)
-        f.write("static const int H = %d;\n" % h)
+        f.write("namespace %s {\n" % ns)
+        f.write("static const int W = %d;\n" % SIZE)
+        f.write("static const int H = %d;\n" % SIZE)
         f.write("extern const uint16_t pixels[W * H];\n")
-        f.write("}  // namespace CruiseBg\n")
+        f.write("}  // namespace %s\n" % ns)
 
     with open(cpp, "w", encoding="utf-8") as f:
-        f.write("// 由 tools/cruise_bg.py 从 %s 生成 — 手改无效。\n"
-                % os.path.relpath(src, ROOT).replace("\\", "/"))
-        f.write('#include "cruise_bg.h"\n\n')
-        f.write("const uint16_t CruiseBg::pixels[CruiseBg::W * CruiseBg::H] = {\n")
+        f.write("// 由 tools/cruise_bg.py 从 %s 生成 — 手改无效。\n" % src_note)
+        f.write('#include "%s"\n\n' % hdr_name)
+        f.write("const uint16_t %s::pixels[%s::W * %s::H] = {\n" % (ns, ns, ns))
         for i in range(0, len(values), 12):
             chunk = values[i:i + 12]
             f.write("  " + ", ".join("0x%04X" % v for v in chunk) + ",\n")
         f.write("};\n")
+    return hdr, cpp
 
-    print("源图: %s" % src)
-    print("尺寸: %dx%d  像素: %d  RGB565: %.1f KiB" % (w, h, len(values), len(values) * 2 / 1024.0))
-    print("已生成: %s" % hdr)
-    print("已生成: %s" % cpp)
+
+def main():
+    src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
+    glow_src = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_GLOW
+
+    if not os.path.isfile(src):
+        raise SystemExit("找不到背景图: " + src + "\n请把图片放到 res/background.png 或传入完整路径")
+    if not os.path.isfile(glow_src):
+        raise SystemExit("找不到红环素材: " + glow_src + "\nPLAN-038 需要该素材生成超速背景；"
+                         "请放回 res/red_edge_glow_466_v2.png 或传入完整路径（不允许生成半成品）")
+
+    # 1. 正常背景
+    bg = Image.open(src)
+    if bg.mode == "RGBA":
+        alpha = bg.getchannel("A").getextrema()
+        if alpha != (255, 255):
+            print("提示：背景图含半透明像素 alpha=%s，将直接丢弃 alpha（RGB 通道不预乘），"
+                  "半透明处可能偏亮。建议先用图像工具合成到黑底。" % (alpha,))
+    bg = cover466(bg.convert("RGB"), "背景图")
+    normal = [rgb565(r, g, b) for (r, g, b) in bg.getdata()]
+
+    # 2. 超速背景：红环按 alpha 合成到背景上（用素材自带 RGB 与渐变 alpha，忠实还原发光）
+    glow = cover466(Image.open(glow_src).convert("RGBA"), "红环素材")
+    if glow.getchannel("A").getextrema() == (0, 0):
+        raise SystemExit("红环素材完全透明，没有可见内容，请检查文件: " + glow_src)
+    over_img = Image.alpha_composite(bg.convert("RGBA"), glow).convert("RGB")
+    over = [rgb565(r, g, b) for (r, g, b) in over_img.getdata()]
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    src_note = os.path.relpath(src, ROOT).replace("\\", "/")
+    glow_note = os.path.relpath(glow_src, ROOT).replace("\\", "/")
+    emit("cruise_bg.h", "cruise_bg.cpp", "CruiseBg", normal, src_note)
+    emit("cruise_bg_over.h", "cruise_bg_over.cpp", "CruiseBgOver", over,
+         "%s + %s (alpha 合成)" % (src_note, glow_note))
+
+    print("背景: %s" % src)
+    print("红环: %s" % glow_src)
+    print("尺寸: %dx%d  每张 %d 像素 / %.1f KiB（RGB565）" % (SIZE, SIZE, len(normal), len(normal) * 2 / 1024.0))
+    print("已生成 cruise_bg.{h,cpp}      正常背景")
+    print("已生成 cruise_bg_over.{h,cpp} 超速背景（红环预合成）")
     print("下一步: 重新编译并烧录固件（脚本不会自动编译）")
 
 
