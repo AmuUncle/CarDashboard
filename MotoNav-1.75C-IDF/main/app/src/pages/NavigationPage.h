@@ -118,7 +118,7 @@ void drawCruiseDashboard() {
   if (cruiseRoadTxt[0]) {
     gfx->fillRoundRect(CX - 85, 390, 170, 34, 12, RGB565(36, 78, 153));
     gfx->drawRoundRect(CX - 85, 390, 170, 34, 12, 0x1470);
-    cnText(cn24, cruiseRoadTxt, CX, 394, C_WHITE, 1, 0.72f);
+    cnText(cn24, cruiseRoadTxt, CX, 398, C_WHITE, 1, 0.72f);
   }
 
   // 底部巡航里程 · 时长（纯 ASCII 数字 + cnText 中文标签）
