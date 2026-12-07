@@ -17,6 +17,8 @@
 // 不恢复 FontGallery 展示页 / ui 三件套。CnText.h 的 gfx 依赖由上面的 DeviceContext.h 满足。
 #include "resources/cn_assets.h"
 #include "src/core/CnText.h"
+// PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
+#include "resources/cruise_bg.h"
 #include "src/graphics/StatusWidgets.h"
 #include "src/graphics/LaneDrawing.h"
 #include "src/graphics/TextBitmaps.h"

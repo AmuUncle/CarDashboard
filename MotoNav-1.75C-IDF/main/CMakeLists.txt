@@ -33,6 +33,8 @@ idf_component_register(
         "app/libraries/GFX_Library_for_Arduino/src/canvas/Arduino_Canvas.cpp"
         # PLAN-034：全量中文点阵字库编进镜像，巡航精简仪表用 cnText 直画中文。
         "app/resources/cn_assets.cpp"
+        # PLAN-035：巡航背景图 RGB565 裸数组（独立 TU，避免 1.66 MB 初始化列表拖慢主编译单元）。
+        "app/resources/cruise_bg.cpp"
     INCLUDE_DIRS
         "."
         "compat"

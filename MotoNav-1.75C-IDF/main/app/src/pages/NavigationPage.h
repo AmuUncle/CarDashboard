@@ -25,40 +25,23 @@ void animateRing() {
   navDirty = true;
 }
 
-// PLAN-034 巡航精简仪表：深蓝科技风，只显示锁屏后稳定可得的信息，不进地图渲染路径。
-// 全部中文用 cnText(cn24) 直画（表外字静默跳过）；布局坐标落在圆内 TEXT_R 安全区。
+// PLAN-034 巡航精简仪表 + PLAN-035 背景图：只显示锁屏后稳定可得的信息，不进地图渲染路径。
+// 背景为整幅 RGB565 实拍夜景（车身/车道已含在图中），叠加层只保留数据；不再画几何车模/车道/弧光带。
+// 中文用 cnText(cn24) 直画（表外字静默跳过）；布局坐标落在圆内 TEXT_R 安全区。
 void drawCruiseDashboard() {
-  gfx->fillScreen(C_BLACK);
+  // 整屏背景贴图（等价全清 + 内容）；GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
+  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBg::pixels), CruiseBg::W, CruiseBg::H);
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
 
-  // 左右蓝色弧光带（RING_R 内侧，各约 100°，带渐变亮度）
-  const uint16_t arcC = 0x04BF;  // 科技蓝
-  arcBand(218, 322, 206, 214, arcC, 150);   // 左下弧
-  arcBand(38, 142, 206, 214, arcC, 150);    // 右下弧
-  if (over) fillRingBand(0, 1, 228, 233, C_RED);
-
+  if (over) fillRingBand(0, 1, 228, 233, C_RED);   // 超速红环（数据层）
   drawStatus();
-  drawSpeedBlock(over);                      // 大车速 + 右上限速牌（现成）
+  drawSpeedBlock(over);                            // 大车速 + 右上限速牌（现成）
 
-  // 中部静态透视车道装饰（纯几何，不随数据变化）
-  const int vh = 214;                         // 消失点 y
-  const int baseY = 262, halfTop = 26, halfBot = 96;
-  for (int i = -2; i <= 2; i++) {             // 5 条透视分隔线
-    int xt = CX + i * halfTop / 2, xb = CX + i * halfBot / 2;
-    gfx->drawLine(xt, vh, xb, baseY, 0x1038);
+  // 前方设施预警行：图上 y272 区域偏亮，加深色胶囊底提升青字对比（每帧随背景重绘，非局部擦除）
+  if (cruiseWarnTxt[0]) {
+    gfx->fillRoundRect(CX - 140, 264, 280, 27, 8, 0x0010);
+    cnText(cn24, cruiseWarnTxt, CX, 269, C_CYAN, 1, 0.62f);
   }
-  for (int i = 1; i <= 3; i++) {              // 3 条横向透视刻度
-    int y = vh + (baseY - vh) * i / 3;
-    int hw = halfTop + (halfBot - halfTop) * i / 3;
-    gfx->drawLine(CX - hw, y, CX + hw, y, 0x1038);
-  }
-  // 车模：中心简化几何体（梯形车身 + 车顶）
-  gfx->fillTriangle(CX, baseY - 26, CX - 14, baseY, CX + 14, baseY, arcC);
-  gfx->fillRoundRect(CX - 12, baseY - 18, 24, 16, 4, 0x0C58);
-
-  // 前方设施预警行（cnText，居中，青色）
-  if (cruiseWarnTxt[0])
-    cnText(cn24, cruiseWarnTxt, CX, 272, C_CYAN, 1, 0.62f);
 
   // 当前道路名牌：深色胶囊 + cnText 居中
   if (cruiseRoadTxt[0]) {
