@@ -386,7 +386,8 @@ void handleText(const String &m) {
   if (m.startsWith("#w,")) { cleanOn = m.substring(3).toInt() != 0; navDirty = true; return; }   // v4.9 清爽模式
   if (m.startsWith("#z,")) {                             // v4.8 巡航模式开关
     cruiseOn = m.substring(3).toInt() != 0;
-    if (cruiseOn) { dialDogRelease(); inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0; }
+    if (cruiseOn) { dialDogRelease(); inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0;
+      cruiseDistM = 0; cruiseDurS = 0; cruiseRoadTxt[0] = 0; cruiseWarnTxt[0] = 0; }  // PLAN-034 新一段巡航清空精简仪表文本
     navDirty = true;
     return;
   }
@@ -408,6 +409,23 @@ void handleText(const String &m) {
   }
   if (m == "#M1" || m == "#M0") { progOn = m[2] == '1'; navDirty = true; return; }   // v7.3 路程进度开关
   if (m == "#J") { if (page == 0) startArriveFx(true); return; }   // v7.1 到达途经点
+
+  // PLAN-034 巡航精简仪表：三条文本命令必须在下面的 "#" 兜底之前解析。
+  if (m.startsWith("#CN,")) {                           // 当前道路名（UTF-8，表外字 cnText 静默跳过）
+    snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", m.c_str() + 4);
+    navDirty = true; return;
+  }
+  if (m.startsWith("#CW,")) {                           // 前方设施预警文本（UTF-8）
+    snprintf(cruiseWarnTxt, sizeof(cruiseWarnTxt), "%s", m.c_str() + 4);
+    navDirty = true; return;
+  }
+  if (m.startsWith("#JL,")) {                           // 巡航里程(米)/时长(秒)
+    long d = 0, s = 0;
+    sscanf(m.c_str() + 4, "%ld,%ld", &d, &s);
+    cruiseDistM = (int)constrain(d, 0, 100000000L);
+    cruiseDurS = (int)constrain(s, 0, 1000000L);
+    navDirty = true; return;
+  }
   if (m.startsWith("#")) return;                        // v6.7 不认识的 "#..." 指令：忽略（别当成导航方向）
   int comma = m.indexOf(',');                           // 导航：方向,距离
   if (comma > 0) {

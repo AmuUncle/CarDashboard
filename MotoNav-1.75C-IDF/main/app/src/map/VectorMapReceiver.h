@@ -51,7 +51,12 @@ void mapReleaseResources() {
 
 bool mapInit() {
   if (mapResourcesReady) return true;
-  if (mapInitFailed) return false;
+  // T-032: 失败不再永久锁死。上次分配失败后，每 2 秒才允许重试一次，
+  // 避免同批地图分片连续触发 21 块分配风暴；失败路径已 mapReleaseResources()
+  // 全释放，重试是干净的。只要后续仍有 bulk 包到达（重发或新一帧），
+  // 内存回落后即可自愈，不会再永久卡在 MAP MEMORY LOW。
+  if (mapInitFailed && (millis() - lastMapInitAttempt) < 2000) return false;
+  lastMapInitAttempt = millis();
   mapCircleRows.init(CX,212.0f);
   routeSegmentCache.clear();
   bulks[1].cap = MAP_MAX;   bulks[1].buf = (uint8_t *)ps_malloc(MAP_MAX);
@@ -106,6 +111,7 @@ bool mapInit() {
     return false;
   }
   mapResourcesReady = true;
+  mapInitFailed = false;
   return true;
 }
 

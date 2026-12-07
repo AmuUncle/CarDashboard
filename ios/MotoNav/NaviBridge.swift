@@ -131,6 +131,13 @@ final class NaviBridge: NSObject, ObservableObject {
     private var lastSpeedMsg = ""
     private var rerouting = false
     private var myLat = Double.nan, myLng = Double.nan
+    // PLAN-034 巡航精简仪表：道路名逆地理编码节流 + 预警文本去重
+    private var cruiseGeo = CLGeocoder()
+    private var lastGeoAt = Date.distantPast
+    private var lastGeoLat = Double.nan, lastGeoLng = Double.nan
+    private var lastCruiseRoadMsg = ""
+    private var lastCruiseWarnMsg = ""
+    private var lastCruiseJLMsg = ""
     var lastLocation: CLLocation? {
         guard (navigating && !emulating) || cruising, myLat.isFinite, myLng.isFinite else { return nil }
         return CLLocation(latitude: myLat, longitude: myLng)
@@ -535,6 +542,8 @@ final class NaviBridge: NSObject, ObservableObject {
         baseDist = 0; speedMps = 0
         shownDir = ""; shownDist = -1; lastSent = ""
         lastRoadText = ""; lastBottomText = ""; lastTrip = ""; lastSpeedMsg = ""; rerouting = false
+        lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeo.cancelGeocoding()
+        lastCruiseRoadMsg = ""; lastCruiseWarnMsg = ""; lastCruiseJLMsg = ""   // PLAN-034
         lightBase = -1; lastLightMsg = ""
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
@@ -977,6 +986,27 @@ final class NaviBridge: NSObject, ObservableObject {
         MapFeeder.shared.onLocation(lat: g.lat, lng: g.lng, bearing: cruiseHeading, kmh: kmh)
         let msg = "#v,\(kmh)"
         if msg != lastSpeedMsg { lastSpeedMsg = msg; BleLink.shared.send(msg) }
+        // PLAN-034：巡航道路名——CLGeocoder 用 WGS-84 原始坐标反查，按距离/时间节流，固件 cnText 直画
+        refreshCruiseRoad(with: l)
+    }
+
+    /// PLAN-034 巡航道路名：距上次 >200m 或 >30s 才反查一次，取 thoroughfare（道路名）。
+    /// 用苹果 CLGeocoder（不需要高德 delegate），网络失败静默跳过，不影响其他巡航数据。
+    private func refreshCruiseRoad(with loc: CLLocation) {
+        guard cruising, !cruiseGeo.isGeocoding else { return }
+        let moved = lastGeoLat.isFinite ? loc.distance(from: CLLocation(latitude: lastGeoLat, longitude: lastGeoLng)) : .infinity
+        let elapsed = Date().timeIntervalSince(lastGeoAt)
+        guard moved > 200 || elapsed > 30 else { return }
+        lastGeoAt = Date(); lastGeoLat = loc.coordinate.latitude; lastGeoLng = loc.coordinate.longitude
+        cruiseGeo.reverseGeocodeLocation(loc) { [weak self] marks, _ in
+            guard let self = self, self.cruising else { return }
+            let road = marks?.first?.thoroughfare ?? marks?.first?.name ?? ""
+            guard !road.isEmpty, road.count <= 30 else { return }
+            let cmd = "#CN," + road.replacingOccurrences(of: ",", with: " ")
+            guard cmd != self.lastCruiseRoadMsg else { return }
+            self.lastCruiseRoadMsg = cmd
+            BleLink.shared.send(cmd)
+        }
     }
 
     private func onCruiseTick() {
@@ -1032,6 +1062,24 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         cruiseRaw = "\(name)：\(items.count) 个 \(raw)（\(f.string(from: Date()))）"
         pushCamMap()
+        // PLAN-034：前方设施预警——取最近一条，用 FacTypes.name 拼中文，固件 cnText 直画
+        sendCruiseWarning(items)
+    }
+
+    /// PLAN-034 前方设施预警：从设施列表取最近的一条（≤1000m），拼"类型 距离米"发 #CW。
+    /// 两个巡航回调（电子眼 / 道路设施）都会调，这里统一按距离选最近的，去重后发。
+    private func sendCruiseWarning(_ items: [AMapNaviTrafficFacilityInfo]) {
+        var best: AMapNaviTrafficFacilityInfo?
+        var bestDist = Int.max
+        for o in items where o.distance >= 0 && o.distance <= 1000 {
+            if o.distance < bestDist { bestDist = o.distance; best = o }
+        }
+        guard let b = best else { return }
+        let text = "前方\(FacTypes.name(Int(b.boardcastType))) \(b.distance)米"
+        let cmd = "#CW," + text
+        guard cmd != lastCruiseWarnMsg else { return }
+        lastCruiseWarnMsg = cmd
+        BleLink.shared.send(cmd)
     }
 }
 
@@ -1334,6 +1382,11 @@ extension NaviBridge {
     func mnCruiseInfo(_ m: AMapNaviDriveManager, info c: AMapNaviCruiseInfo?) {
         guard cruising, let c = c else { return }
         info = "巡航中：已走 \(NaviBridge.distText(c.cruisingDriveDistance))，\(NaviBridge.durText(c.cruisingDriveTime))"
+        // PLAN-034：巡航里程(米)/时长(秒)发圆屏，固件 cnText 画在底部
+        let distM = max(0, Int(c.cruisingDriveDistance))
+        let durS = max(0, Int(c.cruisingDriveTime))
+        let cmd = "#JL,\(distM),\(durS)"
+        if cmd != lastCruiseJLMsg { lastCruiseJLMsg = cmd; BleLink.shared.send(cmd) }
     }
 
     // 路况光柱更新

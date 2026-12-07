@@ -25,10 +25,66 @@ void animateRing() {
   navDirty = true;
 }
 
+// PLAN-034 巡航精简仪表：深蓝科技风，只显示锁屏后稳定可得的信息，不进地图渲染路径。
+// 全部中文用 cnText(cn24) 直画（表外字静默跳过）；布局坐标落在圆内 TEXT_R 安全区。
+void drawCruiseDashboard() {
+  gfx->fillScreen(C_BLACK);
+  bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
+
+  // 左右蓝色弧光带（RING_R 内侧，各约 100°，带渐变亮度）
+  const uint16_t arcC = 0x04BF;  // 科技蓝
+  arcBand(218, 322, 206, 214, arcC, 150);   // 左下弧
+  arcBand(38, 142, 206, 214, arcC, 150);    // 右下弧
+  if (over) fillRingBand(0, 1, 228, 233, C_RED);
+
+  drawStatus();
+  drawSpeedBlock(over);                      // 大车速 + 右上限速牌（现成）
+
+  // 中部静态透视车道装饰（纯几何，不随数据变化）
+  const int vh = 214;                         // 消失点 y
+  const int baseY = 262, halfTop = 26, halfBot = 96;
+  for (int i = -2; i <= 2; i++) {             // 5 条透视分隔线
+    int xt = CX + i * halfTop / 2, xb = CX + i * halfBot / 2;
+    gfx->drawLine(xt, vh, xb, baseY, 0x1038);
+  }
+  for (int i = 1; i <= 3; i++) {              // 3 条横向透视刻度
+    int y = vh + (baseY - vh) * i / 3;
+    int hw = halfTop + (halfBot - halfTop) * i / 3;
+    gfx->drawLine(CX - hw, y, CX + hw, y, 0x1038);
+  }
+  // 车模：中心简化几何体（梯形车身 + 车顶）
+  gfx->fillTriangle(CX, baseY - 26, CX - 14, baseY, CX + 14, baseY, arcC);
+  gfx->fillRoundRect(CX - 12, baseY - 18, 24, 16, 4, 0x0C58);
+
+  // 前方设施预警行（cnText，居中，青色）
+  if (cruiseWarnTxt[0])
+    cnText(cn24, cruiseWarnTxt, CX, 272, C_CYAN, 1, 0.62f);
+
+  // 当前道路名牌：深色胶囊 + cnText 居中
+  if (cruiseRoadTxt[0]) {
+    gfx->fillRoundRect(CX - 105, 330, 210, 34, 12, 0x0A22);
+    gfx->drawRoundRect(CX - 105, 330, 210, 34, 12, 0x1470);
+    cnText(cn24, cruiseRoadTxt, CX, 334, C_WHITE, 1, 0.72f);
+  }
+
+  // 底部巡航里程 · 时长（纯 ASCII 数字 + cnText 中文标签）
+  if (cruiseDistM > 0 || cruiseDurS > 0) {
+    char buf[48];
+    int km = cruiseDistM / 1000, mins = cruiseDurS / 60;
+    snprintf(buf, sizeof(buf), "巡航 %d.%dkm · %dmin", km, (cruiseDistM % 1000) / 100, mins);
+    cnText(cn24, buf, CX, 384, 0x9BB0, 1, 0.58f);
+  }
+  needFlush = true;
+}
+
 // 按当前全部状态画一整帧导航画面
 void drawNavFrame() {
   onWaitScreen = false;                                 // v3.6 离开首页，猫猫不再动
   if (inNav) resourceMarkStage(RESOURCE_STAGE_NAV, "navigation");
+
+  // PLAN-034：巡航优先于地图判断，无论地图数据是否有效都走精简仪表，彻底不进 mapInit/drawMapFrame
+  if (cruiseOn) { drawCruiseDashboard(); return; }
+
   if (inNav && !cruiseOn && !mapResourcesReady) {
     gfx->fillScreen(C_BLACK);
     drawStatus();
@@ -40,16 +96,6 @@ void drawNavFrame() {
   }
   if (mapModeActive()) { drawMapFrame(); return; }      // v2.0 小地图
   viewInit = false;
-  if (cruiseOn) {                                       // v4.8 巡航但还没有地图：只显示车速和测速
-    gfx->fillScreen(C_BLACK);
-    bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
-    if (over) fillRingBand(0, 1, 228, 233, C_RED);
-    drawStatus();
-    drawSpeedBlock(over);
-    printCentered("CRUISE", CX, 300, 4, C_CYAN);
-    needFlush = true;
-    return;
-  }
   gfx->fillScreen(C_BLACK);
   bool isS = (navDir == "S");
   bool isFar = !isS && navDist > STAGE_FAR_M;

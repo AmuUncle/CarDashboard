@@ -31,7 +31,8 @@ idf_component_register(
         "app/libraries/GFX_Library_for_Arduino/src/databus/Arduino_ESP32QSPI.cpp"
         "app/libraries/GFX_Library_for_Arduino/src/display/Arduino_CO5300.cpp"
         "app/libraries/GFX_Library_for_Arduino/src/canvas/Arduino_Canvas.cpp"
-        # cn_assets.cpp 与生成字库保留在源码树；当前固件不引用展示/测试页，因此暂不编译进镜像。
+        # PLAN-034：全量中文点阵字库编进镜像，巡航精简仪表用 cnText 直画中文。
+        "app/resources/cn_assets.cpp"
     INCLUDE_DIRS
         "."
         "compat"

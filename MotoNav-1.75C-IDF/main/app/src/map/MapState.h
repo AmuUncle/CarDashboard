@@ -125,7 +125,8 @@ String pendingAck = "";     // 待发给手机的确认
 // ---- 地图块（正在显示的）----
 uint8_t *mapShow = nullptr;
 bool mapResourcesReady = false;
-bool mapInitFailed = false;
+bool mapInitFailed = false;             // T-032: 仅作“上次分配失败”诊断标记，不再是永久锁
+unsigned long lastMapInitAttempt = 0;   // T-032: mapInit 失败重试节流时间戳（2 秒）
 bool mapValid = false;
 int mapFrame = -1;
 int32_t mapOx = 0, mapOy = 0;     // 地图块原点（米，手机坐标系）

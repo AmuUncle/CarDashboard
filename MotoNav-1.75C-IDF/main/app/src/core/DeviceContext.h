@@ -141,6 +141,10 @@ int laneN = 0;                // 车道数，0 表示不显示
 // v3.1 小地图底部的行程信息（"#e,剩余米,到达时间HHMM,红绿灯数"）和前方红绿灯（"#g,距离"）
 bool tripOn = false;
 bool cruiseOn = false;        // v4.8 巡航模式（没有目的地，只显示地图、车速、电子眼、安全提示）
+// PLAN-034 巡航精简仪表：由 App 文本命令下发，固件用 cnText 直接画中文
+int cruiseDistM = 0, cruiseDurS = 0;      // 本次巡航已走里程(米)/时长(秒)，"#JL,distM,durS"
+char cruiseRoadTxt[64] = {0};            // 当前道路名，"#CN,<utf8>"（表外字 cnText 静默跳过）
+char cruiseWarnTxt[64] = {0};            // 前方设施预警，"#CW,<utf8>"
 IdlePowerOffTimer idlePowerOffTimer = {0, false};
 IdlePowerSupply idlePowerSupply = {0, false, false};
 volatile bool powerOffPending = false;

@@ -13,6 +13,10 @@
 #include "src/graphics/VectorDrawing.h"
 #include "src/graphics/ProgressRings.h"
 #include "src/power/Battery.h"
+// PLAN-034：全量中文点阵字库（T-027 曾摘除，本任务恢复）。只挂字库与绘制头，
+// 不恢复 FontGallery 展示页 / ui 三件套。CnText.h 的 gfx 依赖由上面的 DeviceContext.h 满足。
+#include "resources/cn_assets.h"
+#include "src/core/CnText.h"
 #include "src/graphics/StatusWidgets.h"
 #include "src/graphics/LaneDrawing.h"
 #include "src/graphics/TextBitmaps.h"
