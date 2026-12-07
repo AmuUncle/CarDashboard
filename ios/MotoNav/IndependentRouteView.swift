@@ -254,6 +254,8 @@ struct RoutePlannerView: View {
                     ForEach(NavigationSpeed.values(bicycle:model.mode.usesBicycleGears),id:\.self){Text("\($0) km/h").tag($0)}
                 }.pickerStyle(.segmented)
                 PillButton(title:"模拟导航",color:AppTheme.accent,enabled:ready){begin(true)}
+                // PLAN-036 模拟巡航：沿已规划的真实网页路线推进，验证圆屏巡航仪表
+                PillButton(title:"模拟巡航",color:.orange.opacity(0.8),enabled:ready){beginCruiseSim()}
             }.padding(.top,4)
         } label: {
             Text("模拟设置").font(.subheadline.weight(.semibold)).foregroundColor(AppTheme.text)
@@ -333,6 +335,16 @@ struct RoutePlannerView: View {
         if model.usesOfficialRide { return model.share == nil ? "官方骑行引擎：SDK 骑行路线与导航，暂不支持途经点。" : "官方重划从当前位置到分享的终点；原轨迹以橙色细线保留对比。" }
         return model.mode == .motorcycle ? "按摩托车方案规划，需要时可完成高德登录或验证。" : "按自行车路线规划，暂不支持途经点；分享的自行车路线默认按原轨迹独立导航。"
     }
+    /// PLAN-036 模拟巡航：复用已规划网页路线（唯一可取坐标点串的模式），沿真实道路推进
+    private func beginCruiseSim() {
+        guard ready, let route = selectedRoute else { model.message="请先规划一条网页路线（驾车/骑行 SDK 不支持模拟巡航）"; return }
+        // 巡航仪表是汽车场景，强制机动车档位（60/100/120），100/120 可触发限速红环
+        let speed = NavigationSpeed.normalized(model.simulationSpeed, bicycle: false)
+        if let err = navi.startCruiseSimulation(route: route, speedKmh: speed) {
+            model.message = err
+        }
+    }
+
     private func begin(_ simulate:Bool){
         guard ready else{model.message="请先结束当前导航或规划当前路线";return}
         if let end=model.end {History.shared.add(SearchService.Place(name:end.name,address:"",lat:end.lat,lng:end.lng))}

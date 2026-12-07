@@ -75,6 +75,8 @@ final class NaviBridge: NSObject, ObservableObject {
     // iOS v0.3 巡航
     @Published var cruising = false
     @Published var cruiseRaw = "（还没收到巡航数据）"
+    // PLAN-036 模拟巡航标记（区分真实巡航，供 UI 显示与结束逻辑区分）
+    @Published var cruiseSimulating = false
 
     private var manager: AMapNaviDriveManager { AMapNaviDriveManager.sharedInstance() }
     private var attached = false
@@ -942,15 +944,38 @@ final class NaviBridge: NSObject, ObservableObject {
         resetState()
         MapFeeder.shared.onNaviStart()
         manager.detectedMode = .cameraAndSpecialRoad          // 电子眼和特殊道路设施都提醒
-        cruising = true
+        enterCruiseState()                                     // PLAN-036：公共状态设置（真实 / 模拟共用）
+        cruiseSimulating = false
         RideRecorder.shared.start("巡航")
         cruiseIdle.start()
         cruiseRaw = "巡航已开始，等高德发来数据…"
         info = "巡航中"
-        BleLink.shared.send("#z,1")
         LocationService.shared.setPrecise(true)               // 位置用手机定位（锁屏也继续）
         cruiseTick?.invalidate()
         cruiseTick = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.onCruiseTick() }
+        return nil
+    }
+
+    /// PLAN-036 巡航公共状态：真实巡航与模拟巡航都要做的部分（进入巡航 + 通知固件）。
+    /// 高德引擎 attach、轨迹记录、停车计时、定位精度等差异部分留在各入口自己处理。
+    private func enterCruiseState() {
+        cruising = true
+        BleLink.shared.send("#z,1")
+    }
+
+    /// PLAN-036 模拟巡航：沿一条已规划的真实路线推进，不 attach 高德引擎、不写轨迹、不抓地图。
+    /// 车速/位置/道路名走 onCruiseLocation；预警/限速/里程由 CruiseSimulator 直接组命令。
+    func startCruiseSimulation(route: MotorRoute, speedKmh: Int) -> String? {
+        if navigating || NavigationCoordinator.shared.navigationActive { return "导航中不能开模拟巡航" }
+        if cruising { return nil }
+        guard route.points.count >= 2, route.cum.count == route.points.count else { return "路线数据不完整" }
+        resetState()
+        enterCruiseState()
+        cruiseSimulating = true
+        info = "模拟巡航中"
+        cruiseRaw = "模拟巡航已开始，沿规划路线推进…"
+        // 不 SetPrecise（无需手机定位）、不 start 轨迹、不 start cruiseIdle、不装 cruiseTick
+        CruiseSimulator.shared.start(route, speedKmh: speedKmh)
         return nil
     }
 
@@ -967,6 +992,8 @@ final class NaviBridge: NSObject, ObservableObject {
         if !cruising { return }
         arrival.cancel(arrival.generation)
         cruising = false
+        cruiseSimulating = false
+        CruiseSimulator.shared.stop()      // PLAN-036
         RideRecorder.shared.finish()
         cruiseIdle.stop()
         MapFeeder.shared.onNaviEnd()
@@ -977,7 +1004,9 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪
-    func onCruiseLocation(_ l: CLLocation) {
+    /// PLAN-036 feedMap=false：模拟巡航不抓地图、不发地图块（精简仪表不显示地图）。
+    /// 默认 true，真实巡航链路零变化。
+    func onCruiseLocation(_ l: CLLocation, feedMap: Bool = true) {
         if cruising { cruiseIdle.onFix(l) }
         if l.horizontalAccuracy < 0 || l.horizontalAccuracy > 100 { return }
         let g = MapGeo.wgsToGcj(l.coordinate.latitude, l.coordinate.longitude)
@@ -985,7 +1014,7 @@ final class NaviBridge: NSObject, ObservableObject {
         let kmh = l.speed >= 0 ? Int((l.speed * 3.6).rounded()) : 0
         speedKmhNow = kmh; uiSpeed = kmh
         if l.course >= 0 { cruiseHeading = l.course }
-        MapFeeder.shared.onLocation(lat: g.lat, lng: g.lng, bearing: cruiseHeading, kmh: kmh)
+        if feedMap { MapFeeder.shared.onLocation(lat: g.lat, lng: g.lng, bearing: cruiseHeading, kmh: kmh) }
         let msg = "#v,\(kmh)"
         if msg != lastSpeedMsg { lastSpeedMsg = msg; BleLink.shared.send(msg) }
         // PLAN-034：巡航道路名——CLGeocoder 用 WGS-84 原始坐标反查，按距离/时间节流，固件 cnText 直画
@@ -1004,7 +1033,8 @@ final class NaviBridge: NSObject, ObservableObject {
         cruiseGeo.reverseGeocodeLocation(loc) { [weak self] marks, _ in
             guard let self = self, self.cruising, token == self.cruiseGeocodeToken else { return }
             let road = marks?.first?.thoroughfare ?? marks?.first?.name ?? ""
-            guard !road.isEmpty, road.count <= 30 else { return }
+            // 路名牌固定 210px 胶囊，超过 15 字符会溢出；长路名直接丢弃，屏上保留上一次结果
+            guard !road.isEmpty, road.count <= 15 else { return }
             let cmd = "#CN," + road.replacingOccurrences(of: ",", with: " ")
             guard cmd != self.lastCruiseRoadMsg else { return }
             self.lastCruiseRoadMsg = cmd

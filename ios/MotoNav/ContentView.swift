@@ -649,7 +649,7 @@ struct ContentView: View {
             HStack {
                 Text("巡航模式").foregroundColor(AppTheme.text).bold()
                 Spacer()
-                if navi.cruising { Text("进行中 · \(navi.uiSpeed) km/h").font(.caption).foregroundColor(ContentView.cyan) }
+                if navi.cruising { Text("\(navi.cruiseSimulating ? "模拟巡航中" : "进行中") · \(navi.uiSpeed) km/h").font(.caption).foregroundColor(navi.cruiseSimulating ? .orange : ContentView.cyan) }
             }
             Text("不设目的地，也能查看地图和道路提醒")
                 .font(.caption).foregroundColor(ContentView.sub)

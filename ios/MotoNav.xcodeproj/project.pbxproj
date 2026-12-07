@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7A0C1E2F3B4D5A6B7C8D9E01 /* CruiseSimulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0C1E2F3B4D5A6B7C8D9E02 /* CruiseSimulator.swift */; };
 		D110A72DC8774B38B3A61D10 /* GMotionReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */; };
 		D110A72DC8774B38B3A61D20 /* TelemetryReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */; };
 		094AC14B9BE91BA0103EED39 /* IndependentRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F15BA9922292159C9E3A453 /* IndependentRouteView.swift */; };
@@ -141,6 +142,7 @@
 		78E8A2064569BFBA9955CD8C /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		7DC453D7088A6379C98DCD3B /* BleHandshakeClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleHandshakeClock.swift; sourceTree = "<group>"; };
 		7E30F4D8B800F5F593B76481 /* NaviBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NaviBridge.swift; sourceTree = "<group>"; };
+		7A0C1E2F3B4D5A6B7C8D9E02 /* CruiseSimulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CruiseSimulator.swift; sourceTree = "<group>"; };
 		4E17A0C5D9283F61B7E40C21 /* NavigationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationCoordinator.swift; sourceTree = "<group>"; };
 		9A5C31E8F07B4D62C5E89A10 /* RideBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideBridge.swift; sourceTree = "<group>"; };
 		81CC79C3CE39CD25B49AA08D /* LyricsTimeline.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LyricsTimeline.swift; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 				66C3696F54839CD45813F948 /* Settings.swift */,
 				B06991A4E6681422A044C310 /* Speech.swift */,
 				7E30F4D8B800F5F593B76481 /* NaviBridge.swift */,
+				7A0C1E2F3B4D5A6B7C8D9E02 /* CruiseSimulator.swift */,
 				FEA0D76EEBF01653D1E587E8 /* NaviSessionCallbacks.swift */,
 				4E17A0C5D9283F61B7E40C21 /* NavigationCoordinator.swift */,
 				9A5C31E8F07B4D62C5E89A10 /* RideBridge.swift */,
@@ -537,6 +540,7 @@
 				ABBCC4AD2877914978EB58E7 /* Settings.swift in Sources */,
 				B88940BFDB14C57288B4528D /* Speech.swift in Sources */,
 				5990C5F0E5EAB70145D9379E /* NaviBridge.swift in Sources */,
+				7A0C1E2F3B4D5A6B7C8D9E01 /* CruiseSimulator.swift in Sources */,
 				7F2B93D408AC5E17C0D1B6E3 /* NavigationCoordinator.swift in Sources */,
 				2D84B7F1C63E90A5D812C4F7 /* RideBridge.swift in Sources */,
 				562A8BDFD5FE84EC55914B53 /* NaviSessionCallbacks.swift in Sources */,
