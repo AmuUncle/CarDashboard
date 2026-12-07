@@ -132,7 +132,9 @@ final class NaviBridge: NSObject, ObservableObject {
     private var rerouting = false
     private var myLat = Double.nan, myLng = Double.nan
     // PLAN-034 巡航精简仪表：道路名逆地理编码节流 + 预警文本去重
+    // CLGeocoder 没有取消 API：用 token 让 resetState 之后的旧回调自动失效，避免污染下一次巡航
     private var cruiseGeo = CLGeocoder()
+    private var cruiseGeocodeToken: UInt64 = 0
     private var lastGeoAt = Date.distantPast
     private var lastGeoLat = Double.nan, lastGeoLng = Double.nan
     private var lastCruiseRoadMsg = ""
@@ -542,7 +544,7 @@ final class NaviBridge: NSObject, ObservableObject {
         baseDist = 0; speedMps = 0
         shownDir = ""; shownDist = -1; lastSent = ""
         lastRoadText = ""; lastBottomText = ""; lastTrip = ""; lastSpeedMsg = ""; rerouting = false
-        lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeo.cancelGeocoding()
+        lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeocodeToken &+= 1
         lastCruiseRoadMsg = ""; lastCruiseWarnMsg = ""; lastCruiseJLMsg = ""   // PLAN-034
         lightBase = -1; lastLightMsg = ""
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
@@ -998,8 +1000,9 @@ final class NaviBridge: NSObject, ObservableObject {
         let elapsed = Date().timeIntervalSince(lastGeoAt)
         guard moved > 200 || elapsed > 30 else { return }
         lastGeoAt = Date(); lastGeoLat = loc.coordinate.latitude; lastGeoLng = loc.coordinate.longitude
+        let token = cruiseGeocodeToken
         cruiseGeo.reverseGeocodeLocation(loc) { [weak self] marks, _ in
-            guard let self = self, self.cruising else { return }
+            guard let self = self, self.cruising, token == self.cruiseGeocodeToken else { return }
             let road = marks?.first?.thoroughfare ?? marks?.first?.name ?? ""
             guard !road.isEmpty, road.count <= 30 else { return }
             let cmd = "#CN," + road.replacingOccurrences(of: ",", with: " ")
