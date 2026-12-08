@@ -71,6 +71,11 @@ class Painter {
                       uint16_t c, float scale = 1.f, int spacing = 0) {
     ::cnTextCentered(font, s, cx, cy, c, scale, spacing);
   }
+  // T-056 真·视觉居中：cy = 字形墨迹中心，按 line/2 自动折算基线（cnTextCentered 的 cy 是基线）
+  void cnTextVisualCenter(const CnFont &font, const char *s, int cx, int cy,
+                          uint16_t c, float scale = 1.f, int spacing = 0) {
+    ::cnTextVisualCenter(font, s, cx, cy, c, scale, spacing);
+  }
 
   // ---------------- 直线 ----------------
   void line(float x0, float y0, float x1, float y1, uint16_t c) {
@@ -188,6 +193,13 @@ class Painter {
   }
   void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
     g_->fillRoundRect(x, y, w, h, r, c);
+  }
+  void roundRectCenter(int cx, int cy, int w, int h, int r, uint16_t c) {
+      g_->drawRoundRect(cx - w / 2, cy - h / 2, w, h, r, c);
+  }
+
+  void fillRoundRectCenter(int cx, int cy, int w, int h, int r, uint16_t c) {
+      g_->fillRoundRect(cx - w / 2, cy - h / 2, w, h, r, c);
   }
 
   // ---------------- 扇形（GFX 无现成接口，自补）----------------

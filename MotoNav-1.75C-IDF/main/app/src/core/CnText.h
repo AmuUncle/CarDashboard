@@ -244,10 +244,21 @@ static inline void cnTextCap(const CnFont &f, const char *src, char *dst, size_t
   dst[used] = 0;
 }
 
-// 便捷封装：水平 + 垂直同时居中（cy = 字面视觉中心，按基线折算，和表盘数字观感一致）
+// 便捷封装：水平居中 + 以 cy 为「基线」垂直定位（注意 cy 不是视觉中心）。
+// 字形墨迹主体在基线上方，若要把字面视觉居中到某点，请用下面的 cnTextVisualCenter()。
 static inline void cnTextCentered(const CnFont &f, const char *s, int cx, int cy,
                                   uint16_t color, float scale = 1.f, int spacing = 0) {
   cnText(f, s, cx, (int)(cy - f.ascent * scale), color, 1, scale, spacing);
+}
+
+// T-056 真·视觉居中：让字形墨迹中心（而不是基线）对齐到 (cx, cy)。
+// cnTextCentered 的 cy 是基线，中文/数字墨迹在基线上方约 9px（cn24），直接传几何中心会偏上。
+// 实测墨迹中心 ≈ 行顶 + line/2，误差 <0.5px；故令行顶 = cy - line*scale/2，
+// 等价于基线 = cy + (ascent - line/2)*scale。用字体自身度量折算，换字体/换字号自动正确，
+// 不硬编码 9px。
+static inline void cnTextVisualCenter(const CnFont &f, const char *s, int cx, int cy,
+                                      uint16_t color, float scale = 1.f, int spacing = 0) {
+  cnText(f, s, cx, (int)(cy - f.line * scale / 2.f + 0.5f), color, 1, scale, spacing);
 }
 
 // PLAN-039 七段数码管车速：等宽数字以 cx 为中心水平居中，y 为行顶。
