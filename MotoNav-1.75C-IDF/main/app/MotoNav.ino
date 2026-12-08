@@ -116,6 +116,9 @@ void setup() {
     } else {
       dialStyle = DIAL_CLASSIC;                                 // 旧 8/9 含义冲突，安全回到经典
     }
+    // PLAN-042 巡航布局：默认 1（新示意图布局），越界回落 1
+    cruiseLayout = pr.getInt("cruiselayout", 1);
+    if (cruiseLayout < 0 || cruiseLayout >= CRUISE_LAYOUT_MAX) cruiseLayout = 1;
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）

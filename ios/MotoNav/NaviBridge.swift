@@ -1003,6 +1003,11 @@ final class NaviBridge: NSObject, ObservableObject {
         BleLink.shared.send("#z,0")
     }
 
+    /// PLAN-042 巡航仪表布局切换：0=现有布局，1=新示意图布局（路名顶部/限速右上/里程底部）。
+    func sendCruiseLayout(_ layout: Int) {
+        BleLink.shared.send("#LAYOUT,\(max(0, min(1, layout)))")
+    }
+
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪
     /// PLAN-036 feedMap=false：模拟巡航不抓地图、不发地图块（精简仪表不显示地图）。
     /// 默认 true，真实巡航链路零变化。

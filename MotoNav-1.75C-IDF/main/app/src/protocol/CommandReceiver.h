@@ -124,6 +124,19 @@ void handleText(const String &m) {
     pendingDialAck = "DIAL," + String(dialStyle);
     return;
   }
+  // PLAN-042 巡航仪表布局切换：#LAYOUT,0..1；回 ACK "LAYOUT,n"（失败回当前值）。
+  if (m.startsWith("#LAYOUT,")) {
+    const int id = m.substring(8).toInt();
+    if (id >= 0 && id < CRUISE_LAYOUT_MAX) {
+      cruiseLayout = id;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("cruiselayout", id); pr.end(); }
+      cruiseRoadResetScroll();                            // 换布局后路名从头显示
+      navDirty = true;
+    }
+    pendingLayoutAck = "LAYOUT," + String(cruiseLayout);
+    return;
+  }
   if (m == "#AMS?") { appleMedia.resend(); return; }
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
   if (m.startsWith("#ZACK,")) {

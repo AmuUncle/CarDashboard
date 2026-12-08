@@ -50,27 +50,34 @@ void drawSpeedBlock(bool over) {
   }
 }
 
-void drawSpeedBlockCruiseDashboard(bool over) {
+// PLAN-042：只画车速大数字（两布局共用，位置固定 CX/150），限速牌由各布局自行指定位置。
+void drawCruiseSpeedNumber(bool over) {
   if (speedKmh < 0) return;
-
-  int sx = CX;
-  int sy = 150;
+  const int sx = CX, sy = 150;
   // PLAN-039 巡航页：spd80 原尺寸 80px 显示（七段数码管），字高约 81px，150~231 区间无其它元素。
   // T-047：背景是杂乱树林实拍图，改用描边+投影数字，白字/红字都能读清。
   char spdBuf[8]; snprintf(spdBuf, sizeof(spdBuf), "%d", speedKmh);
   cnNumberOutlined(spd80, spdBuf, sx, sy, over ? C_RED : C_WHITE, 1.0f);
+}
 
-  if (hasCam) {
-    const int bx = CX, by = 60;
-    aaDisc(bx, by, 28, C_SIGNRED);
-    aaDisc(bx, by, 21, C_WHITE);
-    String lim = String(camLimit);
-    int sz = lim.length() >= 3 ? 2 : 3;
-    printCentered(lim, bx, by - 4 * sz, sz, C_BLACK);
-    // PLAN-045：距离文字垫深色胶囊底，避免巡航背景图把灰字/橙红字吃掉。
-    gfx->fillRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, over ? RGB565(233, 66, 66) : RGB565(255, 200, 48));
-    gfx->drawRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, 0x1470);
-    printCentered(distText(camDist), bx, by + 31, 2, over ? RGB565(255, 255, 255) : RGB565(0, 0, 0));
-  }
+// PLAN-042：限速牌 + 距离胶囊，位置由 bx/by 指定。
+// layout0 传 (CX,60) 顶部居中；layout1 传 (370,96) 右上圆形边缘。
+void drawCruiseCamSign(bool over, int bx, int by) {
+  if (!hasCam) return;
+  aaDisc(bx, by, 28, C_SIGNRED);
+  aaDisc(bx, by, 21, C_WHITE);
+  String lim = String(camLimit);
+  int sz = lim.length() >= 3 ? 2 : 3;
+  printCentered(lim, bx, by - 4 * sz, sz, C_BLACK);
+  // PLAN-045：距离文字垫深色胶囊底，避免巡航背景图把灰字/橙红字吃掉。
+  gfx->fillRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, over ? RGB565(233, 66, 66) : RGB565(255, 200, 48));
+  gfx->drawRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, 0x1470);
+  printCentered(distText(camDist), bx, by + 31, 2, over ? RGB565(255, 255, 255) : RGB565(0, 0, 0));
+}
+
+// 现有布局（layout 0）：车速 + 顶部居中的限速牌；保持原行为不变。
+void drawSpeedBlockCruiseDashboard(bool over) {
+  drawCruiseSpeedNumber(over);
+  drawCruiseCamSign(over, CX, 60);
 }
 
