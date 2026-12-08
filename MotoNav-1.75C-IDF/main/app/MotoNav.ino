@@ -368,9 +368,14 @@ void loop() {
   if (mapNow != wasMap) { wasMap = mapNow; navDirty = true; }   // 进出地图模式时整帧重画
   if (mapNow) navDirty = true;
 
-  // PLAN-040：运行期 DEMO 下 10fps 定时置脏，让本地模拟数据动起来（真实模式不加额外刷新）
-  static uint32_t demoDirtyAt = 0;
-  if (cruiseOn && cruiseDemoOn && millis() - demoDirtyAt >= 100) { demoDirtyAt = millis(); navDirty = true; }
+  // T-057：巡航页统一 33ms 置脏（约 30fps），真实/DEMO 都生效，取代原 DEMO 专用 100ms。
+  // 40MHz QSPI 整屏推屏约 22ms，33ms 是留有余量的可行周期；改 80MHz 后可再加密。
+  static uint32_t cruiseRefreshAt = 0;
+  if (cruiseOn && inNav && page == 0 && !deviceControls.asleep &&
+      millis() - cruiseRefreshAt >= 33) {
+    cruiseRefreshAt = millis();
+    navDirty = true;
+  }
   // PLAN-041：路名超宽时按 100ms 推进跑马灯（真实/DEMO 都生效，函数内部自行判断）
   cruiseRoadTick();
 
@@ -485,5 +490,6 @@ void loop() {
     }
   }
   controlSendStatus();
-  delay(!deviceControls.asleep && inNav && mapModeActive() ? 1 : 10);
+  // T-057：巡航页与地图页一样用 1ms 轮询，配合 33ms 置脏跑到约 30fps；其余页面仍 10ms 省电。
+  delay(!deviceControls.asleep && inNav && (mapModeActive() || cruiseOn) ? 1 : 10);
 }
