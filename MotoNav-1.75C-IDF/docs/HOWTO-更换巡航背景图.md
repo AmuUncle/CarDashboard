@@ -7,7 +7,7 @@
 | 文件 | 作用 | 要不要手动改 |
 |---|---|---|
 | `res/background.png` | **源图**，你以后换的就是这个文件 | ✅ 换图覆盖它 |
-| `res/red_edge_glow_466_outer_hd_30pct_w10.png` | **超速红环素材**（PLAN-038，RGBA 叠加层；任意尺寸自动裁到 466） | ✅ 想换红环效果才覆盖它，或改脚本 `DEFAULT_GLOW` |
+| `res/warning_ring_full_scene_edge_20pct_w30.png` | **超速素材**（整张场景图，红环已烘焙；任意尺寸自动裁到 466） | ✅ 想换红环效果才覆盖它，或改脚本 `DEFAULT_GLOW` |
 | `tools/cruise_bg.py` | 生成脚本（一次出正常 + 超速两张 RGB565 数组） | ❌ 不用动 |
 | `main/app/resources/cruise_bg.h/.cpp` | 正常背景（namespace `CruiseBg`） | ❌ 脚本生成，手改无效 |
 | `main/app/resources/cruise_bg_over.h/.cpp` | 超速背景（红环预合成，namespace `CruiseBgOver`） | ❌ 脚本生成，手改无效 |
@@ -23,6 +23,9 @@
 - 格式：PNG / JPEG 等 Pillow 能读的常见格式都行（实测 JPEG 可用）。若有透明通道（RGBA），**必须完全不透明**（alpha 全 255）；JPEG 本身无 alpha，无需担心。半透明图片脚本会提示，建议先用图像工具合成到黑底。
 - 深色底图效果最好：车速数字是白色，画在图的上半部（亮度 11–19 的暗区）；道路名/预警行自带深色胶囊底。
 - 图片里**自带车辆和车道**时效果最佳——固件不再额外画几何车模/车道，只叠加数据文字。
+- **超速素材支持两种格式**（脚本自动识别）：
+  - **整张场景图**（RGB / 完全不透明，推荐）：红环已烘焙进画面，直接裁到 466 使用；当前默认 `warning_ring_full_scene_edge_20pct_w30.png` 就是这种。做新素材时请先复制原背景，再在图上叠加红环导出 PNG，**不要带透明通道**。
+  - **独立环贴图**（RGBA 含半透明，兼容旧素材）：脚本按 alpha 把环合成到背景上。旧的 `red_edge_glow_466_outer_hd_30pct_w10.png` 走这条路。
 
 ## 二、替换步骤
 
@@ -52,14 +55,14 @@ python -m pip install pillow
 
 ```
 背景: ...\res\background.png
-红环: ...\res\red_edge_glow_466_outer_hd_30pct_w10.png
+超速素材: ...\res\warning_ring_full_scene_edge_20pct_w30.png（整图直用）
 尺寸: 466x466  每张 217156 像素 / 424.1 KiB（RGB565）
 已生成 cruise_bg.{h,cpp}      正常背景
 已生成 cruise_bg_over.{h,cpp} 超速背景（红环预合成）
 下一步: 重新编译并烧录固件（脚本不会自动编译）
 ```
 
-脚本一次生成**两张**背景：正常 + 超速（红环已预先合成进去）。超速时固件直接贴第二张，不在运行时做混合计算。红环素材缺失脚本会报错退出，不会生成不同步的半成品。
+脚本一次生成**两张**背景：正常 + 超速（红环已预先合成进去）。超速时固件直接贴第二张，不在运行时做混合计算。超速素材缺失脚本会报错退出，不会生成不同步的半成品。
 
 如果临时想用别的图片试效果（不改 `res/background.png`），可以带路径参数：
 
@@ -70,7 +73,7 @@ python tools/cruise_bg.py res\background2.jpeg
 想连红环素材也临时替换，传第二个参数：
 
 ```bash
-python tools/cruise_bg.py res\background2.jpeg res\我的红环.png
+python tools/cruise_bg.py res\background2.jpeg res\我的超速场景图.png
 ```
 
 ### 3. 重新编译烧录
@@ -107,5 +110,5 @@ idf.py -p COM3 flash monitor
 
 - 脚本把 PNG 每个像素的 RGB888 按 `(r&0xF8)<<8 | (g&0xFC)<<3 | b>>3` 压成 RGB565，按行优先写成 `uint16_t` 数组。
 - 数组是 `const`，编进 Flash 的 rodata（走 XIP），**不占 PSRAM**；约 424 KiB，app0 有 31.875 MiB，余量充足。
-- 巡航页每帧先 `gfx->draw16bitRGBBitmap(0,0,CruiseBg::pixels,466,466)` 整屏贴图（等价全清 + 内容），再叠加车速、限速牌、超速红环、道路名、预警、里程等数据。没有解码开销，也没有局部擦除。
+- 巡航页每帧先 `gfx->draw16bitRGBBitmap(0,0,over ? CruiseBgOver::pixels : CruiseBg::pixels,466,466)` 整屏贴图（等价全清 + 内容）；超速时贴预合成红环的那张，否则贴正常背景。再叠加车速、限速牌、道路名、预警等数据。没有解码开销，也没有局部擦除。
 - 详细设计见 `docs/plans/PLAN-035-cruise-background-image.md`。

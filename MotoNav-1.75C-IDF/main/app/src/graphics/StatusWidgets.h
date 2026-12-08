@@ -68,9 +68,9 @@ void drawSpeedBlockCruiseDashboard(bool over) {
     int sz = lim.length() >= 3 ? 2 : 3;
     printCentered(lim, bx, by - 4 * sz, sz, C_BLACK);
     // PLAN-045：距离文字垫深色胶囊底，避免巡航背景图把灰字/橙红字吃掉。
-    gfx->fillRoundRect(bx - 42, by + 30, 84, 20, 6, RGB565(12, 28, 48));
-    gfx->drawRoundRect(bx - 42, by + 30, 84, 20, 6, 0x1470);
-    printCentered(distText(camDist), bx, by + 34, 2, over ? 0xFC10 : C_GREY);
+    gfx->fillRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, over ? RGB565(233, 66, 66) : RGB565(255, 200, 48));
+    gfx->drawRoundRect(bx - 42 - 7, by + 30, 70, 22, 6, 0x1470);
+    printCentered(distText(camDist), bx, by + 31, 2, over ? RGB565(255, 255, 255) : RGB565(0, 0, 0));
   }
 }
 

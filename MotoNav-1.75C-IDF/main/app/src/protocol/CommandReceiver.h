@@ -418,6 +418,7 @@ void handleText(const String &m) {
   }
   if (m.startsWith("#CW,")) {                           // 前方设施预警文本（UTF-8）
     snprintf(cruiseWarnTxt, sizeof(cruiseWarnTxt), "%s", m.c_str() + 4);
+    cruiseRoadResetScroll();                            // T-047：与 #CN 一致，新预警从头显示并停留
     navDirty = true; return;
   }
   if (m.startsWith("#JL,")) {                           // 巡航里程(米)/时长(秒)
