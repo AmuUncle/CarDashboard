@@ -19,8 +19,9 @@
 #include "src/core/CnText.h"
 // PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
 #include "resources/cruise_bg.h"
-// PLAN-038：超速背景（红环预合成），纯声明。
-#include "resources/cruise_bg_over.h"
+// PLAN-044：超速红环运行时叠加（资源声明 + 依赖 gfx->getFramebuffer()，由 DeviceContext.h 满足）。
+#include "resources/cruise_glow.h"
+#include "src/core/CruiseGlow.h"
 #include "src/graphics/StatusWidgets.h"
 #include "src/graphics/LaneDrawing.h"
 #include "src/graphics/TextBitmaps.h"

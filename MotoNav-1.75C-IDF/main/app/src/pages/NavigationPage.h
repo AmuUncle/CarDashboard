@@ -256,11 +256,11 @@ void drawCruiseDashboard() {
   const bool demo = cruiseDemoOn;
   if (demo) { cruiseDemoSaveLive(live); applyCruiseDemo(); }  // 临时覆盖，画完还原
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
-  // PLAN-038：超速时贴预合成红环发光背景，否则贴正常背景；二者尺寸相同，一次贴图完成。
+  // PLAN-044：永远贴正常背景；超速且奇数秒时运行时叠红环（隔秒闪烁节奏不变）。
   // GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
-  const uint16_t *bg = (over && (cruiseDurS % 2 == 1)) ? CruiseBgOver::pixels : CruiseBg::pixels;
-
-  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(bg), CruiseBg::W, CruiseBg::H);
+  // 叠加在 drawStatus() 之前，红环只染背景，数据层文字不受影响。
+  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBg::pixels), CruiseBg::W, CruiseBg::H);
+  if (over && (cruiseDurS % 2 == 1)) CruiseGlow::overlay();
   drawStatus();
 
   if (cruiseLayout == 0) drawCruiseLayout0(over);

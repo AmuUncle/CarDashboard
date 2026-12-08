@@ -1,4 +1,4 @@
-// 由 tools/cruise_bg.py 生成 — 手改无效，换图后重跑脚本覆盖。
+// 由 tools/gen_cruise_bg.py 生成 — 手改无效，换图后重跑脚本覆盖。
 #pragma once
 #include <stdint.h>
 

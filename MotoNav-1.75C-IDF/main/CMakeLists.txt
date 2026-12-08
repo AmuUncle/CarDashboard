@@ -35,8 +35,9 @@ idf_component_register(
         "app/resources/cn_assets.cpp"
         # PLAN-035：巡航背景图 RGB565 裸数组（独立 TU，避免 1.66 MB 初始化列表拖慢主编译单元）。
         "app/resources/cruise_bg.cpp"
-        # PLAN-038：超速背景（红环预合成）RGB565 裸数组，独立 TU。
-        "app/resources/cruise_bg_over.cpp"
+        # PLAN-044：超速红环 alpha 遮罩 RLE（运行时叠加），独立 TU。
+        # 替代原 cruise_bg_over.cpp（预合成超速图 424KiB），省 357.5KiB Flash。
+        "app/resources/cruise_glow.cpp"
     INCLUDE_DIRS
         "."
         "compat"

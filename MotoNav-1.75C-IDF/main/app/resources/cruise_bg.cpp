@@ -1,4 +1,4 @@
-// 由 tools/cruise_bg.py 从 res/background3.jpeg 生成 — 手改无效。
+// 由 tools/gen_cruise_bg.py 从 res/background3.jpeg 生成 — 手改无效。
 #include "cruise_bg.h"
 
 const uint16_t CruiseBg::pixels[CruiseBg::W * CruiseBg::H] = {
