@@ -35,7 +35,7 @@ struct CruiseBackgroundPicker: UIViewControllerRepresentable {
             }
             provider.loadObject(ofClass: UIImage.self) { object, _ in
                 let image = object as? UIImage
-                DispatchQueue.main.async { completion(image) }
+                DispatchQueue.main.async { self.completion(image) }
             }
         }
     }
