@@ -137,6 +137,18 @@ void handleText(const String &m) {
     pendingLayoutAck = "LAYOUT," + String(cruiseLayout);
     return;
   }
+  // PLAN-045 巡航背景套系切换：#BG,0..COUNT-1；回 ACK "BG,n"（失败回当前值）。
+  if (m.startsWith("#BG,")) {
+    const int id = m.substring(4).toInt();
+    if (id >= 0 && id < CruiseBgSets::COUNT) {
+      cruiseBgStyle = id;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("cruisebg", id); pr.end(); }
+      navDirty = true;
+    }
+    pendingBgAck = "BG," + String(cruiseBgStyle);
+    return;
+  }
   if (m == "#AMS?") { appleMedia.resend(); return; }
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
   if (m.startsWith("#ZACK,")) {

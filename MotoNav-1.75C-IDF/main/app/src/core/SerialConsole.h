@@ -126,6 +126,8 @@ void serialConsolePrintHelp() {
   consoleOut("$REBOOT  restart");
   consoleOut("$OFF     power off");
   consoleOut("$BT      bluetooth status");
+  consoleOut("$LAYOUT,n set cruise layout 0=classic 1=new (saved)");
+  consoleOut("$BG,n     set cruise background set 0=static 1=anim (saved)");
   consoleOut("$STAT    heap/uptime/flush stats");
   consoleOut("$MEM     heap detail: free/largest/minEver + per-bin");
   consoleOut("$SPEEP,10,150  ramp speed 0->150 km/h in 10s (also $SPEED)");
@@ -157,6 +159,37 @@ void serialConsoleExec(const char *cmd) {
                 (int)bleConnected, (int)bleAuthed, bleName.c_str(),
                 (unsigned)bleConnHandle, (unsigned long)bleConnAt,
                 (unsigned long)(bleConnected ? millis() - bleConnAt : 0), (unsigned)mediaConnectionEpoch);
+    return;
+  }
+  // 巡航布局切换（与 BLE 的 #LAYOUT,n 同语义）：0=经典 1=新布局，写 NVS 持久化。
+  if (!strncmp(cmd, "$LAYOUT,", 8)) {
+    char *end = nullptr;
+    const long id = strtol(cmd + 8, &end, 10);
+    if (end != cmd + 8 && *end == '\0' && id >= 0 && id < CRUISE_LAYOUT_MAX) {
+      cruiseLayout = (int)id;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("cruiselayout", (int)id); pr.end(); }
+      cruiseRoadResetScroll();
+      navDirty = true;
+      consoleOutf("LAYOUT=%d saved", (int)id);
+    } else {
+      consoleOutf("ERR: use $LAYOUT,0..%d (now %d)", CRUISE_LAYOUT_MAX - 1, cruiseLayout);
+    }
+    return;
+  }
+  // 巡航背景套系切换（与 BLE 的 #BG,n 同语义）：0=静态 1=四帧动图，写 NVS 持久化。
+  if (!strncmp(cmd, "$BG,", 4)) {
+    char *end = nullptr;
+    const long id = strtol(cmd + 4, &end, 10);
+    if (end != cmd + 4 && *end == '\0' && id >= 0 && id < CruiseBgSets::COUNT) {
+      cruiseBgStyle = (int)id;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("cruisebg", (int)id); pr.end(); }
+      navDirty = true;
+      consoleOutf("BG=%d saved", (int)id);
+    } else {
+      consoleOutf("ERR: use $BG,0..%d (now %d)", CruiseBgSets::COUNT - 1, cruiseBgStyle);
+    }
     return;
   }
   if (!strcmp(cmd, "$STAT")) {

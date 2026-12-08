@@ -1008,6 +1008,12 @@ final class NaviBridge: NSObject, ObservableObject {
         BleLink.shared.send("#LAYOUT,\(max(0, min(1, layout)))")
     }
 
+    /// PLAN-045 巡航背景套系切换：0=静态背景（background3），1=bg4 四帧动图。
+    /// 固件回 ACK "BG,n"，NVS 持久化；App UI 入口后续接。
+    func sendCruiseBg(_ style: Int) {
+        BleLink.shared.send("#BG,\(max(0, min(1, style)))")
+    }
+
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪
     /// PLAN-036 feedMap=false：模拟巡航不抓地图、不发地图块（精简仪表不显示地图）。
     /// 默认 true，真实巡航链路零变化。

@@ -256,10 +256,16 @@ void drawCruiseDashboard() {
   const bool demo = cruiseDemoOn;
   if (demo) { cruiseDemoSaveLive(live); applyCruiseDemo(); }  // 临时覆盖，画完还原
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
-  // PLAN-044：永远贴正常背景；超速且奇数秒时运行时叠红环（隔秒闪烁节奏不变）。
+  // PLAN-045：背景走多套索引层。第0套静态；第1套4帧动图，帧索引按 millis() 与
+  // 33ms 置脏解耦（3fps 换帧），无局部擦除、无副作用。
+  // PLAN-044：超速且奇数秒时运行时叠红环（隔秒闪烁节奏不变），两套背景共用。
   // GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
   // 叠加在 drawStatus() 之前，红环只染背景，数据层文字不受影响。
-  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBg::pixels), CruiseBg::W, CruiseBg::H);
+  const int bgSet = constrain(cruiseBgStyle, 0, CruiseBgSets::COUNT - 1);
+  const int nf = CruiseBgSets::frameCount(bgSet);
+  const int bgSub = nf > 1 ? (millis() / (1000 / CruiseBgSets::fps(bgSet))) % nf : 0;
+  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBgSets::frame(bgSet, bgSub)),
+                          CruiseBg::W, CruiseBg::H);
   if (over && (cruiseDurS % 2 == 1)) CruiseGlow::overlay();
   drawStatus();
 

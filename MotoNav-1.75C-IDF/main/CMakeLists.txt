@@ -38,6 +38,11 @@ idf_component_register(
         # PLAN-044：超速红环 alpha 遮罩 RLE（运行时叠加），独立 TU。
         # 替代原 cruise_bg_over.cpp（预合成超速图 424KiB），省 357.5KiB Flash。
         "app/resources/cruise_glow.cpp"
+        # T-064：第1套巡航背景（bg4-2 静态图）+ 多套索引层，独立 TU。
+        # 原 4 帧动图（cruise_bg2_f0..f3）已改静态，仅保留单帧 cruise_bg2.cpp。
+        # 第0套 cruise_bg.cpp 保持不变（已验收字节不动）。
+        "app/resources/cruise_bg2.cpp"
+        "app/resources/cruise_bg_sets.cpp"
     INCLUDE_DIRS
         "."
         "compat"

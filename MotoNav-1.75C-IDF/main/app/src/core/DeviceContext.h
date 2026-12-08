@@ -43,6 +43,9 @@ String pendingDialAck;
 #define CRUISE_LAYOUT_MAX 2
 int cruiseLayout = 1;
 String pendingLayoutAck;
+// PLAN-045 巡航背景套系：0=静态 background3，1=bg4 四帧动图；越界钳制到 [0,COUNT)
+int cruiseBgStyle = 0;
+String pendingBgAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式

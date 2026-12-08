@@ -19,6 +19,8 @@
 #include "src/core/CnText.h"
 // PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
 #include "resources/cruise_bg.h"
+// PLAN-045：多套巡航背景索引层（第0套静态 / 第1套 bg4 四帧动图）
+#include "resources/cruise_bg_sets.h"
 // PLAN-044：超速红环运行时叠加（资源声明 + 依赖 gfx->getFramebuffer()，由 DeviceContext.h 满足）。
 #include "resources/cruise_glow.h"
 #include "src/core/CruiseGlow.h"
@@ -120,6 +122,9 @@ void setup() {
     // PLAN-042 巡航布局：默认 1（新示意图布局），越界回落 1
     cruiseLayout = pr.getInt("cruiselayout", 1);
     if (cruiseLayout < 0 || cruiseLayout >= CRUISE_LAYOUT_MAX) cruiseLayout = 1;
+    // PLAN-045 巡航背景套系：默认 0（静态背景），越界回落 0
+    cruiseBgStyle = pr.getInt("cruisebg", 0);
+    if (cruiseBgStyle < 0 || cruiseBgStyle >= CruiseBgSets::COUNT) cruiseBgStyle = 0;
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）
