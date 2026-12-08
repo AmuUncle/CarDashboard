@@ -23,7 +23,7 @@ final class ConnectAnimationCoordinator: ObservableObject {
     private var everConnected = false
 
     var deviceTitle: String {
-        BleLink.shared.screenName.isEmpty ? "MotoNav" : BleLink.shared.screenName
+        BleLink.shared.screenName.isEmpty ? "HYC" : BleLink.shared.screenName
     }
 
     var footerHint: String {

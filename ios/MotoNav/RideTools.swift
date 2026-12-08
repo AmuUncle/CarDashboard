@@ -137,8 +137,8 @@ final class RideRecorder: ObservableObject {
     func export(_ ride: Ride) throws -> URL {
         let formatter = ISO8601DateFormatter()
         let points = ride.fixes.map { "<trkpt lat=\"\($0.lat)\" lon=\"\($0.lng)\"><time>\(formatter.string(from: $0.time))</time></trkpt>" }.joined()
-        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"MotoNav\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>MotoNav</name><trkseg>\(points)</trkseg></trk></gpx>"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MotoNav-\(ride.id).gpx")
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"HYC\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>HYC</name><trkseg>\(points)</trkseg></trk></gpx>"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("HYC-\(ride.id).gpx")
         try Data(xml.utf8).write(to: url, options: .atomic); return url
     }
 }

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>MotoNav</string>
+	<string>HYC</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -36,10 +36,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.example.motonav</string>
+			<string>com.example.hyc</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>motonav</string>
+				<string>hyc</string>
 			</array>
 		</dict>
 	</array>

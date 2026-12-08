@@ -2,9 +2,9 @@ import UIKit
 
 /// 版本：跟随 App 版本（见 MotoNav/Config.swift，iOS v0.4 新增）
 ///
-/// “分享到 MotoNav”（iOS 分享扩展）：在高德 App 里分享路线时选 MotoNav，这里收到分享的文字 / 链接，
-/// 直接打开 MotoNav（motonav://share?t=分享的文字），由 App 去导入路线（ContentView.importShare）。
-/// 打不开 App 时把内容复制到剪贴板，提示到 MotoNav 里点“粘贴高德分享的路线”。
+/// “分享到 HYC”（iOS 分享扩展）：在高德 App 里分享路线时选 HYC，这里收到分享的文字 / 链接，
+/// 直接打开 HYC（hyc://share?t=分享的文字），由 App 去导入路线（ContentView.importShare）。
+/// 打不开 App 时把内容复制到剪贴板，提示到 HYC 里点“粘贴高德分享的路线”。
 final class ShareViewController: UIViewController {
     private let label = UILabel()
     private let okButton = UIButton(type: .system)
@@ -16,7 +16,7 @@ final class ShareViewController: UIViewController {
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = .systemFont(ofSize: 17)
-        label.text = "正在打开 MotoNav…"
+        label.text = "正在打开 HYC…"
         okButton.setTitle("好", for: .normal)
         okButton.titleLabel?.font = .boldSystemFont(ofSize: 18)
         okButton.tintColor = UIColor(red: 1, green: 0.31, blue: 0.71, alpha: 1)
@@ -62,11 +62,11 @@ final class ShareViewController: UIViewController {
 
     private func handle(_ text: String) {
         guard text.range(of: #"https?://[A-Za-z0-9.\-]*amap\.com/"#, options: .regularExpression) != nil else {
-            show("分享的内容里没有高德链接。\n\n在高德 App 里打开规划好的路线，再分享给 MotoNav。")
+            show("分享的内容里没有高德链接。\n\n在高德 App 里打开规划好的路线，再分享给 HYC。")
             return
         }
         var c = URLComponents()
-        c.scheme = "motonav"
+        c.scheme = "hyc"
         c.host = "share"
         var ok = CharacterSet.alphanumerics                // 手动编码：& = + 这些也编码掉，各版本 iOS 都能原样还原
         ok.insert(charactersIn: "-._~")
@@ -79,7 +79,7 @@ final class ShareViewController: UIViewController {
     }
 
     /// 分享扩展不能直接打开别的 App（编译时就不让用）：顺着界面往上找到 UIApplication，
-    /// 在运行时调用它的 openURL:options:completionHandler: 来打开 MotoNav
+    /// 在运行时调用它的 openURL:options:completionHandler: 来打开 HYC
     private func openApp(_ url: URL, _ done: @escaping (Bool) -> Void) {
         typealias OpenFn = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, (@convention(block) (Bool) -> Void)?) -> Void
         let sel = NSSelectorFromString("openURL:options:completionHandler:")
@@ -99,7 +99,7 @@ final class ShareViewController: UIViewController {
 
     private func fallback(_ text: String) {
         UIPasteboard.general.string = text
-        show("没能直接打开 MotoNav，链接已经复制好了。\n\n打开 MotoNav，点“粘贴高德分享的路线”就行。")
+        show("没能直接打开 HYC，链接已经复制好了。\n\n打开 HYC，点“粘贴高德分享的路线”就行。")
     }
 
     private func show(_ msg: String) {

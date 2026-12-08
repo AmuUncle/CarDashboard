@@ -265,7 +265,7 @@ struct ScreenMusicSettings: View {
         CardView {
             Text("连接状态").foregroundColor(AppTheme.text).bold()
             Text(ble.mediaHIDSupported
-                 ? (ble.mediaHIDReady && ble.mediaHIDMode ? "媒体按键已就绪" : ble.mediaAMSControls > 0 && ble.mediaHIDMode ? "音乐控制已就绪" : "请在 iPhone 设置 → 蓝牙中配对 MotoNav；按圆屏配对码提示完成")
+                 ? (ble.mediaHIDReady && ble.mediaHIDMode ? "媒体按键已就绪" : ble.mediaAMSControls > 0 && ble.mediaHIDMode ? "音乐控制已就绪" : "请在 iPhone 设置 → 蓝牙中配对 HYC；按圆屏配对码提示完成")
                  : "请连接圆屏并更新到支持音乐控制的固件")
                 .font(.caption).foregroundColor(AppTheme.sub)
             if !ble.mediaSongInfo.isEmpty {

@@ -215,7 +215,7 @@ final class BleLink: NSObject, ObservableObject {
     private func addScreenChoice(_ p:CBPeripheral) {
         screenChoices[p.identifier]=p
         if !availableScreens.contains(where:{$0.id==p.identifier}) {
-            availableScreens.append(ScreenChoice(id:p.identifier,name:p.name ?? "MotoNav 圆屏"))
+            availableScreens.append(ScreenChoice(id:p.identifier,name:p.name ?? "HYC 圆屏"))
         }
     }
     func selectScreen(_ id:UUID) {
@@ -264,7 +264,7 @@ final class BleLink: NSObject, ObservableObject {
 
     private func attach(_ p: CBPeripheral) {
         isReady = false; txNotifyReady = false
-        screenName=p.name ?? "MotoNav";screenBattery=nil;screenCharging=false
+        screenName=p.name ?? "HYC";screenBattery=nil;screenCharging=false
         buildingsSupported = false
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset()
         MusicBridge.shared.resetAMS()
@@ -654,7 +654,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         switch c.state {
         case .poweredOn: if wantConnected { connect() }
-        case .unauthorized: status = "没有蓝牙权限：到“设置 → MotoNav”里打开蓝牙"
+        case .unauthorized: status = "没有蓝牙权限：到“设置 → HYC”里打开蓝牙"
         case .poweredOff: status = "蓝牙没打开"
         default: status = "蓝牙不可用"
         }

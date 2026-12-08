@@ -14,7 +14,7 @@ struct DeviceConnectionCard: View {
                     Text("导航屏")
                         .font(.caption)
                         .foregroundColor(AppTheme.sub)
-                    Text(ble.screenName.isEmpty ? "MotoNav" : ble.screenName)
+                    Text(ble.screenName.isEmpty ? "HYC" : ble.screenName)
                         .font(.system(size: 28, weight: .bold))
                         .foregroundColor(AppTheme.text)
                         .lineLimit(1)

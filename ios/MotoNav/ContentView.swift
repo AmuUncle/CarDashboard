@@ -93,8 +93,8 @@ struct ContentView: View {
                 showKeys = true
             }
         }
-        .onOpenURL { url in                            // iOS v0.4 高德里“分享到 MotoNav”：motonav://share?t=分享的文字
-            guard url.scheme == "motonav",
+        .onOpenURL { url in                            // iOS v0.4 高德里“分享到 HYC”：hyc://share?t=分享的文字
+            guard url.scheme == "hyc",
                   let t = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value
             else { return }
             importShare(t)
@@ -350,7 +350,7 @@ struct ContentView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("MotoNav")
+            Text("HYC")
                 .font(.system(size: 34, weight: .heavy, design: .default))
                 .foregroundColor(AppTheme.text)
             Text("圆屏导航 · \(APP_VERSION)").font(.caption).foregroundColor(ContentView.sub)
@@ -555,7 +555,7 @@ struct ContentView: View {
                 .frame(minHeight: 44, alignment: .leading)
             }
             .disabled(shareBusy)
-            Text("在高德里规划好路线 → 分享 → 选 MotoNav；或者复制链接后点上面这行").font(.caption2).foregroundColor(ContentView.sub)
+            Text("在高德里规划好路线 → 分享 → 选 HYC；或者复制链接后点上面这行").font(.caption2).foregroundColor(ContentView.sub)
             if !shareStatus.isEmpty { Text(Self.userMessage(shareStatus)).font(.footnote).foregroundColor(ContentView.sub) }
             if !pendingShare.isEmpty && !shareBusy {Button("网页验证后重试"){showShareVerification=true}.foregroundColor(Self.cyan)}
         }
@@ -598,7 +598,7 @@ struct ContentView: View {
         importShare(t)
     }
 
-    /// 导入高德分享的路线（剪贴板粘贴，或者从高德“分享到 MotoNav”过来）
+    /// 导入高德分享的路线（剪贴板粘贴，或者从高德“分享到 HYC”过来）
     private func importShare(_ t: String) {
         guard AmapShare.findUrl(t) != nil else { shareStatus = "分享的内容里没有高德链接"; return }
         if NavigationCoordinator.shared.navigationActive { shareStatus = "正在导航：先退出导航，再导入分享的路线"; return }
@@ -847,7 +847,8 @@ enum TabSpec {
     static let count=4
     static let titles=["导航","巡航","圆屏","我的"]
     static let icons=["location.north","speedometer","circle.circle","person"]
-    static let fillIcons=["location.north.fill","speedometer.fill","circle.circle.fill","person.fill"]
+    // SF Symbols 无 speedometer.fill（选中态会空白）；巡航选中态复用线性图标，靠圆晕+强调色区分
+    static let fillIcons=["location.north.fill","speedometer","circle.circle.fill","person.fill"]
 }
 enum TabLayout {
     static func isWide(size:CGSize,hSizeClass:UserInterfaceSizeClass?)->Bool {size.width>=700}
