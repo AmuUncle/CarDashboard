@@ -112,8 +112,13 @@ struct CruiseBackgroundCropView: View {
                     Button("取消") { self.onCancel() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("确认上传") { self.confirm() }
-                        .fontWeight(.semibold)
+                    // .fontWeight 需 iOS 16+（部署目标 15.0）。ViewBuilder 内 if 只能包 View，
+                    // 故两分支各写一个 Button；iOS 15 降级为系统默认强调样式，功能不变。
+                    if #available(iOS 16.0, *) {
+                        Button("确认上传") { self.confirm() }.fontWeight(.semibold)
+                    } else {
+                        Button("确认上传") { self.confirm() }
+                    }
                 }
             }
         }
