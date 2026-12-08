@@ -78,6 +78,18 @@ final class NaviBridge: NSObject, ObservableObject {
     // PLAN-036 模拟巡航标记（区分真实巡航，供 UI 显示与结束逻辑区分）
     @Published var cruiseSimulating = false
 
+    // PLAN-046 巡航界面控制状态：背景套系/布局，UserDefaults 记忆，ACK/查询回包校正。
+    // 用 object(forKey:) 区分「没存过」与「存了 0」，避免 0 被误判成缺省。
+    @Published var cruiseBgStyle: Int = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "cruise_bg_style") == nil ? 0 : d.integer(forKey: "cruise_bg_style")
+    }()
+    @Published var cruiseBgCount = 2                 // 固件 #BG? 回包更新（CruiseBgSets::COUNT）
+    @Published var cruiseLayout: Int = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "cruise_layout") == nil ? 1 : d.integer(forKey: "cruise_layout")
+    }()
+
     private var manager: AMapNaviDriveManager { AMapNaviDriveManager.sharedInstance() }
     private var attached = false
     private let arrival = ArrivalPolicy()
@@ -1004,14 +1016,35 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     /// PLAN-042 巡航仪表布局切换：0=现有布局，1=新示意图布局（路名顶部/限速右上/里程底部）。
+    /// 不发本地乐观更新：等固件 ACK "LAYOUT,n" 回来再校正状态（固件 NVS 是权威值）。
     func sendCruiseLayout(_ layout: Int) {
         BleLink.shared.send("#LAYOUT,\(max(0, min(1, layout)))")
     }
 
-    /// PLAN-045 巡航背景套系切换：0=静态背景（background3），1=bg4 四帧动图。
-    /// 固件回 ACK "BG,n"，NVS 持久化；App UI 入口后续接。
+    /// PLAN-045/046 巡航背景套系切换：0=静态背景（background3），1=静态夜景（bg4-2）。
+    /// 固件回 ACK "BG,n"（切换）或 "BG,n,count"（查询），NVS 持久化。
     func sendCruiseBg(_ style: Int) {
-        BleLink.shared.send("#BG,\(max(0, min(1, style)))")
+        let v = max(0, min(cruiseBgCount - 1, style))
+        BleLink.shared.send("#BG,\(v)")
+    }
+
+    /// PLAN-046 校验固件回包并更新本地状态 + UserDefaults。
+    /// - kind: "BG" 时 value=当前套系、count=固件套数（>0 时更新上界）；"LAYOUT" 时 value=0/1。
+    func cruiseReply(_ kind: String, _ value: Int, _ count: Int = 0) {
+        if kind == "BG" {
+            if count > 0 { cruiseBgCount = count }
+            cruiseBgStyle = max(0, min(cruiseBgCount - 1, value))
+            UserDefaults.standard.set(cruiseBgStyle, forKey: "cruise_bg_style")
+        } else if kind == "LAYOUT" {
+            cruiseLayout = max(0, min(1, value))
+            UserDefaults.standard.set(cruiseLayout, forKey: "cruise_layout")
+        }
+    }
+
+    /// PLAN-046 查询固件当前背景/布局与套数（进巡航页 / 连接认证后调用）。
+    func queryCruiseDisplay() {
+        BleLink.shared.send("#BG?")
+        BleLink.shared.send("#LAYOUT?")
     }
 
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪

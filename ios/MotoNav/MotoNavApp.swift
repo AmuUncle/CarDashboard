@@ -37,6 +37,14 @@ struct MotoNavApp: App {
         BleLink.shared.onNotify = { msg in
             if Settings.shared.deviceReply(msg) { return }
             let p = msg.split(separator: ",").map(String.init)
+            // PLAN-046 巡航界面控制回显：切换 ACK "BG,n" 与查询回包 "BG,n,count" 兼容解析。
+            if p.first == "BG", p.count >= 2, let v = Int(p[1]) {
+                let cnt = p.count >= 3 ? (Int(p[2]) ?? 0) : 0
+                NaviBridge.shared.cruiseReply("BG", v, cnt); return
+            }
+            if p.first == "LAYOUT", p.count == 2, let v = Int(p[1]) {
+                NaviBridge.shared.cruiseReply("LAYOUT", v); return
+            }
             if p.first == "BOOT", p.count >= 2, let id = Int(p[1]) { Settings.shared.bootReply(id); return }
             if p.count >= 3, p[0] == "T", p[1] == "M" { MusicBridge.shared.handle(p[2]); return }
             if p.first == "T", p.count >= 2 {

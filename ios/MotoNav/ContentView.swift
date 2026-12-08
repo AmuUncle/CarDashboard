@@ -26,7 +26,6 @@ struct ContentView: View {
     @AppStorage("ui_selected_tab") private var page = 0
     @State private var showWebMotor = false
     @StateObject private var planner = RoutePlanner()
-    @State private var showRides = false
     @State private var showScreens=false
     @State private var showDestManage=false
     @State private var confirmForgetPhones=false
@@ -67,7 +66,6 @@ struct ContentView: View {
             }.navigationViewStyle(.stack)
         }
         .fullScreenCover(isPresented: $showWebMotor) { WebMotorView(model:planner) }
-        .sheet(isPresented: $showRides) { NavigationView { RideHistoryView() } }
         .sheet(isPresented:$showScreens) { screenPicker }
         .sheet(isPresented:$showDestManage) { destinationManageSheet }
         .confirmationDialog("让圆屏忘掉其他手机？",isPresented:$confirmForgetPhones,titleVisibility:.visible) {
@@ -160,18 +158,17 @@ struct ContentView: View {
         ScrollView {
             Group {
                 if page == 0 && wide {
-                    // Duo / 宽屏：左主（搜索、收藏与最近、路线与分享、巡航）右辅（连接摘要 + 轨迹快切）
+                    // Duo / 宽屏：左主（搜索、收藏与最近、路线与分享）右辅（连接摘要 + 巡航快切）
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 16) {
                             header
                             destCard
                             favoritesRecentCard
                             routeEntries
-                            cruiseCard
                         }
                         VStack(alignment: .leading, spacing: 16) {
                             statusCard
-                            GlassChip(title: "导航轨迹", icon: "location.north.line", tint: Self.cyan) { page = 1 }
+                            GlassChip(title: "巡航控制", icon: "speedometer", tint: Self.cyan) { page = 1 }
                         }
                     }
                 } else {
@@ -181,9 +178,8 @@ struct ContentView: View {
                             destCard
                             favoritesRecentCard
                             routeEntries
-                            cruiseCard
                         } else if page == 1 {
-                            ridesTabContent
+                            cruiseTabContent
                         } else if page == 2 {
                             deviceTabContent
                         } else {
@@ -198,75 +194,66 @@ struct ContentView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var ridesTabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("轨迹")
-                        .font(.system(size: 28, weight: .heavy, design: .rounded))
-                        .foregroundColor(AppTheme.text)
-                    Text(monthRideSummary)
-                        .font(.caption)
-                        .foregroundColor(AppTheme.sub)
-                }
-                Spacer()
-                GlassChip(title: "全部", icon: "list.bullet", tint: Self.cyan, compact: true) { showRides = true }
+    // PLAN-046 巡航大界面：开始/结束巡航入口（原导航页迁入）+ 巡航界面控制。
+    private var cruiseTabContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("巡航")
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundColor(AppTheme.text)
+                Text("不设目的地，查看车速与道路提醒")
+                    .font(.caption).foregroundColor(AppTheme.sub)
             }
             .padding(.top, 8)
-
-            if let active = rides.active {
-                CardView {
-                    Text("记录中 · \(active.mode) · \(Int(active.meters)) 米")
-                        .foregroundColor(AppTheme.accent).bold()
-                    Text("真实导航或巡航中自动写入轨迹点")
-                        .font(.caption).foregroundColor(AppTheme.sub)
-                }
-            }
-
-            if let latest = rides.rides.first {
-                NavigationLink(destination: RideDetailView(ride: latest)) {
-                    RideFeatureCard(ride: latest)
-                }
-                .buttonStyle(.plain)
-            } else if rides.active == nil {
-                CardView {
-                    Text("还没有导航记录")
-                        .foregroundColor(AppTheme.text).bold()
-                    Text("真实导航或巡航开始时自动记录；模拟导航不记录。")
-                        .font(.caption).foregroundColor(AppTheme.sub)
-                }
-            }
-
-            if rides.rides.count > 1 {
-                Text("更早的导航")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(AppTheme.sub)
-                    .padding(.top, 4)
-                let earlier = Array(rides.rides.dropFirst().prefix(12))
-                VStack(spacing: 0) {
-                    ForEach(Array(earlier.enumerated()), id: \.element.id) { idx, ride in
-                        NavigationLink(destination: RideDetailView(ride: ride)) {
-                            RideListRow(ride: ride)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.plain)
-                        if idx < earlier.count - 1 {
-                            Divider().padding(.leading, 88).opacity(0.35)
-                        }
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: 18).fill(AppTheme.card))
-            }
+            cruiseCard
+            cruiseControlCard
         }
+        // 进页 / 认证通过时拿固件权威值（NVS 可能被串口改过，本地记忆只是过渡）
+        .onAppear { navi.queryCruiseDisplay() }
+        .onChange(of: ble.verified) { now in if now { navi.queryCruiseDisplay() } }
     }
 
-    private var monthRideSummary: String {
-        let cal = Calendar.current
-        let monthRides = rides.rides.filter { cal.isDate($0.started, equalTo: Date(), toGranularity: .month) }
-        let meters = monthRides.reduce(0.0) { $0 + $1.meters }
-        let km = meters / 1000.0
-        return String(format: "本月 %.1f km · %d 次导航", km, monthRides.count)
+    /// PLAN-046 巡航界面控制：背景套系（2 套）/ 布局（2 种）切换。
+    /// 未连接圆屏时禁用并提示；不发乐观更新，等固件 ACK 校正状态。
+    private var cruiseControlCard: some View {
+        CardView {
+            Text("巡航界面控制").foregroundColor(AppTheme.text).bold()
+            let linked = ble.verified
+            if !linked {
+                Text("连接圆屏后可切换背景与布局")
+                    .font(.caption).foregroundColor(Color.orange)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("背景图").font(.caption).foregroundColor(AppTheme.sub)
+                Picker("背景图", selection: Binding(
+                    get: { navi.cruiseBgStyle },
+                    set: { navi.sendCruiseBg($0) }
+                )) {
+                    Text("静态背景").tag(0)
+                    Text("夜景巡航").tag(1)
+                    if navi.cruiseBgCount > 2 {
+                        ForEach(2..<navi.cruiseBgCount, id: \.self) { Text("背景 \($0)").tag($0) }
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!linked)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("界面布局").font(.caption).foregroundColor(AppTheme.sub)
+                Picker("界面布局", selection: Binding(
+                    get: { navi.cruiseLayout },
+                    set: { navi.sendCruiseLayout($0) }
+                )) {
+                    Text("经典布局").tag(0)
+                    Text("新布局").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!linked)
+            }
+            Text("切换后圆屏立即生效并记忆；下次进入本页会读回圆屏当前设置。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        .opacity(ble.verified ? 1 : 0.6)
     }
 
     private var deviceTabContent: some View {
@@ -858,9 +845,9 @@ func hideKeyboard() {
 
 enum TabSpec {
     static let count=4
-    static let titles=["导航","轨迹","圆屏","我的"]
-    static let icons=["location.north","map","circle.circle","person"]
-    static let fillIcons=["location.north.fill","map.fill","circle.circle.fill","person.fill"]
+    static let titles=["导航","巡航","圆屏","我的"]
+    static let icons=["location.north","speedometer","circle.circle","person"]
+    static let fillIcons=["location.north.fill","speedometer.fill","circle.circle.fill","person.fill"]
 }
 enum TabLayout {
     static func isWide(size:CGSize,hSizeClass:UserInterfaceSizeClass?)->Bool {size.width>=700}

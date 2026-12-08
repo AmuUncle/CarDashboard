@@ -149,6 +149,16 @@ void handleText(const String &m) {
     pendingBgAck = "BG," + String(cruiseBgStyle);
     return;
   }
+  // PLAN-046 查询巡航显示状态：#BG? 回 "BG,n,count"（当前套系 + 套数），#LAYOUT? 回 "LAYOUT,n"。
+  // App 用它拿到固件权威值（含串口改过的情况）与动态套数上界，复用现有 pending ACK 变量发送。
+  if (m == "#BG?") {
+    pendingBgAck = "BG," + String(cruiseBgStyle) + "," + String(CruiseBgSets::COUNT);
+    return;
+  }
+  if (m == "#LAYOUT?") {
+    pendingLayoutAck = "LAYOUT," + String(cruiseLayout);
+    return;
+  }
   if (m == "#AMS?") { appleMedia.resend(); return; }
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
   if (m.startsWith("#ZACK,")) {
