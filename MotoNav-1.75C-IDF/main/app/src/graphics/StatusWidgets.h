@@ -56,8 +56,9 @@ void drawSpeedBlockCruiseDashboard(bool over) {
   int sx = CX;
   int sy = 150;
   // PLAN-039 巡航页：spd80 原尺寸 80px 显示（七段数码管），字高约 81px，150~231 区间无其它元素。
+  // T-047：背景是杂乱树林实拍图，改用描边+投影数字，白字/红字都能读清。
   char spdBuf[8]; snprintf(spdBuf, sizeof(spdBuf), "%d", speedKmh);
-  cnNumber(spd80, spdBuf, sx, sy, over ? C_RED : C_WHITE, 1.0f);
+  cnNumberOutlined(spd80, spdBuf, sx, sy, over ? C_RED : C_WHITE, 1.0f);
 
   if (hasCam) {
     const int bx = CX, by = 60;
@@ -66,6 +67,9 @@ void drawSpeedBlockCruiseDashboard(bool over) {
     String lim = String(camLimit);
     int sz = lim.length() >= 3 ? 2 : 3;
     printCentered(lim, bx, by - 4 * sz, sz, C_BLACK);
+    // PLAN-045：距离文字垫深色胶囊底，避免巡航背景图把灰字/橙红字吃掉。
+    gfx->fillRoundRect(bx - 42, by + 30, 84, 20, 6, RGB565(12, 28, 48));
+    gfx->drawRoundRect(bx - 42, by + 30, 84, 20, 6, 0x1470);
     printCentered(distText(camDist), bx, by + 34, 2, over ? 0xFC10 : C_GREY);
   }
 }

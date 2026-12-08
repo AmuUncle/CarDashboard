@@ -8,6 +8,7 @@
 // 命名全部带 cn 前缀：不与项目既有符号（blend565/halo_*）冲突。
 #include <Arduino.h>
 #include <math.h>
+#include <string.h>
 #include "CnFontDefs.h"   // CnMask/CnFont 结构（与生成产物对应）；绘制函数依赖 DeviceContext.h
                           // 的全局 gfx —— 本头文件只准在单编译单元 include 链（DeviceContext
                           // 之后）中使用，独立 .cpp 不要 include 本文件（用 CnFontDefs.h 即可）。
@@ -87,16 +88,18 @@ static inline void cnPut(uint16_t &px, uint16_t color, int v) {
 
 // scale == 1 快路径：逐行按 ext 的非空区间画，跳过整段空白（比逐像素判断快一个量级）。
 // X/Y = 位图左上角在屏幕上的坐标（含字形自身 ox/oy 偏移后）。
-static inline void cnMask1x(const CnMask &m, int X, int Y, uint16_t color) {
-  const int W = gfx->width(), H = gfx->height();
+// clipX0/Y0/X1/Y1 = 允许写入的闭区间；原 cnText 传屏幕边界，cnTextWindow 可传胶囊内区。
+static inline void cnMask1x(const CnMask &m, int X, int Y, uint16_t color,
+                            int clipX0, int clipY0, int clipX1, int clipY1) {
+  const int W = gfx->width();
   uint16_t *fb = gfx->getFramebuffer();
   const int stride = (m.w + 1) / 2;
-  const int ya = max(Y, 0), yb = min(Y + m.h - 1, H - 1);          // 屏幕垂直裁剪
+  const int ya = max(Y, clipY0), yb = min(Y + m.h - 1, clipY1);
   for (int y = ya; y <= yb; y++) {
     const int r = y - Y;                                           // 屏幕行 → 掩码行
     const int e0 = m.ext[2 * r], e1 = m.ext[2 * r + 1];            // 该行非空列区间
     if (e0 > e1) continue;                                         // 空行
-    const int xa = max(X + e0, 0), xb = min(X + e1, W - 1);        // 屏幕水平裁剪
+    const int xa = max(X + e0, clipX0), xb = min(X + e1, clipX1);
     if (xa > xb) continue;
     const uint8_t *bits = m.bits + r * stride;
     uint16_t *row = fb + y * W;
@@ -109,13 +112,14 @@ static inline void cnMask1x(const CnMask &m, int X, int Y, uint16_t color) {
 
 // scale != 1：双线性放大（缩小走同一条路）。精简自 Halo mask_scaled：
 // 源坐标放大 65536 倍定点运算，每屏幕像素对源 2×2 邻域插值出一个 0..15 强度。
-static inline void cnMaskScaled(const CnMask &m, float fx, float fy, float s, uint16_t color) {
-  const int W = gfx->width(), H = gfx->height();
+static inline void cnMaskScaled(const CnMask &m, float fx, float fy, float s, uint16_t color,
+                                int clipX0, int clipY0, int clipX1, int clipY1) {
+  const int W = gfx->width();
   uint16_t *fb = gfx->getFramebuffer();
   const int stride = (m.w + 1) / 2;
   const float inv = 1 / s;
-  const int xa = max((int)floorf(fx), 0), xb = min((int)ceilf(fx + m.w * s), W - 1);
-  const int ya = max((int)floorf(fy), 0), yb = min((int)ceilf(fy + m.h * s), H - 1);
+  const int xa = max((int)floorf(fx), clipX0), xb = min((int)ceilf(fx + m.w * s), clipX1);
+  const int ya = max((int)floorf(fy), clipY0), yb = min((int)ceilf(fy + m.h * s), clipY1);
   if (xa > xb || ya > yb) return;
   const int32_t du = (int32_t)(inv * 65536);                       // 源 x 步进（定点）
   for (int y = ya; y <= yb; y++) {
@@ -166,17 +170,10 @@ static inline void cnMaskScaled(const CnMask &m, float fx, float fy, float s, ui
 
 // ---------- 对外 API ----------
 
-// 绘制一行 UTF-8 文本（支持中英文混排）。
-//   f      字体资源（cn_assets.h 里的 cn24）
-//   x,y    align=0: 文本行左上角；align=1: 水平居中锚点（x 为中心）；align=2: 右对齐（x 为右缘）
-//          y 始终是行顶（行高 f.line，字面主体大约从 y+f.ascent-f.size 到 y+f.ascent）
-//   color  RGB565 实色
-//   scale  1 = 原始字号（24px）；0.5 = 12px；1.5 = 36px（双线性缩放，>1.5 会明显发虚）
-//   spacing 字间额外间距 px
-// 缺字（字集外/字体无字形）静默跳过——显示上就是没有这个字，不会崩。
-// 无堆分配、无 String；最多一次处理 64 个字形（超出截断，屏幕一行足够）。
-static inline void cnText(const CnFont &f, const char *s, int x, int y, uint16_t color,
-                          int align = 0, float scale = 1.f, int spacing = 0) {
+// 内部实现：与 cnText 相同，但额外限制写入区间（PLAN-041 胶囊滚动用）。
+static inline void cnTextImpl(const CnFont &f, const char *s, int x, int y, uint16_t color,
+                              int clipX0, int clipY0, int clipX1, int clipY1,
+                              int align, float scale, int spacing) {
   if (!s || !*s) return;
   const CnMask *gs[64];
   int n = 0, width = 0;
@@ -194,12 +191,57 @@ static inline void cnText(const CnFont &f, const char *s, int x, int y, uint16_t
     const CnMask *g = gs[k];
     if (one) {
       const int X = (int)floorf(fx + 0.5f), Y = (int)floorf(y + 0.5f);
-      cnMask1x(*g, X + pen + g->ox, Y + g->oy, color);
+      cnMask1x(*g, X + pen + g->ox, Y + g->oy, color, clipX0, clipY0, clipX1, clipY1);
     } else {
-      cnMaskScaled(*g, fx + (pen + g->ox) * scale, y + g->oy * scale, scale, color);
+      cnMaskScaled(*g, fx + (pen + g->ox) * scale, y + g->oy * scale, scale, color,
+                   clipX0, clipY0, clipX1, clipY1);
     }
     pen += g->adv + spacing;
   }
+}
+
+// 绘制一行 UTF-8 文本（支持中英文混排）。
+//   f      字体资源（cn_assets.h 里的 cn24）
+//   x,y    align=0: 文本行左上角；align=1: 水平居中锚点（x 为中心）；align=2: 右对齐（x 为右缘）
+//          y 始终是行顶（行高 f.line，字面主体大约从 y+f.ascent-f.size 到 y+f.ascent）
+//   color  RGB565 实色
+//   scale  1 = 原始字号（24px）；0.5 = 12px；1.5 = 36px（双线性缩放，>1.5 会明显发虚）
+//   spacing 字间额外间距 px
+// 缺字（字集外/字体无字形）静默跳过——显示上就是没有这个字，不会崩。
+// 无堆分配、无 String；最多一次处理 64 个字形（超出截断，屏幕一行足够）。
+static inline void cnText(const CnFont &f, const char *s, int x, int y, uint16_t color,
+                          int align = 0, float scale = 1.f, int spacing = 0) {
+  cnTextImpl(f, s, x, y, color, 0, 0, gfx->width() - 1, gfx->height() - 1,
+             align, scale, spacing);
+}
+
+// PLAN-041：只在指定矩形内写像素，用于路名胶囊内滚动；参数同 cnText，多一组裁剪边界。
+static inline void cnTextWindow(const CnFont &f, const char *s, int x, int y, uint16_t color,
+                                int clipX0, int clipY0, int clipX1, int clipY1,
+                                int align = 0, float scale = 1.f, int spacing = 0) {
+  cnTextImpl(f, s, x, y, color, clipX0, clipY0, clipX1, clipY1, align, scale, spacing);
+}
+
+// PLAN-041：按完整 UTF-8 码点安全截取到 maxGlyphs 个，超出则追加 tail（默认中文省略号）。
+// 不切断续字节；与 cnText 的 64 字形上限对齐（默认 63 + tail = 64）。
+static inline void cnTextCap(const CnFont &f, const char *src, char *dst, size_t dstCap,
+                             int maxGlyphs = 63, const char *tail = "…") {
+  (void)f;                                                 // 字形存在性由 cnTextWidth/绘制统一跳过
+  if (!src || !dst || dstCap == 0) return;
+  size_t used = 0;
+  int n = 0;
+  const char *p = src;
+  while (*p && n < maxGlyphs && used + 4 < dstCap) {       // 最坏 4 字节码点，留 1 字节结尾
+    const char *start = p;
+    cnUtf8Next(p);
+    const size_t len = (size_t)(p - start);
+    if (used + len + 1 >= dstCap) break;
+    memcpy(dst + used, start, len); used += len; ++n;
+  }
+  if (*p && tail) {                                        // 确有截断才追加省略号
+    for (const char *t = tail; *t && used + 1 < dstCap; ++t) dst[used++] = *t;
+  }
+  dst[used] = 0;
 }
 
 // 便捷封装：水平 + 垂直同时居中（cy = 字面视觉中心，按基线折算，和表盘数字观感一致）
@@ -214,4 +256,23 @@ static inline void cnTextCentered(const CnFont &f, const char *s, int cx, int cy
 static inline void cnNumber(const CnFont &f, const char *s, int cx, int y,
                             uint16_t color, float scale = 1.f) {
   cnText(f, s, cx, y, color, 1, scale);
+}
+
+// T-047 描边数字：背景是杂乱实拍图（树叶/雾光）时纯色数字会被吞掉。
+// 绘制顺序从底到顶：右下投影 → 8 邻域描边 → 亮色本体。描边只在本体边缘外露 1px，
+// 内部被本体盖住，任意底色下都能读；本体色不变（正常白、超速红）。
+//   cx,y   中心 x / 行顶 y（同 cnNumber）
+//   scale  同 cnNumber；描边宽度固定 1px、投影偏移 2px，不随 scale 缩放
+// 成本：10 次 cnText（1 投影 + 8 描边 + 1 本体），3 字形，约 10 万像素操作/帧。
+static inline void cnNumberOutlined(const CnFont &f, const char *s, int cx, int y,
+                                    uint16_t color, float scale = 1.f) {
+  const uint16_t edge = RGB565(6, 12, 16);                 // 近黑微蓝：比纯黑柔和
+  cnText(f, s, cx + 2, y + 2, edge, 1, scale);             // 1. 右下投影（连着描边形成右下方厚边）
+  for (int dx = -1; dx <= 1; ++dx) {                        // 2. 8 邻域描边
+    for (int dy = -1; dy <= 1; ++dy) {
+      if (dx == 0 && dy == 0) continue;
+      cnText(f, s, cx + dx, y + dy, edge, 1, scale);
+    }
+  }
+  cnText(f, s, cx, y, color, 1, scale);                     // 3. 亮色本体最后画，盖住描边内部
 }

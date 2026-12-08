@@ -143,8 +143,13 @@ bool tripOn = false;
 bool cruiseOn = false;        // v4.8 巡航模式（没有目的地，只显示地图、车速、电子眼、安全提示）
 // PLAN-034 巡航精简仪表：由 App 文本命令下发，固件用 cnText 直接画中文
 int cruiseDistM = 0, cruiseDurS = 0;      // 本次巡航已走里程(米)/时长(秒)，"#JL,distM,durS"
-char cruiseRoadTxt[64] = {0};            // 当前道路名，"#CN,<utf8>"（表外字 cnText 静默跳过）
+#define CRUISE_ROAD_MAX 196               // PLAN-041：63 汉字(189B) + 省略号(3B) + 结尾，匹配 cnText 64 字形上限
+char cruiseRoadTxt[CRUISE_ROAD_MAX] = {0}; // 当前道路名，"#CN,<utf8>"（表外字 cnText 静默跳过）
 char cruiseWarnTxt[64] = {0};            // 前方设施预警，"#CW,<utf8>"
+// PLAN-041 路名跑马灯状态（新 #CN 到达时复位）
+bool cruiseRoadScrolling = false;
+int cruiseRoadOffset = 0;
+uint32_t cruiseRoadHoldUntil = 0, cruiseRoadScrollAt = 0;
 // PLAN-040 运行期数据源：初值取编译宏（1=DEMO），巡航页短按 BOOT 翻转。
 bool cruiseDemoOn = (CRUISE_DEMO != 0);
 IdlePowerOffTimer idlePowerOffTimer = {0, false};

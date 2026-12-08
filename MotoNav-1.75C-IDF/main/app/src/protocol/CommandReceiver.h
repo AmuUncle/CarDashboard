@@ -413,6 +413,7 @@ void handleText(const String &m) {
   // PLAN-034 巡航精简仪表：三条文本命令必须在下面的 "#" 兜底之前解析。
   if (m.startsWith("#CN,")) {                           // 当前道路名（UTF-8，表外字 cnText 静默跳过）
     snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", m.c_str() + 4);
+    cruiseRoadResetScroll();                            // PLAN-041：新路名从头显示并停留
     navDirty = true; return;
   }
   if (m.startsWith("#CW,")) {                           // 前方设施预警文本（UTF-8）

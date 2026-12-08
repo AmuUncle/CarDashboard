@@ -31,7 +31,7 @@ void animateRing() {
 struct CruiseDemoSnapshot {
   int speed, camLimit, camDist, distM, durS;
   bool hasCam;
-  char road[64], warn[64];
+  char road[CRUISE_ROAD_MAX], warn[64];
 };
 static uint32_t cruiseDemoStart = 0;
 
@@ -46,6 +46,22 @@ static void cruiseDemoRestoreLive(const CruiseDemoSnapshot &s) {
   cruiseDistM = s.distM; cruiseDurS = s.durS;
   memcpy(cruiseRoadTxt, s.road, sizeof(cruiseRoadTxt));
   memcpy(cruiseWarnTxt, s.warn, sizeof(cruiseWarnTxt));
+}
+
+// PLAN-041：新路名到达后从头显示并停留；滚动状态由绘制层按实际像素宽决定。
+void cruiseRoadResetScroll() {
+  cruiseRoadOffset = 0;
+  cruiseRoadScrolling = false;
+  cruiseRoadHoldUntil = millis() + 1000;
+  cruiseRoadScrollAt = 0;
+}
+void cruiseRoadTick() {
+  if (!cruiseOn || page != 0 || deviceControls.asleep || !cruiseRoadScrolling) return;
+  const uint32_t now = millis();
+  if (now < cruiseRoadHoldUntil || now - cruiseRoadScrollAt < 100) return;
+  cruiseRoadScrollAt = now;
+  cruiseRoadOffset += 2;                                  // 20px/s
+  navDirty = true;
 }
 
 void applyCruiseDemo() {
@@ -66,9 +82,12 @@ void applyCruiseDemo() {
   static const char *warns[] = {"前方学校 300米", "前方急弯 200米", "前方测速 500米"};
   snprintf(cruiseWarnTxt, sizeof(cruiseWarnTxt), "%s", warns[(sec / 8) % 3]);
 
-  // 道路名：每 10s 轮换
+  // 道路名：每 10s 轮换（PLAN-041：换名时复位跑马灯）
   static const char *roads[] = {"深南大道", "人民路", "建设路"};
-  snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", roads[(sec / 10) % 3]);
+  static int lastDemoRoad = -1;
+  const int roadIdx = (sec / 10) % 3;
+  if (roadIdx != lastDemoRoad) { lastDemoRoad = roadIdx; cruiseRoadResetScroll(); }
+  snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", roads[roadIdx]);
 
   // 巡航里程 / 时长：按运行时长累加
   cruiseDurS = sec;
@@ -84,6 +103,7 @@ void cruiseDemoToggle() {
   cruiseDemoOn = !cruiseDemoOn;
   cruiseDemoStart = 0;                       // 切回 DEMO 时从第 0 秒重新播
   staleShown = false;                        // 清掉真实模式可能留下的“数据中断”标记
+  cruiseRoadResetScroll();                   // PLAN-041：切模式后路名从头显示
   navDirty = true;                           // 立即重画巡航页
   controlFeedbackUntil = millis() + 1000;
   cruiseModeFeedback = true;
@@ -114,11 +134,37 @@ void drawCruiseDashboard() {
   //   cnText(cn24, cruiseWarnTxt, CX, 209, C_CYAN, 1, 0.62f);
   // }
 
-  // 当前道路名牌：深色胶囊 + cnText 居中
+  // 当前道路名牌：深色胶囊 + PLAN-041 自适应缩放/胶囊内滚动
   if (cruiseRoadTxt[0]) {
     gfx->fillRoundRect(CX - 85, 390, 170, 34, 12, RGB565(36, 78, 153));
     gfx->drawRoundRect(CX - 85, 390, 170, 34, 12, 0x1470);
-    cnText(cn24, cruiseRoadTxt, CX, 398, C_WHITE, 1, 0.72f);
+
+    char roadFit[CRUISE_ROAD_MAX];                       // UTF-8 安全截取，最多 63 字形 + 省略号
+    cnTextCap(cn24, cruiseRoadTxt, roadFit, sizeof(roadFit));
+    const int avail = 150;                               // 170px 胶囊左右各留 10px
+    const int rawW = cnTextWidth(cn24, roadFit);
+    float scale = 0.72f;
+    while (rawW * scale > avail && scale > 0.55f) scale -= 0.01f;
+    const int lineH = (int)(cn24.line * scale + 0.5f);
+    const int ty = 390 + (34 - lineH) / 2 + 1;           // 纵向居中，替代写死 398
+
+    if (rawW * scale <= avail) {
+      cruiseRoadScrolling = false;
+      cnText(cn24, roadFit, CX, ty, C_WHITE, 1, scale);
+    } else {
+      cruiseRoadScrolling = true;
+      const int clipX0 = CX - 79, clipX1 = CX + 79;      // 胶囊内区，避开圆角
+      const int clipY0 = 394, clipY1 = 420;
+      const int tw = (int)(rawW * scale + 0.5f);
+      const int loopW = tw + 16;                         // 尾部留白，避免首尾粘在一起
+      if (cruiseRoadOffset > loopW) {
+        cruiseRoadOffset = 0;
+        cruiseRoadHoldUntil = millis() + 600;
+      }
+      const int drawX = clipX0 - cruiseRoadOffset;
+      cnTextWindow(cn24, roadFit, drawX, ty, C_WHITE, clipX0, clipY0, clipX1, clipY1);
+      cnTextWindow(cn24, roadFit, drawX + loopW, ty, C_WHITE, clipX0, clipY0, clipX1, clipY1);
+    }
   }
 
   // 底部巡航里程 · 时长（纯 ASCII 数字 + cnText 中文标签）

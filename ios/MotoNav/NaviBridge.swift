@@ -1033,8 +1033,8 @@ final class NaviBridge: NSObject, ObservableObject {
         cruiseGeo.reverseGeocodeLocation(loc) { [weak self] marks, _ in
             guard let self = self, self.cruising, token == self.cruiseGeocodeToken else { return }
             let road = marks?.first?.thoroughfare ?? marks?.first?.name ?? ""
-            // 路名牌固定 210px 胶囊，超过 15 字符会溢出；长路名直接丢弃，屏上保留上一次结果
-            guard !road.isEmpty, road.count <= 15 else { return }
+            // PLAN-041：不再按字符数过滤；长路名原样下发，由固件按像素缩放/滚动显示
+            guard !road.isEmpty else { return }
             let cmd = "#CN," + road.replacingOccurrences(of: ",", with: " ")
             guard cmd != self.lastCruiseRoadMsg else { return }
             self.lastCruiseRoadMsg = cmd

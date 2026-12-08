@@ -368,6 +368,8 @@ void loop() {
   // PLAN-040：运行期 DEMO 下 10fps 定时置脏，让本地模拟数据动起来（真实模式不加额外刷新）
   static uint32_t demoDirtyAt = 0;
   if (cruiseOn && cruiseDemoOn && millis() - demoDirtyAt >= 100) { demoDirtyAt = millis(); navDirty = true; }
+  // PLAN-041：路名超宽时按 100ms 推进跑马灯（真实/DEMO 都生效，函数内部自行判断）
+  cruiseRoadTick();
 
   // 4. 需要时重画导航画面
   // v6.5 配对：整屏显示配对码，配好 / 失败 / 60 秒 / 断开后回到原来的画面
