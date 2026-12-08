@@ -43,7 +43,9 @@ struct ContentView: View {
     @State private var shareImportID=UUID()
     @State private var showShareVerification=false
     @State private var cruiseNote = ""
-    @State private var showBgPicker = false                 // PLAN-048 上传巡航背景
+    @State private var showBgPicker = false                 // PLAN-048 上传巡航背景：PHPicker 选图
+    @State private var showBgCrop = false                   // PLAN-049 选完图后的裁剪页
+    @State private var pendingBgImage: UIImage?             // PLAN-049 待裁剪的原图（选图→裁剪之间暂存）
 
     static let bg=AppTheme.bg,card=AppTheme.card,stroke=AppTheme.stroke
     static let pink=AppTheme.accent,cyan=AppTheme.accent,sub=AppTheme.sub
@@ -212,15 +214,36 @@ struct ContentView: View {
         // 进页 / 认证通过时拿固件权威值（NVS 可能被串口改过，本地记忆只是过渡）
         .onAppear { navi.queryCruiseDisplay() }
         .onChange(of: ble.verified) { now in if now { navi.queryCruiseDisplay() } }
-        // PLAN-048：选图 → 裁切暗化转码 → 经 BLE bulk(type=5) 上传
+        // PLAN-048/049：选图 → 裁剪缩放（所见即所得）→ 转码 → 经 BLE bulk(type=5) 上传。
+        // 两个 sheet 错峰：picker dismiss 后下一个 runloop 再弹 crop，避免同帧 present 冲突。
         .sheet(isPresented: $showBgPicker) {
             CruiseBackgroundPicker { image in
                 guard let image = image else { return }
-                guard let rgb = CruiseBackgroundUploader.encode(image) else {
-                    navi.bgUploadReply(ok: false, reason: "图片转换失败")
-                    return
+                self.pendingBgImage = image
+                self.showBgPicker = false
+                DispatchQueue.main.async {
+                    self.showBgCrop = true
                 }
-                navi.uploadCruiseBackground(rgb)
+            }
+        }
+        .sheet(isPresented: $showBgCrop) {
+            if let img = pendingBgImage {
+                CruiseBackgroundCropView(
+                    source: img,
+                    onConfirm: { rgb in
+                        self.showBgCrop = false
+                        self.pendingBgImage = nil
+                        guard !rgb.isEmpty else {
+                            self.navi.bgUploadReply(ok: false, reason: "图片转换失败")
+                            return
+                        }
+                        self.navi.uploadCruiseBackground(rgb)
+                    },
+                    onCancel: {
+                        self.showBgCrop = false
+                        self.pendingBgImage = nil
+                    }
+                )
             }
         }
     }
@@ -269,7 +292,9 @@ struct ContentView: View {
                 Text("自定义背景").font(.caption).foregroundColor(AppTheme.sub)
                 Button {
                     navi.bgUploadState = .idle
-                    showBgPicker = true
+                    self.pendingBgImage = nil
+                    self.showBgCrop = false
+                    self.showBgPicker = true
                 } label: {
                     HStack {
                         Image(systemName: "photo.badge.arrow.up")
@@ -284,7 +309,7 @@ struct ContentView: View {
                 .disabled(!linked)
                 switch navi.bgUploadState {
                 case .idle:
-                    Text("选一张照片，自动裁切压暗后传到圆屏。").font(.caption2).foregroundColor(AppTheme.sub)
+                    Text("选一张照片，裁剪缩放并确认后传到圆屏。").font(.caption2).foregroundColor(AppTheme.sub)
                 case .uploading(let pct):
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.7)
@@ -296,7 +321,11 @@ struct ContentView: View {
                 case .failed(let reason):
                     HStack(spacing: 6) {
                         Text("上传失败：\(reason)").font(.caption2).foregroundColor(.orange)
-                        Button("重试") { showBgPicker = true }.font(.caption2).foregroundColor(AppTheme.accent)
+                        Button("重试") {
+                            self.pendingBgImage = nil
+                            self.showBgCrop = false
+                            self.showBgPicker = true
+                        }.font(.caption2).foregroundColor(AppTheme.accent)
                     }
                 }
             }
