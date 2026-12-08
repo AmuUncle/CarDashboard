@@ -142,6 +142,7 @@ void handleText(const String &m) {
     const int id = m.substring(4).toInt();
     if (id >= 0 && id < CruiseBgSets::COUNT) {
       cruiseBgStyle = id;
+      if (id == 2) UserBackground::ensureBuffer();   // PLAN-048：切到用户套时挂载 Flash 图
       Preferences pr;
       if (pr.begin("motonav", false)) { pr.putInt("cruisebg", id); pr.end(); }
       navDirty = true;

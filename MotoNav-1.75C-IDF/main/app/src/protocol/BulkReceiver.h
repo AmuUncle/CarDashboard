@@ -6,9 +6,11 @@ void handleBulk(const uint8_t *d, int n) {
   int type = d[1], id = d[2];
   int parts = d[3] | (d[4] << 8), seq = d[5] | (d[6] << 8);
   uint32_t total = (uint32_t)rd32(d + 7), off = (uint32_t)rd32(d + 11);
-  if (type < 1 || type > 4) return;
+  // PLAN-048 / T-068：type=5 = 用户上传巡航背景（bulks[5]）；type=0 留给 iOS 时钟命令队列，不用。
+  if (type < 1 || type > 5) return;
   const uint32_t maxBytes = type == 1 ? MAP_MAX : type == 2 ? ROUTE_MAX :
-                            type == 3 ? RASTER_MAX_BYTES : GHOST_MAX;
+                            type == 3 ? RASTER_MAX_BYTES :
+                            type == 4 ? GHOST_MAX : UserBackground::IMG_BYTES;
   if (total == 0 || total > maxBytes || parts == 0 || parts > 4096 || seq >= parts) return;
   if (!mapResourcesReady) {
     if (!mapInit()) {
@@ -17,6 +19,11 @@ void handleBulk(const uint8_t *d, int n) {
     }
   }
   Bulk &b = bulks[type];
+  if (type == 5 && !b.buf) {   // 用户背景接收缓冲未就绪（PSRAM 不足）：明确报错，别让 iOS 静默重试
+    pendingBgAck = "BGERR,alloc";
+    pendingAck = "N,5," + String(id);
+    return;
+  }
   if (!b.buf || total == 0 || total > b.cap || parts == 0 || parts > 4096 || seq >= parts) return;
   if (id != b.id || total != b.total || parts != b.parts) {     // 新的一份：从头开始收
     if(type==3)cancelPendingRaster();
@@ -58,6 +65,21 @@ void handleBulk(const uint8_t *d, int n) {
         return;
       }
       parseGhost(b.buf, total);                        // v4.4 原路线
+    } else if (type == 5) {
+      // PLAN-048：完整收到用户背景 → 提交到 userbg 分区；成功自动切第 2 套并回 BG,2,3。
+      const char *err = nullptr;
+      if (!UserBackground::commit(b.buf, total, &err)) {
+        b.done = false; b.got = 0; memset(b.mask, 0, sizeof(b.mask));
+        pendingBgAck = String("BGERR,") + String(err ? err : "write");
+        pendingAck = "K," + String(type) + "," + String(id);   // 让 iOS bulk 队列正常结束；失败由 BGERR 告知
+        return;
+      }
+      cruiseBgStyle = 2;
+      {
+        Preferences pr;
+        if (pr.begin("motonav", false)) { pr.putInt("cruisebg", 2); pr.end(); }
+      }
+      pendingBgAck = "BG,2," + String(CruiseBgSets::COUNT);
     } else {
       b.done=false;
       if (!queueRasterWork(b.buf,total,id)) {

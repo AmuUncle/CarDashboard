@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""生成巡航背景多套索引层 + 第 1 套静态背景裸数组（PLAN-045，T-064 改静态）。
+"""生成巡航背景多套索引层 + 第 1 套静态背景裸数组（PLAN-045，T-064 改静态；PLAN-048/T-068 扩第 2 套用户图）。
 
 素材（固定，无需传参）：
   res/bg4-2.png   1536x1536 RGB，cover 到 466x466，作为第 1 套静态背景
 
 产出：
   main/app/resources/cruise_bg2.{h,cpp}     第 1 套 RGB565 裸数组
-  main/app/resources/cruise_bg_sets.{h,cpp}  多套背景索引层（COUNT=2，两套均静态）
+  main/app/resources/cruise_bg_sets.{h,cpp}  多套背景索引层（COUNT=3：内置两套 + 用户上传套）
   tools/preview/cruise_bg_set_1.png          PC 预览（烧录前看构图）
 
 第 0 套（现有 cruise_bg.{h,cpp}）不重新生成、不修改，保持已验收字节不变。
@@ -63,10 +63,12 @@ def emit_sets():
         f.write("// 由 %s 生成 — 手改无效，加套后重跑脚本覆盖。\n" % TOOL_NOTE)
         f.write("#pragma once\n#include <stdint.h>\n\n")
         f.write("namespace CruiseBgSets {\n")
-        f.write("static const int COUNT = 2;   // 内置背景套数（第0套/第1套均静态；加套时手改此处与下面三个 switch）\n")
+        f.write("static const int COUNT = 3;   // 第0/1套内置静态 + 第2套用户上传（PLAN-048）\n")
         f.write("int frameCount(int set);\n")
         f.write("int fps(int set);\n")
         f.write("const uint16_t *frame(int set, int sub);\n")
+        f.write("// 用户背景像素（PSRAM），由 UserBackground 在 mount/commit 后赋值；nullptr 时 frame(2) 回退内置。\n")
+        f.write("extern const uint16_t *userPixels;\n")
         f.write("}  // namespace CruiseBgSets\n")
 
     with open(cpp, "w", encoding="utf-8") as f:
@@ -75,21 +77,24 @@ def emit_sets():
         f.write('#include "cruise_bg.h"\n')
         f.write('#include "cruise_bg2.h"\n')
         f.write("\nnamespace CruiseBgSets {\n\n")
+        f.write("const uint16_t *userPixels = nullptr;   // UserBackground 挂载后指向 PSRAM 像素\n\n")
         f.write("int frameCount(int set) {\n")
         f.write("  switch (set) {\n")
         f.write("    case 0: return 1;\n")
         f.write("    case 1: return 1;\n")
+        f.write("    case 2: return 1;\n")
         f.write("    default: return 1;\n")
         f.write("  }\n}\n\n")
         f.write("int fps(int set) {\n")
         f.write("  (void)set;\n")
-        f.write("  return 0;   // 两套均静态，不换帧\n")
+        f.write("  return 0;   // 三套均静态，不换帧\n")
         f.write("}\n\n")
         f.write("const uint16_t *frame(int set, int sub) {\n")
         f.write("  (void)sub;\n")
         f.write("  switch (set) {\n")
         f.write("    case 0: return CruiseBg::pixels;\n")
         f.write("    case 1: return CruiseBg2::pixels;\n")
+        f.write("    case 2: return userPixels ? userPixels : CruiseBg::pixels;   // 未上传/PSRAM失败 → 回退内置\n")
         f.write("    default: return CruiseBg::pixels;\n")
         f.write("  }\n}\n\n")
         f.write("}  // namespace CruiseBgSets\n")
@@ -115,7 +120,7 @@ def main():
 
     emit_sets()
     print("=== 索引层 ===")
-    print("  COUNT=2  第0套=静态  第1套=静态（bg4-2）")
+    print("  COUNT=3  第0套=静态  第1套=静态（bg4-2）  第2套=用户上传（userPixels，源码动态挂载）")
     print("产出: cruise_bg2.{h,cpp} + cruise_bg_sets.{h,cpp}")
     print("预览: tools/preview/cruise_bg_set_1.png")
     print("下一步: 重新编译并烧录固件（脚本不会自动编译）")

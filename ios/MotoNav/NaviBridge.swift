@@ -84,7 +84,7 @@ final class NaviBridge: NSObject, ObservableObject {
         let d = UserDefaults.standard
         return d.object(forKey: "cruise_bg_style") == nil ? 0 : d.integer(forKey: "cruise_bg_style")
     }()
-    @Published var cruiseBgCount = 2                 // 固件 #BG? 回包更新（CruiseBgSets::COUNT）
+    @Published var cruiseBgCount = 3                 // PLAN-048：默认 3（含用户上传套）；固件 #BG? 回包校正
     @Published var cruiseLayout: Int = {
         let d = UserDefaults.standard
         return d.object(forKey: "cruise_layout") == nil ? 1 : d.integer(forKey: "cruise_layout")
@@ -1045,6 +1045,58 @@ final class NaviBridge: NSObject, ObservableObject {
     func queryCruiseDisplay() {
         BleLink.shared.send("#BG?")
         BleLink.shared.send("#LAYOUT?")
+    }
+
+    // MARK: - PLAN-048 用户上传巡航背景
+    enum BgUploadState: Equatable {
+        case idle
+        case uploading(Int)          // 0~100 百分比
+        case success
+        case failed(String)          // 失败原因
+    }
+    @Published var bgUploadState: BgUploadState = .idle
+    private var bgUploadTimer: Timer?
+    static let bgUploadType = 5      // bulk 类型：固件 bulks[5]；不用 0（iOS 时钟命令专用）
+
+    /// 选图完成后的主入口：图片已由 Uploader 裁切/暗化/转码成 RGB565 小端字节流。
+    /// 进度按已发分片估算；固件 ACK "BG,2,3" 成功 / "BGERR,*" 失败。
+    func uploadCruiseBackground(_ rgb565: Data) {
+        guard BleLink.shared.isReady, BleLink.shared.verified else {
+            bgUploadState = .failed("请先连接圆屏")
+            return
+        }
+        // 用递增 id 区分每次上传；固件按 id 变化从头收。
+        bgUploadId = (bgUploadId + 1) & 0xFF
+        bgUploadState = .uploading(0)
+        BleLink.shared.onBulkProgress = { [weak self] type, sent, total in
+            guard let self = self, type == NaviBridge.bgUploadType, total > 0 else { return }
+            let pct = min(99, Int(sent * 100 / total))
+            if case .uploading = self.bgUploadState { self.bgUploadState = .uploading(pct) }
+        }
+        BleLink.shared.sendBulk(type: Self.bgUploadType, id: bgUploadId, data: rgb565)
+        // 兜底超时：防止 ACK 丢失时永久停在"上传中"。
+        bgUploadTimer?.invalidate()
+        bgUploadTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if case .uploading = self.bgUploadState {
+                self.bgUploadState = .failed("上传超时，请重试")
+                BleLink.shared.onBulkProgress = nil
+            }
+        }
+    }
+
+    private var bgUploadId = 0
+
+    /// 固件上传结果：成功切到"我的背景"；失败停在错误态，用户可重试。
+    func bgUploadReply(ok: Bool, reason: String = "") {
+        bgUploadTimer?.invalidate(); bgUploadTimer = nil
+        BleLink.shared.onBulkProgress = nil
+        if ok {
+            bgUploadState = .success
+            cruiseReply("BG", 2, 3)       // 分段控件切到"我的背景"，与固件自动切换一致
+        } else {
+            bgUploadState = .failed(reason.isEmpty ? "上传失败" : reason)
+        }
     }
 
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪

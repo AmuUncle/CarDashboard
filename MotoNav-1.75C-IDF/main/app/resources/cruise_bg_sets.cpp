@@ -5,17 +5,20 @@
 
 namespace CruiseBgSets {
 
+const uint16_t *userPixels = nullptr;   // UserBackground 挂载后指向 PSRAM 像素
+
 int frameCount(int set) {
   switch (set) {
     case 0: return 1;
     case 1: return 1;
+    case 2: return 1;
     default: return 1;
   }
 }
 
 int fps(int set) {
   (void)set;
-  return 0;   // 两套均静态，不换帧
+  return 0;   // 三套均静态，不换帧
 }
 
 const uint16_t *frame(int set, int sub) {
@@ -23,6 +26,7 @@ const uint16_t *frame(int set, int sub) {
   switch (set) {
     case 0: return CruiseBg::pixels;
     case 1: return CruiseBg2::pixels;
+    case 2: return userPixels ? userPixels : CruiseBg::pixels;   // 未上传/PSRAM失败 → 回退内置
     default: return CruiseBg::pixels;
   }
 }

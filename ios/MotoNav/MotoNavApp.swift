@@ -38,9 +38,19 @@ struct MotoNavApp: App {
             if Settings.shared.deviceReply(msg) { return }
             let p = msg.split(separator: ",").map(String.init)
             // PLAN-046 巡航界面控制回显：切换 ACK "BG,n" 与查询回包 "BG,n,count" 兼容解析。
+            // PLAN-048：上传成功时固件回 "BG,2,3"，顺带结束上传态（成功切到"我的背景"）。
             if p.first == "BG", p.count >= 2, let v = Int(p[1]) {
                 let cnt = p.count >= 3 ? (Int(p[2]) ?? 0) : 0
-                NaviBridge.shared.cruiseReply("BG", v, cnt); return
+                NaviBridge.shared.cruiseReply("BG", v, cnt)
+                if case .uploading = NaviBridge.shared.bgUploadState, v == 2 {
+                    NaviBridge.shared.bgUploadReply(ok: true)
+                }
+                return
+            }
+            // PLAN-048：用户背景上传失败（固件 commit 校验/分配失败）。
+            if p.first == "BGERR" {
+                NaviBridge.shared.bgUploadReply(ok: false, reason: p.count >= 2 ? String(p[1]) : "上传失败")
+                return
             }
             if p.first == "LAYOUT", p.count == 2, let v = Int(p[1]) {
                 NaviBridge.shared.cruiseReply("LAYOUT", v); return

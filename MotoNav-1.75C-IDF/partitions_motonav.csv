@@ -6,11 +6,14 @@
 #   - nvs 保持 0x9000/0x5000 不变 → Preferences / BLE 绑定 / dialstyle / 日志等级不丢
 #   - app0 用 factory subtype → 无 otadata 时 bootloader 无条件启动（官方单 app 约定）
 #   - 小财犬 RLE 放独立 dogres data 分区，不进入 app .rodata/PSRAM 映射窗口
+#   - PLAN-048 / T-068：app0 尾部切 1MiB 给 userbg（用户上传的巡航背景，subtype 0x41）
 #   - dogres 与 coredump 与 app0 一起收尾到 32 MiB Flash 边界
 #   - 改分区表后必须 idf.py fullclean 重建（CMake configure 缓存了分区信息）
 #   - 16MB XIP 边界说明见 docs/plans/PLAN-019-single-app-partition.md §4
 # Name,   Type, SubType, Offset,    Size,      Flags
+# userbg (subtype 0x41) = PLAN-048/T-068 用户上传巡航背景；nvs 0x9000 永不移动
 nvs,      data, nvs,      0x9000,   0x5000,
-app0,     app,  factory,  0x10000,  0x1F60000,
+app0,     app,  factory,  0x10000,  0x1E60000,
+userbg,   data, 0x41,     0x1E70000, 0x100000,
 coredump, data, coredump,  0x1F70000, 0x10000,
 dogres,   data, 0x40,       0x1F80000, 0x80000,

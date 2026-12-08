@@ -63,6 +63,7 @@
 		ABBCC4AD2877914978EB58E7 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66C3696F54839CD45813F948 /* Settings.swift */; };
 		AE251B726FE056E18C8D9EEB /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897E512FD4DCDA4C4D4FBDB4 /* ContentView.swift */; };
 		B08E726101614C6B8182A8F4 /* MapReportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E726101614C6B8182A8F4 /* MapReportExport.swift */; };
+		F1C048001122334455667701 /* CruiseBackgroundUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C048001122334455667702 /* CruiseBackgroundUploader.swift */; };
 		B2101005A64EDC38F1C64324 /* Weather.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA95E37764E4683EFF26E57 /* Weather.swift */; };
 		B25DEB2701614C6B8182A8F4 /* BleWritePacer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25DEB2701614C6B8182A8F4 /* BleWritePacer.swift */; };
 		B36EAB2701614C6B8182A8F4 /* BleBulkWriteQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36EAB2701614C6B8182A8F4 /* BleBulkWriteQueue.swift */; };
@@ -171,6 +172,7 @@
 		B87D4C1E645243F8238975E5 /* AMSMetadata.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AMSMetadata.swift; sourceTree = "<group>"; };
 		BE8BFC5322DB12B3BB7FC96D /* MotoNavShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MotoNavShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C08E726101614C6B8182A8F4 /* MapReportExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapReportExport.swift; sourceTree = "<group>"; };
+		F1C048001122334455667702 /* CruiseBackgroundUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CruiseBackgroundUploader.swift; sourceTree = "<group>"; };
 		C0E349E7F68131A4C2DAEEAF /* Pods-MotoNav.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-MotoNav.debug.xcconfig"; path = "Target Support Files/Pods-MotoNav/Pods-MotoNav.debug.xcconfig"; sourceTree = "<group>"; };
 		C25DEB2701614C6B8182A8F4 /* BleWritePacer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleWritePacer.swift; sourceTree = "<group>"; };
 		C36EAB2701614C6B8182A8F4 /* BleBulkWriteQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleBulkWriteQueue.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@
 				5CD06CCAE5FBBFC390CE8A18 /* MapStyles.swift */,
 				090501FEBA7A432B93BD00AB /* MapSampleReport.swift */,
 				C08E726101614C6B8182A8F4 /* MapReportExport.swift */,
+				F1C048001122334455667702 /* CruiseBackgroundUploader.swift */,
 				DCE8FFA5884B79BE4E0AB803 /* RideTools.swift */,
 				D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */,
 				D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */,
@@ -526,6 +529,7 @@
 				0A1AD8E8441189C00F2C93DC /* MapStyles.swift in Sources */,
 				B57B31A65CFD4E0C83913744 /* MapSampleReport.swift in Sources */,
 				B08E726101614C6B8182A8F4 /* MapReportExport.swift in Sources */,
+				F1C048001122334455667701 /* CruiseBackgroundUploader.swift in Sources */,
 				17D9D9E3946788217A8DA318 /* RideTools.swift in Sources */,
 				D110A72DC8774B38B3A61D10 /* GMotionReporter.swift in Sources */,
 				D110A72DC8774B38B3A61D20 /* TelemetryReporter.swift in Sources */,

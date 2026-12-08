@@ -19,8 +19,10 @@
 #include "src/core/CnText.h"
 // PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
 #include "resources/cruise_bg.h"
-// PLAN-045：多套巡航背景索引层（第0套静态 / 第1套 bg4 四帧动图）
+// PLAN-045：多套巡航背景索引层（第0套静态 / 第1套 bg4-2 静态 / 第2套用户上传）
 #include "resources/cruise_bg_sets.h"
+// PLAN-048 / T-068：用户上传巡航背景（分区 + PSRAM 缓冲；依赖上面的索引层与 Log/DeviceContext）
+#include "src/core/UserBackground.h"
 // PLAN-044：超速红环运行时叠加（资源声明 + 依赖 gfx->getFramebuffer()，由 DeviceContext.h 满足）。
 #include "resources/cruise_glow.h"
 #include "src/core/CruiseGlow.h"

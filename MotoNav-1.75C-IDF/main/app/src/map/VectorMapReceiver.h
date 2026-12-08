@@ -32,7 +32,7 @@ float *mapAllocWorkspace(size_t bytes, const char *name) {
 }
 
 void mapReleaseResources() {
-  for (int i = 1; i <= 4; ++i) {
+  for (int i = 1; i <= 5; ++i) {   // PLAN-048：含 bulks[5] 用户巡航背景接收缓冲
     free(bulks[i].buf); bulks[i].buf = nullptr; bulks[i].cap = 0;
     bulks[i].id = -1; bulks[i].total = 0; bulks[i].parts = 0; bulks[i].got = 0; bulks[i].done = false;
     memset(bulks[i].mask, 0, sizeof(bulks[i].mask));
@@ -63,12 +63,15 @@ bool mapInit() {
   bulks[2].cap = ROUTE_MAX; bulks[2].buf = (uint8_t *)ps_malloc(ROUTE_MAX);
   bulks[3].cap = RASTER_MAX_BYTES; bulks[3].buf = (uint8_t *)ps_malloc(RASTER_MAX_BYTES);
   bulks[4].cap = GHOST_MAX; bulks[4].buf = (uint8_t *)ps_malloc(GHOST_MAX);          // v4.4
+  // PLAN-048：用户背景接收缓冲（434312B），只在上传时用到，与地图资源同批分配/释放。
+  bulks[5].cap = UserBackground::IMG_BYTES;
+  bulks[5].buf = (uint8_t *)ps_malloc(bulks[5].cap);
   ghostX = (int32_t *)ps_malloc(sizeof(int32_t) * GHOST_PTS);
   ghostY = (int32_t *)ps_malloc(sizeof(int32_t) * GHOST_PTS);
   gbBox  = (int32_t *)ps_malloc(sizeof(int32_t) * 4 * (GHOST_PTS / RB_STEP + 2));
   // PLAN-023：栅格缓冲改为惰性按实际地图尺寸分配（rasterEnsure），开机不再预占 840 KB。
   // 首块地图到达时由 parseRaster/queueRasterWork 分配，512×512 仅需 128 KB。
-  for (int t = 1; t <= 4; t++) { bulks[t].id = -1; bulks[t].done = false; }
+  for (int t = 1; t <= 5; t++) { bulks[t].id = -1; bulks[t].done = false; }
   mapShow = (uint8_t *)ps_malloc(MAP_MAX);
   featOff = (uint32_t *)ps_malloc(sizeof(uint32_t) * FEAT_MAX);
   featNp  = (uint16_t *)ps_malloc(sizeof(uint16_t) * FEAT_MAX);

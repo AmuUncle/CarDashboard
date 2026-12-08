@@ -262,6 +262,9 @@ void drawCruiseDashboard() {
   // GFX 接口要 uint16_t*，Flash 常量只读，const_cast 安全。
   // 叠加在 drawStatus() 之前，红环只染背景，数据层文字不受影响。
   const int bgSet = constrain(cruiseBgStyle, 0, CruiseBgSets::COUNT - 1);
+  // PLAN-048：首次进入第 2 套（含开机后 NVS=2 / 串口切到 2）时惰性挂载用户图。
+  // ensureBuffer 内部有 mount 标志与失败节流，未上传/PSRAM 失败很快返回 false → frame(2) 回退内置。
+  if (bgSet == 2 && !CruiseBgSets::userPixels) UserBackground::ensureBuffer();
   const int nf = CruiseBgSets::frameCount(bgSet);
   const int bgSub = nf > 1 ? (millis() / (1000 / CruiseBgSets::fps(bgSet))) % nf : 0;
   gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(CruiseBgSets::frame(bgSet, bgSub)),

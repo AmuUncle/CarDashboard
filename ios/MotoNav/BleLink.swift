@@ -73,6 +73,15 @@ final class BleLink: NSObject, ObservableObject {
     private struct Out { let key: String?; var data: Data }
     private var queue: [Out] = []
     private var bulkQ = BleBulkWriteQueue()
+    // PLAN-048：用户背景上传进度（type=5）。仅统计，不影响发送协议。
+    var onBulkProgress: ((Int, Int, Int) -> Void)?   // (type, sentBytes, totalBytes)
+    private var bulkProgress: [Int: (sent: Int, total: Int)] = [:]
+    private func noteBulkProgress(type: Int, id: Int) {
+        guard let prog = bulkProgress[type], prog.total > 0 else { return }
+        let remaining = bulkQ.payloadRemaining(type: type, id: id)
+        let sent = max(0, prog.total - remaining)
+        onBulkProgress?(type, sent, prog.total)
+    }
     private var bulkWriteSerial = 0
     private var bulkBarrier = BleBulkBarrier()
     private var mapReceipt=BleMapReceipt()
@@ -463,6 +472,7 @@ final class BleLink: NSObject, ObservableObject {
         }
         bulkQ.replace(type:type,id:id,packets:packets,prioritize:type==MapFeeder.TYPE_ROUTE)
         bulkKB += total / 1024
+        bulkProgress[type] = (0, total)                 // PLAN-048：进度统计（type=5 用户背景）
         pump()
     }
 
@@ -566,6 +576,7 @@ final class BleLink: NSObject, ObservableObject {
                 } else {
                     p.writeValue(part.data, for: rx, type: .withoutResponse)
                     _ = bulkQ.complete(success: true)
+                    noteBulkProgress(type: part.type, id: part.id)
                     mapPartCompleted(part)
                 }
             } else {
@@ -754,7 +765,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         traceBulk(part, event: error == nil ? "bulk-write-response" : "bulk-write-error")
         bulkBarrier.reset()
         let result=bulkQ.complete(success:error == nil)
-        if error==nil {mapPartCompleted(part)}
+        if error==nil {noteBulkProgress(type: part.type, id: part.id); mapPartCompleted(part)}
         else if result == .failed,part.type==3 {mapReceipt.reset();mapMeter.cancel()}
         pump()
     }
@@ -813,6 +824,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
                 mapReceipt.acknowledge(id:id)
             }
             bulkQ.acknowledge(type: t, id: id)
+            noteBulkProgress(type: t, id: id)          // PLAN-048：固件确认后进度到 100%
             MapFeeder.shared.onAck(type: t, id: id)
             return
         }
