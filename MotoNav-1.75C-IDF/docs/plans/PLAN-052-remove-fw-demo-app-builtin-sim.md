@@ -1,6 +1,6 @@
 # PLAN-052 固件去除 DEMO 改全真数据；模拟迁到 App（内置数据 + 巡航界面按钮）
 
-> 状态：**实施中——固件侧已完成，App 侧待实施**（2026-12-09 10:48 用户提出需求；10:55 确认三项决策；11:00 用户确认方案并要求先改固件侧 DEMO）
+> 状态：**实施完成，待用户验收**（2026-12-09 10:48 用户提出需求；10:55 确认三项决策；11:00 固件侧 DEMO 清理完成；13:10 App 侧内置模拟完成）
 > 关联：T-074（待建）；固件 DEMO 源自 PLAN-037/040，App 现有沿路线模拟巡航源自 PLAN-036
 > 范围：**固件 + iOS App 双端**；固件 6 处文件，App 约 4 处文件
 > 性质：A 级（跨端、双向数据流改动、涉及删除既有功能）
@@ -140,15 +140,17 @@ func stopCruiseLocalSim() {
 - [x] 固件 `drawCruiseDashboard()` 无 save/apply/restore，直接画真实全局量；stale 检测恢复无条件
 - [x] `controlBootTick()` 短按恢复夜景切换（bootPoll 删第三参数），无 DEMO 截获；提示条恢复 TOUCH LOCKED/UNLOCKED
 - [x] 固件侧额外：`cruiseShownWarn` 是 T-047 滚动复位状态（非 DEMO 专用），已保留且两处引用正常；真实数据链路 `#v/#k/#CW/#CN/#JL` 零改动
-- [ ] App 新增 `BuiltinCruiseSimulator.swift` 已注册 pbxproj 四处
-- [ ] 6 类真实出口全部加 `cruiseLocalSim` 闸门（含 TelemetryReporter 心跳，这是最容易漏的）
-- [ ] `onCruiseTick` 模拟期间跳过 `cruiseIdle.shouldStop()`
-- [ ] 启动/停止模拟互斥与状态清理完整（沿路线模拟、结束巡航、断连重连）
-- [ ] 停止模拟后立即补真实数据帧（forceTick + onCruiseLocation）
-- [ ] 按钮 UI：未模拟/模拟中两态、导航中禁用、未连接提示
-- [ ] Swift 6 逃逸闭包显式 `self.`；iOS 15 兼容（未用 16+ API）
-- [ ] 颜色 RGB565（固件）；`git diff --check` 干净
-- [ ] **不编译、不烧录**（用户约束；Xcode build + 固件 flash 由用户验收）
+- [x] App 新增 `BuiltinCruiseSimulator.swift`（0.3s Timer、60s 梯形速度波、内置路名/预警/限速/里程、手动停止）已注册 pbxproj 四处
+- [x] 6 类真实出口全部加 `cruiseLocalSim` 闸门（#v/#k/#CW/#CN/#JL + TelemetryReporter 心跳）
+- [x] 额外补强：`TelemetryReporter.sendInvalid()` 也加闸门——方案原文只提 evaluate，但定位失效时 `#v,-1` 会把模拟速度清成 NO SPEED
+- [x] `onCruiseTick` 模拟期间跳过 `cruiseIdle.shouldStop()`
+- [x] 双向互斥：内置模拟 ↔ 沿路线模拟；结束巡航时先停模拟（`stopCruise` + `endCruiseQuietly` 双保险）
+- [x] 停止模拟后立即补真实数据帧：`forceTick()` + `onCruiseLocation()`，且清空 `lastSpeedMsg` 防真实帧被上一帧模拟值去重挡掉
+- [x] 按钮 UI：未模拟/模拟中两态、导航中禁用、未连接禁用并提示
+- [x] Swift 6 逃逸闭包显式 `self.`；iOS 15 兼容（Timer/ProcessInfo/Foundation，未用 16+ API）
+- [x] 颜色 RGB565（固件未改颜色逻辑）；`git diff --check` 干净
+- [x] **不编译、不烧录**（用户约束；Xcode build + 固件 flash 由用户验收）
+- [x] 波形数学模拟：0→120(25s)→60(15s)→0(15s)→停(5s)，最大 0.3s 跳变 2km/h，测速点 49.8s 走完，路名/预警按 20s/12s 轮换
 
 ## 六、验收要点（用户侧）
 

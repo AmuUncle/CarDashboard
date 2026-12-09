@@ -729,7 +729,7 @@ struct ContentView: View {
             HStack {
                 Text("巡航模式").foregroundColor(AppTheme.text).bold()
                 Spacer()
-                if navi.cruising { Text("\(navi.cruiseSimulating ? "模拟巡航中" : "进行中") · \(navi.uiSpeed) km/h").font(.caption).foregroundColor(navi.cruiseSimulating ? .orange : ContentView.cyan) }
+                if navi.cruising { Text("\(navi.cruiseLocalSim ? "内置模拟中" : (navi.cruiseSimulating ? "模拟巡航中" : "进行中")) · \(navi.uiSpeed) km/h").font(.caption).foregroundColor((navi.cruiseLocalSim || navi.cruiseSimulating) ? .orange : ContentView.cyan) }
             }
             Text("不设目的地，也能查看地图和道路提醒")
                 .font(.caption).foregroundColor(ContentView.sub)
@@ -739,6 +739,15 @@ struct ContentView: View {
                 if navi.cruising { navi.stopCruise() }
                 else if !needAmapKey(), let err = navi.startCruise() { cruiseNote = err }
             }
+            // PLAN-052：内置模拟按钮——数据全在 App 内，停止后立即切回真实回调
+            PillButton(title: navi.cruiseLocalSim ? "停止模拟（切回真实）" : "开始模拟巡航",
+                       color: navi.cruiseLocalSim ? Color.orange : ContentView.cyan.opacity(0.6),
+                       enabled: ble.verified && !NavigationCoordinator.shared.navigationActive) {
+                cruiseNote = ""
+                if navi.cruiseLocalSim { navi.stopCruiseLocalSim() }
+                else if let err = navi.startCruiseLocalSim() { cruiseNote = err }
+            }
+            if !ble.verified { Text("连接圆屏后才能发送模拟数据").font(.caption2).foregroundColor(.orange) }
             if !cruiseNote.isEmpty { Text(cruiseNote).font(.caption).foregroundColor(Color.orange) }
             // 官方骑行规划被巡航抢占：与独立导航（WebMotorSession.ridePlanNotice）同机制的短暂提示
             if !navi.ridePlanNotice.isEmpty { Text(navi.ridePlanNotice).font(.caption2).foregroundColor(.orange) }

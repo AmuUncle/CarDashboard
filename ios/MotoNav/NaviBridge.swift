@@ -77,6 +77,8 @@ final class NaviBridge: NSObject, ObservableObject {
     @Published var cruiseRaw = "（还没收到巡航数据）"
     // PLAN-036 模拟巡航标记（区分真实巡航，供 UI 显示与结束逻辑区分）
     @Published var cruiseSimulating = false
+    // PLAN-052 / T-074：内置模拟中——统一闸门，切断 6 类真实数据回调
+    @Published var cruiseLocalSim = false
 
     // PLAN-046 巡航界面控制状态：背景套系/布局，UserDefaults 记忆，ACK/查询回包校正。
     // 用 object(forKey:) 区分「没存过」与「存了 0」，避免 0 被误判成缺省。
@@ -758,12 +760,14 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     private func updateCamDist(_ d: Int) {
+        if cruiseLocalSim { return }                 // PLAN-052：内置模拟期间挡真实 #k
         if d < camMinDist { camMinDist = d }
         let m = "#k,\(camLimit),\((d + 5) / 10 * 10)"
         if m != lastCamMsg { lastCamMsg = m; BleLink.shared.send(m) }
     }
 
     private func clearCamera() {
+        if cruiseLocalSim { return }                 // PLAN-052：内置模拟期间挡真实 #k 清除
         camLimit = 0
         camMinDist = Int.max
         if lastCamMsg != "#k" { lastCamMsg = "#k"; BleLink.shared.send("#k") }
@@ -979,6 +983,7 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 车速/位置/道路名走 onCruiseLocation；预警/限速/里程由 CruiseSimulator 直接组命令。
     func startCruiseSimulation(route: MotorRoute, speedKmh: Int) -> String? {
         if navigating || NavigationCoordinator.shared.navigationActive { return "导航中不能开模拟巡航" }
+        if cruiseLocalSim { stopCruiseLocalSim(); endCruiseQuietly() }   // PLAN-052：与内置模拟互斥
         if cruising { return nil }
         guard route.points.count >= 2, route.cum.count == route.points.count else { return "路线数据不完整" }
         resetState()
@@ -994,6 +999,7 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 结束巡航，圆屏回到首页
     func stopCruise() {
         if !cruising { return }
+        if cruiseLocalSim { stopCruiseLocalSim() }   // PLAN-052：模拟先停，再结束巡航
         endCruiseQuietly()
         resetState()
         BleLink.shared.send("C")
@@ -1005,7 +1011,9 @@ final class NaviBridge: NSObject, ObservableObject {
         arrival.cancel(arrival.generation)
         cruising = false
         cruiseSimulating = false
+        cruiseLocalSim = false
         CruiseSimulator.shared.stop()      // PLAN-036
+        BuiltinCruiseSimulator.shared.stop()   // PLAN-052
         RideRecorder.shared.finish()
         cruiseIdle.stop()
         MapFeeder.shared.onNaviEnd()
@@ -1013,6 +1021,41 @@ final class NaviBridge: NSObject, ObservableObject {
         manager.detectedMode = .none
         LocationService.shared.setPrecise(false)
         BleLink.shared.send("#z,0")
+    }
+
+    // MARK: PLAN-052 / T-074 内置巡航模拟（数据全内置，不依赖路线/高德/定位）
+
+    /// 内置模拟器专用：同步速度到 App UI（真实回调已由 cruiseLocalSim 闸门切断）
+    func applyLocalSimSpeed(_ kmh: Int) {
+        guard cruiseLocalSim else { return }
+        speedKmhNow = kmh
+        uiSpeed = kmh
+    }
+
+    /// 启动内置模拟：未在巡航先自动进巡航；导航中被拒；与沿路线模拟互斥。
+    func startCruiseLocalSim() -> String? {
+        if navigating || NavigationCoordinator.shared.navigationActive { return "导航中不能开模拟" }
+        if cruiseLocalSim { return nil }
+        if cruiseSimulating {                       // 与 PLAN-036 沿路线模拟互斥
+            CruiseSimulator.shared.stop()
+            cruiseSimulating = false
+        }
+        if !cruising, let err = startCruise() { return err }
+        cruiseLocalSim = true
+        info = "内置模拟巡航中"
+        BuiltinCruiseSimulator.shared.start()
+        return nil
+    }
+
+    /// 停止内置模拟：只停数据、不结束巡航，并立即补一帧真实数据（不等 1s 心跳）。
+    func stopCruiseLocalSim() {
+        guard cruiseLocalSim else { return }
+        BuiltinCruiseSimulator.shared.stop()
+        cruiseLocalSim = false
+        lastSpeedMsg = ""                           // 强制下一帧真实 #v 发出，避免被模拟值去重挡掉
+        info = "巡航中"
+        TelemetryReporter.shared.forceTick()
+        if let loc = LocationService.shared.location { onCruiseLocation(loc, feedMap: false) }
     }
 
     /// PLAN-042 巡航仪表布局切换：0=现有布局，1=新示意图布局（路名顶部/限速右上/里程底部）。
@@ -1102,7 +1145,9 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪
     /// PLAN-036 feedMap=false：模拟巡航不抓地图、不发地图块（精简仪表不显示地图）。
     /// 默认 true，真实巡航链路零变化。
+    /// PLAN-052：内置模拟期间整个出口短路（#v / 路名反查 / 地图推送 / 停车计时全挡）。
     func onCruiseLocation(_ l: CLLocation, feedMap: Bool = true) {
+        if cruiseLocalSim { return }
         if cruising { cruiseIdle.onFix(l) }
         if l.horizontalAccuracy < 0 || l.horizontalAccuracy > 100 { return }
         let g = MapGeo.wgsToGcj(l.coordinate.latitude, l.coordinate.longitude)
@@ -1120,6 +1165,7 @@ final class NaviBridge: NSObject, ObservableObject {
     /// PLAN-034 巡航道路名：距上次 >200m 或 >30s 才反查一次，取 thoroughfare（道路名）。
     /// 用苹果 CLGeocoder（不需要高德 delegate），网络失败静默跳过，不影响其他巡航数据。
     private func refreshCruiseRoad(with loc: CLLocation) {
+        if cruiseLocalSim { return }                 // PLAN-052：异步反查在途时也要挡
         guard cruising, !cruiseGeo.isGeocoding else { return }
         let moved = lastGeoLat.isFinite ? loc.distance(from: CLLocation(latitude: lastGeoLat, longitude: lastGeoLng)) : .infinity
         let elapsed = Date().timeIntervalSince(lastGeoAt)
@@ -1127,7 +1173,8 @@ final class NaviBridge: NSObject, ObservableObject {
         lastGeoAt = Date(); lastGeoLat = loc.coordinate.latitude; lastGeoLng = loc.coordinate.longitude
         let token = cruiseGeocodeToken
         cruiseGeo.reverseGeocodeLocation(loc) { [weak self] marks, _ in
-            guard let self = self, self.cruising, token == self.cruiseGeocodeToken else { return }
+            guard let self = self, self.cruising, !self.cruiseLocalSim,
+                  token == self.cruiseGeocodeToken else { return }
             let road = marks?.first?.thoroughfare ?? marks?.first?.name ?? ""
             // PLAN-041：不再按字符数过滤；长路名原样下发，由固件按像素缩放/滚动显示
             guard !road.isEmpty else { return }
@@ -1139,7 +1186,8 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     private func onCruiseTick() {
-        if cruiseIdle.shouldStop() { stopCruise(); info = "连续停车 10 分钟，巡航已自动结束"; return }
+        // PLAN-052：内置模拟期间跳过停车自停——模拟数据不动真实定位，不该被真实静止误停
+        if !cruiseLocalSim && cruiseIdle.shouldStop() { stopCruise(); info = "连续停车 10 分钟，巡航已自动结束"; return }
         trackCamera()
         let now = Date()
         let before = facPts.count
@@ -1151,6 +1199,7 @@ final class NaviBridge: NSObject, ObservableObject {
 
     /// 巡航电子眼 / 道路设施：取出位置、类型、限速、距离，合并后发给圆屏
     fileprivate func onCruiseItems(_ items: [AMapNaviTrafficFacilityInfo], camerasOnly camCb: Bool, name: String) {
+        if cruiseLocalSim { return }                 // PLAN-052：内置模拟期间挡真实 #CW
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         if items.isEmpty {
             if camCb { cruiseCamPts = [] } else { facPts = [:] }
@@ -1509,7 +1558,7 @@ extension NaviBridge {
 
     @objc(driveManager:updateCruiseInfo:)
     func mnCruiseInfo(_ m: AMapNaviDriveManager, info c: AMapNaviCruiseInfo?) {
-        guard cruising, let c = c else { return }
+        guard cruising, !cruiseLocalSim, let c = c else { return }   // PLAN-052：挡真实 #JL
         info = "巡航中：已走 \(NaviBridge.distText(c.cruisingDriveDistance))，\(NaviBridge.durText(c.cruisingDriveTime))"
         // PLAN-034：巡航里程(米)/时长(秒)发圆屏，固件 cnText 画在底部
         let distM = max(0, Int(c.cruisingDriveDistance))
