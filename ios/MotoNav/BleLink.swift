@@ -446,13 +446,15 @@ final class BleLink: NSObject, ObservableObject {
 
     /// 发一份小地图大块数据（地图块 / 路线）。同类型还没发完的旧数据直接作废。
     /// 每片：'M' 类型 编号 总片数(2) 片序号(2) 总字节(4) 偏移(4) + 数据
-    func sendBulk(type: Int, id: Int, data: Data) {
-        guard isReady else { return }
-        if type==3,bulkPending(type:type,id:id) {return}
+    @discardableResult  // 其余 5 个调用点忽略返回值即可，行为不变
+    func sendBulk(type: Int, id: Int, data: Data) -> String? {
+        guard isReady else { return "蓝牙未就绪，请确认已连接并配对" }
+        if type==3,bulkPending(type:type,id:id) {return nil}   // 旧地图块作废：正常行为，不报错
         let payload = maxWrite - BULK_HEADER
-        if payload < 100 { return }                     // 没协商到大数据包就不发
+        if payload < 100 { return "蓝牙分包大小不足，未协商到大数据包" }
         let parts = (data.count + payload - 1) / payload
-        if parts == 0 || parts > 4000 { return }
+        if parts == 0 { return "待发送的数据为空" }
+        if parts > 4000 { return "数据过大，超出分片上限" }
         let total = data.count
         MapPipelineTrace.event("bulk-queued",["type":type,"id":id,"bytes":total,"parts":parts,"maxWrite":maxWrite,"payload":payload])
         var packets: [Data] = []
@@ -474,6 +476,7 @@ final class BleLink: NSObject, ObservableObject {
         bulkKB += total / 1024
         bulkProgress[type] = (0, total)                 // PLAN-048：进度统计（type=5 用户背景）
         pump()
+        return nil
     }
 
     /// 还有大块数据没发完

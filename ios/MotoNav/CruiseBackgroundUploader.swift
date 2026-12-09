@@ -13,7 +13,8 @@ import PhotosUI
 
 /// PHPicker 包装（iOS 14+；项目最低 iOS 15）。PHPicker 不需要相册权限。
 struct CruiseBackgroundPicker: UIViewControllerRepresentable {
-    let completion: (UIImage?) -> Void
+    // PLAN-055 / T-077：失败要带具体原因，不再用 nil 静默吞掉。
+    let completion: (ValueResult<UIImage>) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
 
@@ -29,28 +30,43 @@ struct CruiseBackgroundPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        let completion: (UIImage?) -> Void
-        init(completion: @escaping (UIImage?) -> Void) { self.completion = completion }
+        let completion: (ValueResult<UIImage>) -> Void
+        init(completion: @escaping (ValueResult<UIImage>) -> Void) { self.completion = completion }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
-            guard let provider = results.first?.itemProvider,
-                  provider.hasItemConformingToTypeIdentifier("public.image") else {
-                completion(nil); return
+            guard let provider = results.first?.itemProvider else {
+                self.completion(.failure(""))   // 用户主动取消：空原因，调用方静默关闭不弹窗
+                return
+            }
+            guard provider.hasItemConformingToTypeIdentifier("public.image") else {
+                self.completion(.failure("所选照片格式不支持，请选择 JPEG / PNG 图片"))
+                return
             }
             // T-072：走 Data → UIImage → normalized() 抹掉 EXIF orientation，令 cgImage 像素与 size 对齐。
-            // 否则 render 里 cg.cropping(to:) 用的像素坐标和 image.size 不一致，正方形成立但非正方偏移。
-            provider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, _ in
-                guard let data = data, let img = UIImage(data: data) else {
-                    DispatchQueue.main.async { self.completion(nil) }
+            // PLAN-055：error 不再丢弃，每个失败出口都给调用方可显示的原因。
+            provider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, error in
+                if let error = error {
+                    let reason = "读取照片失败：\(error.localizedDescription)"  // 先转 String，避免闭包捕获非 Sendable 的 Error
+                    DispatchQueue.main.async { self.completion(.failure(reason)) }
+                    return
+                }
+                guard let data = data else {
+                    DispatchQueue.main.async { self.completion(.failure("照片数据为空，请重新选择")) }
+                    return
+                }
+                guard let img = UIImage(data: data) else {
+                    DispatchQueue.main.async { self.completion(.failure("图片解码失败，请换一张照片")) }
                     return
                 }
                 let fixed = CruiseBackgroundUploader.normalized(img)
                 guard fixed.cgImage != nil else {
-                    DispatchQueue.main.async { self.completion(nil) }
+                    DispatchQueue.main.async {
+                        self.completion(.failure("图片像素数据不可用（尺寸过大或内存不足），请换一张较小的照片"))
+                    }
                     return
                 }
-                DispatchQueue.main.async { self.completion(fixed) }
+                DispatchQueue.main.async { self.completion(.success(fixed)) }
             }
         }
     }
@@ -86,14 +102,25 @@ enum CruiseBackgroundUploader {
     /// 暗图（avg<=target）几乎不压，保证白字可读又保留画面细节。
     static func render(_ image: UIImage, scale: CGFloat = 1, offset: CGSize = .zero,
                        side: Int = 466) -> UIImage? {
-        guard let cg = image.cgImage else { return nil }
+        switch renderDetailed(image, scale: scale, offset: offset, side: side) {
+        case .success(let img): return img
+        case .failure: return nil
+        }
+    }
+
+    /// PLAN-055：与 render 同一套算法，但每个失败出口带具体原因，供裁剪页显示/弹窗。
+    static func renderDetailed(_ image: UIImage, scale: CGFloat = 1, offset: CGSize = .zero,
+                               side: Int = 466) -> ValueResult<UIImage> {
+        guard let cg = image.cgImage else {
+            return .failure("图片没有可用的像素数据（可能尺寸过大或格式不受支持）")
+        }
         let iw = CGFloat(cg.width), ih = CGFloat(cg.height)   // 源图像素（已 normalized，方向 up）
-        guard iw > 0, ih > 0 else { return nil }
+        guard iw > 0, ih > 0 else { return .failure("图片尺寸无效（宽或高为 0）") }
         let s = CGFloat(side)
 
         // 输出坐标 ← 源像素 的缩放：cover 取较大比让短边盖满，再乘用户 scale。
         let st = max(s / iw, s / ih) * max(1, scale)
-        guard st > 0 else { return nil }
+        guard st > 0 else { return .failure("缩放参数无效，请重置后重试") }
         let cropSidePx = s / st   // 视口对应的源像素边长（正方形）
 
         // offset 单位是「466 输出坐标系」位移，除以 st 换算回源像素位移。
@@ -109,8 +136,12 @@ enum CruiseBackgroundUploader {
         let srcRect = CGRect(x: cx - half, y: cy - half, width: cropSidePx, height: cropSidePx)
         guard cropSidePx >= 1,
               srcRect.minX >= -0.5, srcRect.minY >= -0.5,
-              srcRect.maxX <= iw + 0.5, srcRect.maxY <= ih + 0.5,
-              let cropped = cg.cropping(to: srcRect) else { return nil }
+              srcRect.maxX <= iw + 0.5, srcRect.maxY <= ih + 0.5 else {
+            return .failure("无法从源图裁出有效的正方形区域，请换一张图片")
+        }
+        guard let cropped = cg.cropping(to: srcRect) else {
+            return .failure("裁剪失败：图片像素无法读取，请换一张图片")
+        }
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -125,13 +156,14 @@ enum CruiseBackgroundUploader {
         let alpha = min(maxDarkAlpha, max(0, 1 - targetLuma / max(1, avg)))
 
         // ③ 叠蒙版出最终图（alpha≈0 时跳过，避免无谓的合成）
-        return UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { ctx in
+        let final = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { ctx in
             base.draw(in: CGRect(x: 0, y: 0, width: s, height: s))
             if alpha > 0.001 {
                 UIColor.black.withAlphaComponent(alpha).setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
             }
         }
+        return .success(final)
     }
 
     /// 采样图像平均亮度（0~255）：缩到 48×48 取 RGBA 字节，够快且精度足够定 alpha。
@@ -157,7 +189,15 @@ enum CruiseBackgroundUploader {
 
     /// 纯转换：已渲染的 466×466 暗化图 → RGB565 小端字节流。失败返回 nil。
     static func rgb565(_ rendered: UIImage) -> Data? {
-        guard let cg = rendered.cgImage else { return nil }
+        switch rgb565Detailed(rendered) {
+        case .success(let data): return data
+        case .failure: return nil
+        }
+    }
+
+    /// PLAN-055：同一转码算法，失败出口带具体原因。
+    static func rgb565Detailed(_ rendered: UIImage) -> ValueResult<Data> {
+        guard let cg = rendered.cgImage else { return .failure("转码失败：图片没有可用的像素数据") }
         let side = self.side
         let count = side * side
         // 取 RGBA8888 原始字节。必须用 withUnsafeMutableBytes 保证 buffer 在
@@ -188,11 +228,11 @@ enum CruiseBackgroundUploader {
             out.append(UInt8(v & 0xFF))                 // 小端：低字节先
             out.append(UInt8(v >> 8))
         }
-        guard out.count == count * 2 else { return nil }
+        guard out.count == count * 2 else { return .failure("转码失败：生成的数据长度异常") }
         // 全黑防御：正常图（含夜景，动态暗化后）绝大多数像素非 0。
         // 若几乎全黑说明渲染/取字节失败，宁可报错让用户重选，也不上传黑图覆盖圆屏。
-        guard nonBlack > count / 2 else { return nil }
-        return out
+        guard nonBlack > count / 2 else { return .failure("图片几乎全黑，已阻止上传，请换一张照片") }
+        return .success(out)
     }
 
     /// 兼容入口（无编辑、直接上传时用）：默认 scale=1/offset=0，同样走 render 单一真源。

@@ -19,6 +19,7 @@ struct ContentView: View {
     @ObservedObject var favorites = Favorites.shared
     @ObservedObject private var rides=RideRecorder.shared
     @ObservedObject private var connectAnim=ConnectAnimationCoordinator.shared
+    @ObservedObject private var errors=AppErrorCenter.shared    // PLAN-055 全局错误弹窗
     @AppStorage("ui_appearance") private var appearance=0
     @AppStorage("ui_tab_placement") private var tabPlacement=0
     @Environment(\.horizontalSizeClass) private var hSizeClass
@@ -105,6 +106,16 @@ struct ContentView: View {
                   let t = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value
             else { return }
             importShare(t)
+        }
+        // PLAN-055 / T-077：全 App 唯一错误弹窗，挂在根 View 顶层——sheet 切换不会丢失。
+        // 照抄 MapSampleReport.swift 已验证的 .alert Binding(get:set:) 模板。
+        .alert("操作失败", isPresented: Binding(
+            get: { self.errors.message != nil },
+            set: { if !$0 { self.errors.message = nil } }
+        )) {
+            Button("确定", role: .cancel) { self.errors.message = nil }
+        } message: {
+            Text(self.errors.message ?? "")
         }
     }
 
@@ -220,13 +231,21 @@ struct ContentView: View {
         .onChange(of: ble.verified) { now in if now { navi.queryCruiseDisplay() } }
         // PLAN-048/049：选图 → 裁剪缩放（所见即所得）→ 转码 → 经 BLE bulk(type=5) 上传。
         // 两个 sheet 错峰：picker dismiss 后下一个 runloop 再弹 crop，避免同帧 present 冲突。
+        // PLAN-055 / T-077：选图失败弹具体原因（原来 guard let ... else { return } 静默吞掉）。
         .sheet(isPresented: $showBgPicker) {
-            CruiseBackgroundPicker { image in
-                guard let image = image else { return }
-                self.pendingBgImage = image
-                self.showBgPicker = false
-                DispatchQueue.main.async {
-                    self.showBgCrop = true
+            CruiseBackgroundPicker { result in
+                switch result {
+                case .success(let image):
+                    self.pendingBgImage = image
+                    self.showBgPicker = false
+                    DispatchQueue.main.async {
+                        self.showBgCrop = true
+                    }
+                case .failure(let msg):
+                    self.showBgPicker = false
+                    if !msg.isEmpty {          // 空原因 = 用户主动取消，不打扰
+                        AppErrorCenter.shared.show("选图失败：\(msg)")
+                    }
                 }
             }
         }
@@ -234,14 +253,15 @@ struct ContentView: View {
             if let img = pendingBgImage {
                 CruiseBackgroundCropView(
                     source: img,
-                    onConfirm: { rgb in
+                    onConfirm: { result in
                         self.showBgCrop = false
                         self.pendingBgImage = nil
-                        guard !rgb.isEmpty else {
-                            self.navi.bgUploadReply(ok: false, reason: "图片转换失败")
-                            return
+                        switch result {
+                        case .success(let rgb):
+                            self.navi.uploadCruiseBackground(rgb)
+                        case .failure(let msg):
+                            self.navi.bgUploadReply(ok: false, reason: msg)
                         }
-                        self.navi.uploadCruiseBackground(rgb)
                     },
                     onCancel: {
                         self.showBgCrop = false

@@ -1106,6 +1106,7 @@ final class NaviBridge: NSObject, ObservableObject {
     func uploadCruiseBackground(_ rgb565: Data) {
         guard BleLink.shared.isReady, BleLink.shared.verified else {
             bgUploadState = .failed("请先连接圆屏")
+            AppErrorCenter.shared.show("上传失败：请先连接圆屏并完成配对")
             return
         }
         // 用递增 id 区分每次上传；固件按 id 变化从头收。
@@ -1116,7 +1117,12 @@ final class NaviBridge: NSObject, ObservableObject {
             let pct = min(99, Int(sent * 100 / total))
             if case .uploading = self.bgUploadState { self.bgUploadState = .uploading(pct) }
         }
-        BleLink.shared.sendBulk(type: Self.bgUploadType, id: bgUploadId, data: rgb565)
+        // PLAN-055：分片队列若因 MTU/数据异常静默拒收，立即弹窗并退出上传态。
+        if let err = BleLink.shared.sendBulk(type: Self.bgUploadType, id: bgUploadId, data: rgb565) {
+            bgUploadState = .failed(err)
+            AppErrorCenter.shared.show("上传失败：\(err)")
+            return
+        }
         // 兜底超时：防止 ACK 丢失时永久停在"上传中"。
         bgUploadTimer?.invalidate()
         bgUploadTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in
@@ -1124,6 +1130,7 @@ final class NaviBridge: NSObject, ObservableObject {
             if case .uploading = self.bgUploadState {
                 self.bgUploadState = .failed("上传超时，请重试")
                 BleLink.shared.onBulkProgress = nil
+                AppErrorCenter.shared.show("上传失败：90 秒内未收到圆屏确认，请检查连接后重试")
             }
         }
     }
@@ -1138,7 +1145,9 @@ final class NaviBridge: NSObject, ObservableObject {
             bgUploadState = .success
             cruiseReply("BG", 2, 3)       // 分段控件切到"我的背景"，与固件自动切换一致
         } else {
-            bgUploadState = .failed(reason.isEmpty ? "上传失败" : reason)
+            let msg = reason.isEmpty ? "上传失败" : reason
+            bgUploadState = .failed(msg)
+            AppErrorCenter.shared.show("上传失败：\(msg)")   // 固件 BGERR / 转码失败统一弹窗
         }
     }
 
