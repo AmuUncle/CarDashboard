@@ -50,6 +50,8 @@ struct ContentView: View {
     // 「if let pendingBgImage」，图片为 nil 时会弹出一个空 sheet → 用户看到「裁剪框全黑」。
     // 现在只有一个 isPresented，选图/裁剪的切换全在 sheet 内部完成，不存在 present 竞态。
     @State private var showBgFlow = false
+    // T-081：内置背景选择器独立 sheet。点选 → 二次确认 → 关闭后上传，进度走主界面状态条。
+    @State private var showBuiltinBgPicker = false
 
     static let bg=AppTheme.bg,card=AppTheme.card,stroke=AppTheme.stroke
     static let pink=AppTheme.accent,cyan=AppTheme.accent,sub=AppTheme.sub
@@ -136,6 +138,22 @@ struct ContentView: View {
                     }
                 },
                 onCancel: { self.showBgFlow = false }
+            )
+        }
+        // T-081：内置背景网格从设置页移到独立 sheet，点缩略图二次确认后由 onSelect 关窗并上传。
+        .sheet(isPresented: $showBuiltinBgPicker) {
+            BuiltinBgPickerView(
+                onSelect: { rgb in
+                    self.showBuiltinBgPicker = false
+                    self.navi.bgUploadState = .idle
+                    self.navi.uploadCruiseBackground(rgb)      // 进度/失败由 BLE 回调与状态条展示
+                },
+                onFailure: { msg in
+                    self.showBuiltinBgPicker = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        AppErrorCenter.shared.show(msg)
+                    }
+                }
             )
         }
     }
@@ -294,7 +312,8 @@ struct ContentView: View {
                 .disabled(!linked)
             }
             // PLAN-048：上传自定义背景（第 3 套）。未连接禁用，失败可重试。
-            // PLAN-058 / T-080：下方新增 36 张内置背景缩略图，点击直传（不裁切、不暗化）。
+            // T-081：36 张内置背景收进独立 sheet（按钮进入 → 点选 → 二次确认 → 关窗上传），
+            //        设置页只保留两个入口按钮 + 进度状态条，不再被网格撑长。
             VStack(alignment: .leading, spacing: 6) {
                 Text("自定义背景").font(.caption).foregroundColor(AppTheme.sub)
                 Button {
@@ -313,35 +332,26 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .disabled(!linked)
 
-                // 内置背景网格：点选即覆盖「我的背景」，无二次确认。
-                Text("内置背景（点选即上传，覆盖「我的背景」）").font(.caption).foregroundColor(AppTheme.sub)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
-                    ForEach(1...36, id: \.self) { n in
-                        if let img = UIImage(named: String(format: "BuiltinBg%02d", n)) {
-                            Button {
-                                guard let rgb = CruiseBackgroundUploader.encodePreset(img) else {
-                                    AppErrorCenter.shared.show("内置背景转码失败，请重试")
-                                    return
-                                }
-                                self.navi.bgUploadState = .idle
-                                self.navi.uploadCruiseBackground(rgb)
-                            } label: {
-                                Image(uiImage: img)
-                                    .resizable().scaledToFill()
-                                    .frame(width: 84, height: 84)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    .overlay(RoundedRectangle(cornerRadius: 10)
-                                        .stroke(AppTheme.stroke, lineWidth: 0.5))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!linked)
-                        }
+                Button {
+                    navi.bgUploadState = .idle
+                    self.showBuiltinBgPicker = true
+                } label: {
+                    HStack {
+                        Image(systemName: "square.grid.2x2.fill")
+                        Text("选择内置背景").font(.subheadline.weight(.semibold))
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(AppTheme.card))
+                    .foregroundColor(AppTheme.text)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(AppTheme.stroke, lineWidth: 0.5))
                 }
+                .buttonStyle(.plain)
+                .disabled(!linked)
 
                 switch navi.bgUploadState {
                 case .idle:
-                    Text("选一张照片裁剪缩放，或点选上方内置背景，传到圆屏。")
+                    Text("上传自己的照片裁剪缩放，或从 36 张内置背景中选一张，传到圆屏。")
                         .font(.caption2).foregroundColor(AppTheme.sub)
                 case .uploading(let pct):
                     HStack(spacing: 6) {

@@ -248,3 +248,80 @@ struct CruiseBackgroundCropView: View {
         }
     }
 }
+
+// MARK: - T-081 内置背景选择器（独立 sheet）
+// 工程 pbxproj 用显式文件列表，为免改工程配置，本视图与裁剪视图放同一文件。
+// 交互：点缩略图 → 二次确认「替换背景？」→ 确认后回调 onSelect(Data)，
+//       由 ContentView 关闭整个 sheet 并开始上传；进度仍由主界面 navi.bgUploadState 展示。
+struct BuiltinBgPickerView: View {
+    let onSelect: (Data) -> Void       // 已转码 RGB565 小端
+    let onFailure: (String) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var selectedIndex: Int?  // 当前点选的缩略图序号 1...36（兼作高亮）
+    @State private var showConfirm = false  // 弹窗开关与选中项分离，避免 binding 时序歧义
+
+    private let columns = [GridItem(.adaptive(minimum: 84), spacing: 10)]
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(1...36, id: \.self) { n in
+                        if let img = UIImage(named: String(format: "BuiltinBg%02d", n)) {
+                            Button {
+                                self.selectedIndex = n
+                                self.showConfirm = true
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(uiImage: img)
+                                        .resizable().scaledToFill()
+                                        .frame(width: 84, height: 84)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10)
+                                                .stroke(self.selectedIndex == n ? AppTheme.accent : AppTheme.stroke,
+                                                        lineWidth: self.selectedIndex == n ? 2 : 0.5)
+                                        )
+                                    Text("背景 \(n)")
+                                        .font(.caption2)
+                                        .foregroundColor(AppTheme.sub)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .navigationTitle("选择内置背景")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") {
+                        self.selectedIndex = nil
+                        self.presentationMode.wrappedValue.dismiss()
+                    }
+                }
+            }
+        }
+        // 二次确认必须挂在 sheet 自己的视图上；放根 View 会被 sheet 盖住。
+        .alert("替换背景？", isPresented: $showConfirm) {
+            Button("取消", role: .cancel) { self.showConfirm = false }
+            Button("替换") { self.upload(self.selectedIndex) }
+        } message: {
+            Text("将把「背景 \(self.selectedIndex ?? 0)」上传到圆屏，覆盖当前「我的背景」。")
+        }
+    }
+
+    private func upload(_ n: Int?) {
+        guard let n = n,
+              let img = UIImage(named: String(format: "BuiltinBg%02d", n)),
+              let rgb = CruiseBackgroundUploader.encodePreset(img) else {
+            self.onFailure("内置背景转码失败，请重试")
+            return
+        }
+        self.onSelect(rgb)
+    }
+}
