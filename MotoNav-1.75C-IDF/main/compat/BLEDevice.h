@@ -29,7 +29,8 @@ class BLE2902;
 class BLEAdvertising;
 class BLEHIDDevice;
 
-// 自定义 GAP handler 类型：AppleMediaClient.h:22 BLEDevice::setCustomGapHandler(gap)
+// 自定义 GAP handler 类型：AppleMediaClient.h:22 / AppleAncsClient 共用同一条链路
+// 多槽分发：setCustomGapHandler 保留为第 0 槽别名，registerGapHandler 追加新消费者。
 typedef int (*BLECustomGapHandler)(ble_gap_event *event, void *arg);
 
 class BLEDevice {
@@ -41,8 +42,10 @@ public:
     static void setMTU(uint16_t mtu);
     static BLEServer *createServer();
     static void setSecurityCallbacks(BLESecurityCallbacks *callbacks);
-    // AppleMediaClient.h:22 ——保存函数指针，由统一 gap_event 在 NOTIFY_RX 时转发
+    // AppleMediaClient.h:22 ——兼容别名：注册到第 0 槽，行为与旧单槽一致
     static void setCustomGapHandler(BLECustomGapHandler handler);
+    // 追加 GAP handler（ANCS 等第二个 GATT Client）：槽满返回 false
+    static bool registerGapHandler(BLECustomGapHandler handler);
     static BLEAdvertising *getAdvertising();
     static void startAdvertising();
     static void stopAdvertising();

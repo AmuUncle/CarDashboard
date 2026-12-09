@@ -101,6 +101,9 @@ void touchInit();
 void touchPoll();
 void drawHandset(float cx, float cy, float r, uint16_t c);
 void drawCallScreen();
+// PLAN-054 / T-076：ANCS 通知消费与横幅叠加（定义在 src/pages/NotificationBanner.h）
+void ancsConsume(uint32_t now);
+void drawAncsBanner();
 void wxLine(float x0, float y0, float x1, float y1, float w, uint16_t c);
 void wxSun(float cx, float cy, float r);
 void wxMoon(float cx, float cy, float r);

@@ -126,6 +126,8 @@ void serialConsolePrintHelp() {
   consoleOut("$REBOOT  restart");
   consoleOut("$OFF     power off");
   consoleOut("$BT      bluetooth status");
+  consoleOut("$ANCS,n   iOS notifications 0=off 1=on (saved)");
+  consoleOut("$ANCS     show ANCS status");
   consoleOut("$LAYOUT,n set cruise layout 0=classic 1=new (saved)");
   consoleOut("$BG,n     set cruise background set 0=static 1=anim (saved)");
   consoleOut("$STAT    heap/uptime/flush stats");
@@ -159,6 +161,24 @@ void serialConsoleExec(const char *cmd) {
                 (int)bleConnected, (int)bleAuthed, bleName.c_str(),
                 (unsigned)bleConnHandle, (unsigned long)bleConnAt,
                 (unsigned long)(bleConnected ? millis() - bleConnAt : 0), (unsigned)mediaConnectionEpoch);
+    return;
+  }
+  // PLAN-054：iOS ANCS 开关（NVS 持久化，默认开）；$ANCS 查询链路状态便于不开 iPhone 设置也能排障。
+  if (!strncmp(cmd, "$ANCS,", 6)) {
+    char *end = nullptr;
+    const long id = strtol(cmd + 6, &end, 10);
+    if (end != cmd + 6 && *end == '\0' && (id == 0 || id == 1)) {
+      ancsEnabled = (id != 0);
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("ancson", (int)id); pr.end(); }
+      if (!ancsEnabled) appleAncs.invalidate(millis());
+      consoleOutf("ANCS=%d saved (effective next tick)", (int)id);
+    } else consoleOut("ERR: use $ANCS,0 or $ANCS,1");
+    return;
+  }
+  if (!strcmp(cmd, "$ANCS")) {
+    consoleOutf("ANCS enabled=%d available=%d gen=%u pending/svc: iPhone needs 'Show Notifications' ON in Bluetooth settings",
+                (int)ancsEnabled, (int)appleAncs.available, (unsigned)appleAncs.generation);
     return;
   }
   // 巡航布局切换（与 BLE 的 #LAYOUT,n 同语义）：0=经典 1=新布局，写 NVS 持久化。

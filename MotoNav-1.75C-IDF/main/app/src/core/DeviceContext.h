@@ -26,6 +26,7 @@ String pendingGStreamStatus;
 #include <BLEHIDDevice.h>
 #include "../../HidMediaKeys.h"
 #include "../../AppleMediaClient.h"
+#include "../../AppleAncsClient.h"   // PLAN-054：iOS ANCS（同链路 GATT Client，与 AMS 共用 GAP 分发）
 #include "../../ScreenRotationCommand.h"
 #include <BLESecurity.h>       // v6.5 配对验证
 #include <miniz.h>            // 罪恶都市轮廓：仅接收地图时解压
@@ -194,7 +195,11 @@ struct TextImg {
 };
 TextImg imgs[IMG_SLOTS];
 AppleMediaClient appleMedia;
+AppleAncsClient appleAncs;
 volatile uint32_t mediaConnectionEpoch = 0;
+// PLAN-054：ANCS 来电标记（区分 #i 来源，控制来电页是否显示"按住接听"）
+bool callFromAncs = false;
+bool ancsEnabled = true;                   // $ANCS,0/1 持久化开关，NVS 默认 1
 uint32_t lyricImageGeneration = 0; uint16_t lyricImageTitleRevision = 0, lyricImageArtistRevision = 0;
 bool musicLyrics = false;                  // #ML,0/1; never persist an enabled default
 bool musicDirty = true;

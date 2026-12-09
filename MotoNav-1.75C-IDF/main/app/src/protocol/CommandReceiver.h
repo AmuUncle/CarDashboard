@@ -387,6 +387,7 @@ void handleText(const String &m) {
   if (m.startsWith("#W,")) { parseWeather(m); return; }   // v5.3 天气
   if (m.startsWith("#i,")) {                             // v5.1 来电："#i,1,号码" / "#i,0"
     bool on = m.charAt(3) == '1';
+    callFromAncs = false;                                // PLAN-054：#i 来源允许接听（与 ANCS 来电区分）
     if (on) {
       if (!callOn) { callAt = millis(); callAnswerSent = false; touchHoldAt = millis(); touchHold = 0; }
       callSeenAt = millis();

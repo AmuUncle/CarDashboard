@@ -145,7 +145,8 @@ void drawCallScreen() {
     printCentered("UNKNOWN", CX, 262, 4, C_WHITE);
   }
   // v5.2 触屏接听提示；按住时绿圈外面一圈白点从正上方顺时针走满
-  if (touchOK) {
+  // PLAN-054：ANCS 来源的来电隐藏接听提示（iOS 不允许第三方配件代接），只做提醒。
+  if (touchOK && !callFromAncs) {
     if (callAnswerSent) printCentered("ANSWERING...", CX, 392, 2, C_GREEN);
     else printCentered("TAP & HOLD", CX, 392, 2, C_GREY);      // v6.9
     if (touchHold > 0 && !callAnswerSent) {
@@ -155,6 +156,8 @@ void drawCallScreen() {
         aaDisc(CX + sinf(a) * 64, icy - cosf(a) * 64, 4, C_WHITE);
       }
     }
+  } else if (callFromAncs) {
+    printCentered("INCOMING CALL", CX, 392, 2, C_GREY);        // 仅提醒，不可接听
   }
   needFlush = true;
 }

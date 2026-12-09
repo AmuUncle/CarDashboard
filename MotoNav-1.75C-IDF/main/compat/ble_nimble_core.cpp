@@ -97,7 +97,9 @@ static BLECharacteristic g_mfr_chr, g_pnp_chr, g_batt_chr;    // DIS 0x180A / BA
 static BLEServer g_server;
 static BLEService g_nus_svc, g_dis_svc, g_hid_svc, g_bas_svc;
 static BLESecurityCallbacks *s_sec_cb = nullptr;
-static BLECustomGapHandler s_custom_gap = nullptr;
+// 多槽 GAP handler 分发：槽 0 = setCustomGapHandler（AMS 兼容别名），槽 1..3 = registerGapHandler（ANCS 等）
+#define GAP_HANDLER_SLOTS 4
+static BLECustomGapHandler s_gap_handlers[GAP_HANDLER_SLOTS] = {nullptr, nullptr, nullptr, nullptr};
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t s_own_addr_type = 0;
 static bool s_host_started = false;
@@ -457,9 +459,15 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
         return 0;
     }
     case BLE_GAP_EVENT_NOTIFY_RX:
-        // 转发给 AMS 自定义 handler（AppleMediaClient.h:156-164 原样处理 IPSS 通知）
-        ble_log("I", "notify_rx (AMS client) len=%u", OS_MBUF_PKTLEN(event->notify_rx.om));
-        if (s_custom_gap) return s_custom_gap(event, arg);
+        // 多槽转发：AMS（槽 0）与 ANCS（槽 1+）按各自 ATT 句柄过滤，互不干扰。
+        // 任一 handler 返回非 0 即短路（对齐旧单槽语义）。
+        ble_log("I", "notify_rx dispatch len=%u", OS_MBUF_PKTLEN(event->notify_rx.om));
+        for (int i = 0; i < GAP_HANDLER_SLOTS; ++i) {
+            if (s_gap_handlers[i]) {
+                int rc = s_gap_handlers[i](event, arg);
+                if (rc) return rc;
+            }
+        }
         return 0;
     case BLE_GAP_EVENT_REPEAT_PAIRING:
         ble_log("W", "repeat_pairing -> delete stale peer and retry");
@@ -600,7 +608,14 @@ void BLEDevice::setSecurityCallbacks(BLESecurityCallbacks *cb) {
     s_sec_cb = cb;
     ble_log("I", "setSecurityCallbacks cb=%s", cb ? "SecCB" : "NULL");
 }
-void BLEDevice::setCustomGapHandler(BLECustomGapHandler h) { s_custom_gap = h; }
+void BLEDevice::setCustomGapHandler(BLECustomGapHandler h) { s_gap_handlers[0] = h; }
+bool BLEDevice::registerGapHandler(BLECustomGapHandler h) {
+    for (int i = 1; i < GAP_HANDLER_SLOTS; ++i) {
+        if (!s_gap_handlers[i]) { s_gap_handlers[i] = h; return true; }
+    }
+    ble_log("W", "registerGapHandler: no free slot");
+    return false;
+}
 BLEAdvertising *BLEDevice::getAdvertising() { static BLEAdvertising adv; return &adv; }
 void BLEDevice::startAdvertising() {
     // 唯一真正的广播启动点（对齐 arduino-esp32：init 不广播，业务末尾显式启动）。

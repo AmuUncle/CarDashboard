@@ -34,6 +34,7 @@
 #include "src/pages/PairingPage.h"
 #include "src/pages/ArrivalAnimation.h"
 #include "src/pages/IncomingCall.h"
+#include "src/pages/NotificationBanner.h"   // PLAN-054：ANCS 通知消费 + 顶部横幅（依赖 IncomingCall 的 callOn/callNum）
 #include "src/pages/WeatherPage.h"
 #include "src/pages/PageNavigation.h"
 #include "src/map/MapState.h"
@@ -105,6 +106,7 @@ void setup() {
     Preferences pr;
     pr.begin("motonav", true);
     qspiMHz = pr.getInt("qspi", 40);
+    ancsEnabled = pr.getInt("ancson", 1) != 0;                     // PLAN-054：ANCS 开关，默认开
     screenRot = pr.getInt("rot", 0) & 3;                            // v6.2 圆屏方向
     setScreenDeg(pr.getInt("rotd", screenRot * 90), false);         // v6.4 任意角度
     bootBrand = BootAnimation::valid(pr.getInt("bootbrand", 0));
@@ -207,6 +209,7 @@ void setup() {
   svc->start();
   initMediaHid(server);
   appleMedia.begin();
+  appleAncs.begin();                                   // PLAN-054：ANCS GAP handler 注册到槽 1
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(SERVICE_UUID);
   adv->addServiceUUID(BLEUUID((uint16_t)0x1812));
@@ -284,6 +287,8 @@ void loop() {
     imgs[12].showW = 0; imgs[12].showH = 0; imgs[12].recvId = -1; musicDirty = true;
   }
   appleMedia.tick(bleConnected && bleAuthed && hidMusicMode, bleConnHandle, mediaConnectionEpoch, millis());
+  // PLAN-054：ANCS 与 AMS 共用同一条链路，enabled 不依赖音乐模式；开关由 $ANCS,0/1 控制。
+  appleAncs.tick(ancsEnabled && bleConnected && bleAuthed, bleConnHandle, mediaConnectionEpoch, millis());
   static int lastControlMask = -1;
   int controlMask = appleMedia.controlMask();
   if (lastControlMask != controlMask) { lastControlMask = controlMask; pendingMediaStatus = String("AMC,") + controlMask; musicDirty = true; LOGI("MEDIA AMS controls=%d", controlMask); }
@@ -398,6 +403,9 @@ void loop() {
     else if (inNav) navDirty = true;
     else drawWaiting(conn ? WAIT_READY : WAIT_NOLINK);
   }
+  // PLAN-054：消费 ANCS 通知（来电 → callOn/callNum；其它 → 横幅队列），须在来电页判断之前
+  ancsConsume(millis());
+
   // v5.1 来电：整屏显示（约 12 帧/秒的动画），结束后回到原来的画面
   static bool wasCall = false;
   if (callOn && (millis() - callSeenAt > 120000 || !conn)) callOn = false;      // 2 分钟没消息 / 断开：收起
@@ -473,6 +481,7 @@ void loop() {
   lightShown=showLight;
 
   controlDrawLock();
+  drawAncsBanner();                                    // PLAN-054：ANCS 横幅叠加在推屏前（不替换当前页面）
   // 6. 有变化才把画布推到屏幕（小地图帧异步推送，其他画面同步推送）
   if (needFlush && !sliding) {
     if (frameIsMap) flushAsync(); else flushSync();
