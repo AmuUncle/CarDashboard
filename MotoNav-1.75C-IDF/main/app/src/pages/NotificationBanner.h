@@ -31,11 +31,10 @@ void ancsDismissCall() {
 void ancsQueueBanner(const AppleAncsClient::Notice &n) {
   // 文本：优先标题，其次摘要；都为空就用来源名
   char raw[192];
-  raw[0] = 0;
-  if (n.title[0]) strncpy(raw, n.title, sizeof(raw) - 1);
-  else if (n.message[0]) strncpy(raw, n.message, sizeof(raw) - 1);
-  else strncpy(raw, n.app, sizeof(raw) - 1);
-  raw[sizeof(raw) - 1] = 0;
+  // 用 snprintf 代替 strncpy：保证 NUL 结尾，且不会触发 -Werror=stringop-truncation
+  if (n.title[0]) snprintf(raw, sizeof(raw), "%s", n.title);
+  else if (n.message[0]) snprintf(raw, sizeof(raw), "%s", n.message);
+  else snprintf(raw, sizeof(raw), "%s", n.app);
   char fit[80];
   cnTextCap(cn24, raw, fit, sizeof(fit), 26);  // 26 字形 @0.6 缩放，宽度安全
 
@@ -47,10 +46,9 @@ void ancsQueueBanner(const AppleAncsClient::Notice &n) {
     if (ancsBannerActive > 0) --ancsBannerActive;
     else ancsBannerActive = 0;
   }
-  strncpy(ancsBanners[slot].app, n.app, sizeof(ancsBanners[slot].app) - 1);
-  ancsBanners[slot].app[sizeof(ancsBanners[slot].app) - 1] = 0;
-  strncpy(ancsBanners[slot].text, fit, sizeof(ancsBanners[slot].text) - 1);
-  ancsBanners[slot].text[sizeof(ancsBanners[slot].text) - 1] = 0;
+  // 同上：snprintf 天然补 NUL，避免 GCC 对 strncpy 的截断误报（-Werror 会直接编译失败）
+  snprintf(ancsBanners[slot].app, sizeof(ancsBanners[slot].app), "%s", n.app);
+  snprintf(ancsBanners[slot].text, sizeof(ancsBanners[slot].text), "%s", fit);
   ancsBanners[slot].at = 0;                    // at=0 表示还没开始显示，由 consume 调度
   ancsBanners[slot].used = true;
 }

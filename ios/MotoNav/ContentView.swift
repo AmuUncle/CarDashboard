@@ -294,6 +294,7 @@ struct ContentView: View {
                 .disabled(!linked)
             }
             // PLAN-048：上传自定义背景（第 3 套）。未连接禁用，失败可重试。
+            // PLAN-058 / T-080：下方新增 36 张内置背景缩略图，点击直传（不裁切、不暗化）。
             VStack(alignment: .leading, spacing: 6) {
                 Text("自定义背景").font(.caption).foregroundColor(AppTheme.sub)
                 Button {
@@ -311,9 +312,37 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!linked)
+
+                // 内置背景网格：点选即覆盖「我的背景」，无二次确认。
+                Text("内置背景（点选即上传，覆盖「我的背景」）").font(.caption).foregroundColor(AppTheme.sub)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
+                    ForEach(1...36, id: \.self) { n in
+                        if let img = UIImage(named: String(format: "BuiltinBg%02d", n)) {
+                            Button {
+                                guard let rgb = CruiseBackgroundUploader.encodePreset(img) else {
+                                    AppErrorCenter.shared.show("内置背景转码失败，请重试")
+                                    return
+                                }
+                                self.navi.bgUploadState = .idle
+                                self.navi.uploadCruiseBackground(rgb)
+                            } label: {
+                                Image(uiImage: img)
+                                    .resizable().scaledToFill()
+                                    .frame(width: 84, height: 84)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10)
+                                        .stroke(AppTheme.stroke, lineWidth: 0.5))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!linked)
+                        }
+                    }
+                }
+
                 switch navi.bgUploadState {
                 case .idle:
-                    Text("选一张照片，裁剪缩放并确认后传到圆屏。").font(.caption2).foregroundColor(AppTheme.sub)
+                    Text("选一张照片裁剪缩放，或点选上方内置背景，传到圆屏。")
+                        .font(.caption2).foregroundColor(AppTheme.sub)
                 case .uploading(let pct):
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.7)

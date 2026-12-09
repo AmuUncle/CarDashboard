@@ -103,16 +103,17 @@ enum CruiseBackgroundUploader {
     /// 暗化策略（T-070 修复夜景全黑）：先量底图平均亮度，只把亮图压到 targetLuma，
     /// 暗图（avg<=target）几乎不压，保证白字可读又保留画面细节。
     static func render(_ image: UIImage, scale: CGFloat = 1, offset: CGSize = .zero,
-                       side: Int = 466) -> UIImage? {
-        switch renderDetailed(image, scale: scale, offset: offset, side: side) {
+                       side: Int = 466, darken: Bool = true) -> UIImage? {
+        switch renderDetailed(image, scale: scale, offset: offset, side: side, darken: darken) {
         case .success(let img): return img
         case .failure: return nil
         }
     }
 
     /// PLAN-055：与 render 同一套算法，但每个失败出口带具体原因，供裁剪页显示/弹窗。
+    /// - darken: T-079 开关。false=不做任何暗化，保留原图亮度；默认 true 兼容旧调用点（encode）。
     static func renderDetailed(_ image: UIImage, scale: CGFloat = 1, offset: CGSize = .zero,
-                               side: Int = 466) -> ValueResult<UIImage> {
+                               side: Int = 466, darken: Bool = true) -> ValueResult<UIImage> {
         guard let cg = image.cgImage else {
             return .failure("图片没有可用的像素数据（可能尺寸过大或格式不受支持）")
         }
@@ -165,26 +166,29 @@ enum CruiseBackgroundUploader {
         }
         guard drew else { return .failure("渲染失败：无法创建绘图上下文，请重启 App 后重试") }
 
-        // ② 量底图平均亮度 → 动态蒙版 alpha（暗图不压，亮图压到目标）。顺手就从同一块缓冲算，省一次重绘。
-        var sum = 0
-        var idx = 0
-        for _ in 0..<(sidePx * sidePx) {
-            sum += Int(buf[idx]) + Int(buf[idx + 1]) + Int(buf[idx + 2])
-            idx += 4
-        }
-        let avg = CGFloat(sum) / CGFloat(sidePx * sidePx * 3)
-        let alpha = min(maxDarkAlpha, max(0, 1 - targetLuma / max(1, avg)))
+        // ②③ 暗化（T-079 开关）：darken=false 时整段跳过，buf 保持原图亮度直接出图。
+        // 量底图平均亮度 → 动态蒙版 alpha（暗图不压，亮图压到目标）。顺手从同一块缓冲算，省一次重绘。
+        if darken {
+            var sum = 0
+            var idx = 0
+            for _ in 0..<(sidePx * sidePx) {
+                sum += Int(buf[idx]) + Int(buf[idx + 1]) + Int(buf[idx + 2])
+                idx += 4
+            }
+            let avg = CGFloat(sum) / CGFloat(sidePx * sidePx * 3)
+            let alpha = min(maxDarkAlpha, max(0, 1 - targetLuma / max(1, avg)))
 
-        // ③ 叠蒙版：黑 + alpha 画在同一块缓冲上，等价于把 RGB 乘 (1-alpha)，alpha 保持不透明。
-        if alpha > 0.001 {
-            buf.withUnsafeMutableBytes { raw in
-                guard let p = raw.baseAddress,
-                      let ctx = CGContext(data: p, width: sidePx, height: sidePx,
-                                          bitsPerComponent: 8, bytesPerRow: sidePx * 4,
-                                          space: srgb,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-                ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: alpha)
-                ctx.fill(CGRect(x: 0, y: 0, width: sidePx, height: sidePx))
+            // 叠蒙版：黑 + alpha 画在同一块缓冲上，等价于把 RGB 乘 (1-alpha)，alpha 保持不透明。
+            if alpha > 0.001 {
+                buf.withUnsafeMutableBytes { raw in
+                    guard let p = raw.baseAddress,
+                          let ctx = CGContext(data: p, width: sidePx, height: sidePx,
+                                              bitsPerComponent: 8, bytesPerRow: sidePx * 4,
+                                              space: srgb,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                    ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: alpha)
+                    ctx.fill(CGRect(x: 0, y: 0, width: sidePx, height: sidePx))
+                }
             }
         }
 
@@ -273,6 +277,13 @@ enum CruiseBackgroundUploader {
     /// 兼容入口（无编辑、直接上传时用）：默认 scale=1/offset=0，同样走 render 单一真源。
     static func encode(_ image: UIImage) -> Data? {
         guard let rendered = render(image) else { return nil }
+        return rgb565(rendered)
+    }
+
+    /// PLAN-058 / T-080：内置成品背景（已是 466×466）→ RGB565 小端。
+    /// 不裁切、不缩放、不暗化，保留原图亮度（用户决策：内置图不暗化）。
+    static func encodePreset(_ image: UIImage) -> Data? {
+        guard let rendered = render(image, scale: 1, offset: .zero, darken: false) else { return nil }
         return rgb565(rendered)
     }
 }

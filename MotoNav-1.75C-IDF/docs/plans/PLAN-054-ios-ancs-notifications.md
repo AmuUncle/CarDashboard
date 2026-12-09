@@ -1,7 +1,7 @@
 # PLAN-054 — iOS ANCS 手机通知上屏（来电整屏页 + 通知横幅）
 
 日期：2026-12-09
-状态：已确认 → 实施中（2026-12-09 14:31 用户接受全部 3 项前置条件）
+状态：已取消（2026-12-09 16:38 用户决定「通知功能暂停，不再增加」）。实施已完成但功能不可用（广播缺 ANCS Service Solicitation → iPhone 不显示通知开关、ANCS 服务不发布）；代码全部保留未回滚，将来若恢复需按 §7.6 诊断结论重构广播 + 重新配对。原状态：已确认 → 实施中（2026-12-09 14:31 用户接受全部 3 项前置条件）
 级别：A（新链路 + 新模块 + 显示调度改动）
 关联任务：T-076
 
@@ -189,6 +189,15 @@ iPhone (NP)
 
 - **Service Changed 订阅：首版不实现，改用 20s 重试兜底。** 苹果规范建议 NC 订阅 GATT Service Changed 以感知 ANCS 发布/撤销；但 NS/CP/DS 三特征发现已足够，且 ANCS 在配对绑定后稳定存在。首版状态机只发现 ANCS 主服务（`7905F431...`）、订阅 NS/DS CCCD，服务不存在时静默 20s 重试（用户开启"显示通知"后最多 20s 生效）。若实测出现"开关打开后长时间不生效"或"锁屏后通知断流"，再按 §2.2 补回 0x1801/0x2A05 订阅。
 - **属性请求长度压缩**：Title/Subtitle 各 40B、Message 64B（方案原写 96~128B）。原因是 iOS ATT MTU 常见 185，过长会DS 分包、丢 UID 头导致解析复杂化；摘要展示 40/64B 足够。
+
+## 7.6 取消时的诊断结论（2026-12-09 16:38）
+
+用户实测：iPhone 设置→蓝牙→该设备详情页**没有「显示通知」开关**；串口 `$ANCS` 输出 `enabled=1 available=0 gen=1`。
+
+- **根因（确定）**：`ble_nimble_core.cpp:489-496` 广播字段只有 flags + appearance(GENERIC_HID) + 128bit NUS UUID，**缺 ANCS Service Solicitation**（`7905F431-B5CE-4E99-A40F-4B1E122D00D0`）。iOS 据此判断配件是否要通知：无声明 → 设置页不显示通知开关 → ANCS 服务不发布 → `available=0`。`gen=1` 证明链路健康、bonding/加密正常，稳定停在 `start()` 的"服务发现成功但无 ANCS → 20s 重试"路径。
+- **纠正过的误判**：GAP 角色（谁发起连接）与 GATT 角色（谁读写服务）独立，板子做 Peripheral + GATT Client 读 iPhone ANCS/AMS 成立，**架构前提没问题**；曾一度误判"走不通"，以本条为准。
+- **诊断坑**：`SerialConsole.h:179-182` 的 `$ANCS` 把 "iPhone needs Show Notifications ON" 写死，任何状态都打印；真实信息只有 enabled/available/gen 三个数。将来恢复时先改成按 step/first 输出实际卡点。
+- **恢复所需工作**：广播包现占 24B（flags 3 + appearance 3 + NUS 128bit 18），加 ANCS solicit 需 18B → 42B 超 31B 上限；须把 NUS UUID 挪到扫描应答、广播位让给 ANCS solicit，并精简扫描应答里的设备名（name+NUS+HID 也接近 31B）。改后必须 iPhone「忘记此设备」重新配对。属 A 级变更（影响发现与配对），需要时另立 PLAN。
 
 ## 8. 用户确认记录
 

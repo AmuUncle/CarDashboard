@@ -3,7 +3,8 @@ import UIKit
 
 // PLAN-049 / T-070：上传巡航背景前的裁剪缩放编辑页。
 // 自写 SwiftUI 视图（1:1 方框 + 圆形轮廓提示圆屏裁切区），拖动改位置、双指/滑杆改缩放，
-// 实时显示 CruiseBackgroundUploader.render 的暗化结果（按亮度自适应，夜景不再压成全黑）；
+// 实时显示 CruiseBackgroundUploader.render 的结果；T-079 起默认不暗化，
+// 底部开关可按需开启（按亮度自适应压暗，让圆屏白字更清晰），仅对当前图片生效。
 // 确认时对同一组参数 render→rgb565，保证「所见即所得」。
 // PLAN-056 / T-078：去掉 GeometryReader + aspectRatio —— 那套布局在 sheet 内被文字/滑杆挤压时
 //                    box 会塌成 0，Image.frame(0,0) 不可见，只剩深色底 → 用户看到「裁剪框全黑」。
@@ -59,6 +60,9 @@ struct CruiseBackgroundCropView: View {
     @State private var scale: CGFloat = 1        // 用户缩放倍率 1...4
     @State private var offset: CGSize = .zero    // 预览视图坐标系的平移（points）
     @State private var preview: UIImage?
+    // T-079：暗化开关，默认关闭。本视图在 CruiseBgFlowView 的 sheet 内，每次选图都是新实例，
+    // 故 @State 初值 false 天然保证「每次都关闭、仅对当前这张图生效」，换图/重进自动复位。
+    @State private var darken = false
     @State private var cachedBox: CGFloat = 320  // 显示边长（points），rebuild 时换算 offset 用
     @State private var dragBase: CGSize = .zero  // 本次拖拽起点（手势每次从 0 起算，需累积）
     @State private var pinchBase: CGFloat = 1    // 本次捏合起点倍率
@@ -148,6 +152,12 @@ struct CruiseBackgroundCropView: View {
                             self.pinchBase = self.scale   // 滑杆改的倍率也要成为下次捏合起点
                             self.rebuild()
                         }
+                    // T-079：暗化开关放在缩放控件底部。默认关闭、仅当前图片生效。
+                    Toggle(isOn: $darken) {
+                        Text("暗化背景（白色数字更清晰）").font(.caption2).foregroundColor(AppTheme.sub)
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: AppTheme.accent))
+                    .onChange(of: darken) { _ in self.rebuild() }
                 }
                 .padding(.horizontal, 20)
 
@@ -156,6 +166,7 @@ struct CruiseBackgroundCropView: View {
                     self.offset = .zero
                     self.dragBase = .zero
                     self.pinchBase = 1
+                    self.darken = false   // T-079：重置也恢复默认关闭
                     self.rebuild()
                 } label: {
                     Text("重置").font(.subheadline).foregroundColor(AppTheme.accent)
@@ -201,7 +212,7 @@ struct CruiseBackgroundCropView: View {
         self.cachedBox = b
         let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
-        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset) {
+        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: self.darken) {
         case .success(let img):
             // PLAN-056：render 返回成功但整张图几乎全黑时也算失败——
             // 否则用户只能盯着一个黑框，没有任何可行动信息。阈值取得很低（8/255），
@@ -225,7 +236,7 @@ struct CruiseBackgroundCropView: View {
         let b = self.cachedBox > 0 ? self.cachedBox : self.boxSide
         let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
-        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset) {
+        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: self.darken) {
         case .failure(let msg):
             self.onConfirm(.failure(msg))
             return
