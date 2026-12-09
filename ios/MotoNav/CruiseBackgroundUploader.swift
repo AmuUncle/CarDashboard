@@ -34,7 +34,9 @@ struct CruiseBackgroundPicker: UIViewControllerRepresentable {
         init(completion: @escaping (ValueResult<UIImage>) -> Void) { self.completion = completion }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            picker.dismiss(animated: true)
+            // PLAN-056 / T-078：这里**不再调用 picker.dismiss()**。
+            // 现在 PHPicker 是 CruiseBgFlowView 这个 sheet 的内容，dismiss 会把整个流程 sheet 一起关掉，
+            // 导致选完图什么都看不到。改由容器把内容换成裁剪页（同一个 sheet 内切换视图）。
             guard let provider = results.first?.itemProvider else {
                 self.completion(.failure(""))   // 用户主动取消：空原因，调用方静默关闭不弹窗
                 return
@@ -143,31 +145,64 @@ enum CruiseBackgroundUploader {
             return .failure("裁剪失败：图片像素无法读取，请换一张图片")
         }
 
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-
-        // ① 正方形源区域 → 正矩形 (0,0,s,s) 绘制，永不越界（T-072 核心修复）
-        let base = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { _ in
-            UIImage(cgImage: cropped).draw(in: CGRect(x: 0, y: 0, width: s, height: s))
+        // PLAN-056 / T-078：改成「一次画进显式 sRGB 位图上下文」，不再走
+        // UIGraphicsImageRenderer 两次合成（先画底图、再叠黑蒙版）。
+        // 那条链依赖 opaque 黑底 + 隐式色彩空间，在个别图上会整张产出纯黑（预览全黑的真凶之一）；
+        // 现在和 rgb565Detailed 用同一套原语：RGB888+alpha 内存布局固定，颜色/亮度都能验证。
+        let sidePx = side
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var buf = [UInt8](repeating: 0, count: sidePx * sidePx * 4)
+        var drew = false
+        buf.withUnsafeMutableBytes { raw in
+            guard let p = raw.baseAddress,
+                  let ctx = CGContext(data: p, width: sidePx, height: sidePx,
+                                      bitsPerComponent: 8, bytesPerRow: sidePx * 4,
+                                      space: srgb,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.interpolationQuality = .high
+            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: sidePx, height: sidePx))
+            drew = true
         }
-        // ② 量底图平均亮度 → 动态蒙版 alpha（暗图不压，亮图压到目标）
-        let avg = averageLuma(base)
+        guard drew else { return .failure("渲染失败：无法创建绘图上下文，请重启 App 后重试") }
+
+        // ② 量底图平均亮度 → 动态蒙版 alpha（暗图不压，亮图压到目标）。顺手就从同一块缓冲算，省一次重绘。
+        var sum = 0
+        var idx = 0
+        for _ in 0..<(sidePx * sidePx) {
+            sum += Int(buf[idx]) + Int(buf[idx + 1]) + Int(buf[idx + 2])
+            idx += 4
+        }
+        let avg = CGFloat(sum) / CGFloat(sidePx * sidePx * 3)
         let alpha = min(maxDarkAlpha, max(0, 1 - targetLuma / max(1, avg)))
 
-        // ③ 叠蒙版出最终图（alpha≈0 时跳过，避免无谓的合成）
-        let final = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { ctx in
-            base.draw(in: CGRect(x: 0, y: 0, width: s, height: s))
-            if alpha > 0.001 {
-                UIColor.black.withAlphaComponent(alpha).setFill()
-                ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
+        // ③ 叠蒙版：黑 + alpha 画在同一块缓冲上，等价于把 RGB 乘 (1-alpha)，alpha 保持不透明。
+        if alpha > 0.001 {
+            buf.withUnsafeMutableBytes { raw in
+                guard let p = raw.baseAddress,
+                      let ctx = CGContext(data: p, width: sidePx, height: sidePx,
+                                          bitsPerComponent: 8, bytesPerRow: sidePx * 4,
+                                          space: srgb,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: alpha)
+                ctx.fill(CGRect(x: 0, y: 0, width: sidePx, height: sidePx))
             }
         }
-        return .success(final)
+
+        guard let provider = CGDataProvider(data: Data(buf) as CFData),
+              let outCG = CGImage(width: sidePx, height: sidePx, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: sidePx * 4, space: srgb,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent) else {
+            return .failure("渲染失败：无法生成输出图像，请换一张图片")
+        }
+        return .success(UIImage(cgImage: outCG))
     }
 
     /// 采样图像平均亮度（0~255）：缩到 48×48 取 RGBA 字节，够快且精度足够定 alpha。
-    private static func averageLuma(_ image: UIImage) -> CGFloat {
+    /// PLAN-056：对外可见，供裁剪页判断「预览是否其实是一张全黑图」。
+    static func averageLuma(_ image: UIImage) -> CGFloat {
+        guard let cg = image.cgImage else { return 0 }   // 没有像素数据 = 不可用，按 0 处理
         let sample = 48
         var rgba = [UInt8](repeating: 0, count: sample * sample * 4)
         rgba.withUnsafeMutableBytes { raw in
@@ -176,7 +211,7 @@ enum CruiseBackgroundUploader {
                                       bitsPerComponent: 8, bytesPerRow: sample * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            ctx.draw(image.cgImage!, in: CGRect(x: 0, y: 0, width: sample, height: sample))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: sample, height: sample))
         }
         var sum = 0
         var i = 0

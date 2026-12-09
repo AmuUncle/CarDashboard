@@ -5,90 +5,135 @@ import UIKit
 // 自写 SwiftUI 视图（1:1 方框 + 圆形轮廓提示圆屏裁切区），拖动改位置、双指/滑杆改缩放，
 // 实时显示 CruiseBackgroundUploader.render 的暗化结果（按亮度自适应，夜景不再压成全黑）；
 // 确认时对同一组参数 render→rgb565，保证「所见即所得」。
+// PLAN-056 / T-078：去掉 GeometryReader + aspectRatio —— 那套布局在 sheet 内被文字/滑杆挤压时
+//                    box 会塌成 0，Image.frame(0,0) 不可见，只剩深色底 → 用户看到「裁剪框全黑」。
+//                    改为按屏宽算出的固定方块，尺寸永不为 0；并加预览亮度兜底检测。
 // Swift 6：逃逸闭包内引用实例属性一律显式 self.。
+
+/// 上传背景的唯一入口容器：选图 → 裁剪，全程在同一个 sheet 内换内容。
+/// 这是「选完没反应」的根因修复——原来关 sheet A 的同时开 sheet B 会撞同一帧被丢弃。
+/// 现在 sheet 只 present 一次，内部 @State 切换视图，不涉及任何 present/dismiss。
+struct CruiseBgFlowView: View {
+    let onConfirm: (Data) -> Void       // 已转码 RGB565 小端
+    let onFailure: (String) -> Void     // 具体失败原因（由调用方关 sheet 后弹窗）
+    let onCancel: () -> Void
+
+    @State private var source: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = source {
+                CruiseBackgroundCropView(
+                    source: img,
+                    onConfirm: { result in
+                        switch result {
+                        case .success(let rgb): self.onConfirm(rgb)
+                        case .failure(let msg): self.onFailure(msg)
+                        }
+                    },
+                    onCancel: self.onCancel
+                )
+            } else {
+                CruiseBackgroundPicker { result in
+                    switch result {
+                    case .success(let img):
+                        self.source = img                 // 同一 sheet 内换内容，无竞态
+                    case .failure(let msg):
+                        if msg.isEmpty { self.onCancel() }   // 空原因 = 用户取消
+                        else { self.onFailure("选图失败：\(msg)") }
+                    }
+                }
+                .ignoresSafeArea()
+            }
+        }
+    }
+}
 
 struct CruiseBackgroundCropView: View {
     let source: UIImage
     let onConfirm: (ValueResult<Data>) -> Void  // PLAN-055：成功 Data / 失败原因
     let onCancel: () -> Void
 
-    @State private var previewError: String?      // PLAN-055：预览失败原因（替代黑块）
-    @State private var showErrorAlert = false     // 页内弹窗：本页是 sheet，根 View 的 alert 会被遮住
+    @State private var previewError: String?      // PLAN-056：预览失败/全黑原因（替代黑块）
+    @State private var showErrorAlert = false     // 页内弹窗：本页在 sheet 内，根 View 的 alert 会被遮住
     @State private var scale: CGFloat = 1        // 用户缩放倍率 1...4
     @State private var offset: CGSize = .zero    // 预览视图坐标系的平移（points）
     @State private var preview: UIImage?
-    @State private var cachedBox: CGFloat = 320  // 显示边长（points），滑杆/重置时换算 offset 用
+    @State private var cachedBox: CGFloat = 320  // 显示边长（points），rebuild 时换算 offset 用
     @State private var dragBase: CGSize = .zero  // 本次拖拽起点（手势每次从 0 起算，需累积）
     @State private var pinchBase: CGFloat = 1    // 本次捏合起点倍率
 
     private let minScale: CGFloat = 1
     private let maxScale: CGFloat = 4
 
+    /// 固定方块边长：按屏宽算，夹在 220...340 之间。
+    /// 不用 GeometryReader —— 它会随父容器高度塌缩到 0，导致预览不可见（全黑的成因之一）。
+    private var boxSide: CGFloat {
+        let w = UIScreen.main.bounds.width
+        return max(220, min(340, w - 48))
+    }
+
     var body: some View {
         NavigationView {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 Text("拖动调整位置，双指或滑杆缩放。圆内是圆屏实际显示区。")
                     .font(.caption).foregroundColor(AppTheme.sub)
                     .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
 
-                GeometryReader { geo in
-                    let box = min(geo.size.width, geo.size.height)
-                    ZStack {
-                        if let img = preview {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: box, height: box)
-                                .clipped()
-                        } else {
-                            // PLAN-055 / T-077：原来这里是 AppTheme.card 近黑矩形，
-                            // 预览失败时用户只看到「全黑」不知所措。改为明确原因。
-                            VStack(spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle")
-                                    .font(.title).foregroundColor(.orange)
-                                Text(previewError ?? "正在生成预览…")
-                                    .font(.caption).foregroundColor(.orange)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 12)
-                            }
-                            .frame(width: box, height: box)
-                            .background(AppTheme.card)
+                ZStack {
+                    if let img = preview {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: boxSide, height: boxSide)
+                            .clipped()
+                    } else {
+                        // PLAN-055 / T-077：原来这里是 AppTheme.card 近黑矩形，
+                        // 预览失败时用户只看到「全黑」不知所措。改为明确原因。
+                        VStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.title).foregroundColor(.orange)
+                            Text(previewError ?? "正在生成预览…")
+                                .font(.caption).foregroundColor(.orange)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
                         }
-                        // 圆形轮廓：提示圆屏真正显示的圆形区域（四角会被裁掉）
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                            .frame(width: box, height: box)
-                        // 裁切方框
-                        Rectangle()
-                            .strokeBorder(AppTheme.accent.opacity(0.9), lineWidth: 1)
-                            .frame(width: box, height: box)
+                        .frame(width: boxSide, height: boxSide)
+                        .background(AppTheme.card)
                     }
-                    .frame(width: box, height: box)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture()
-                            .onChanged { value in
-                                self.offset = CGSize(width: self.dragBase.width + value.translation.width,
-                                                     height: self.dragBase.height + value.translation.height)
-                                self.rebuild(box: box)
-                            }
-                            .onEnded { _ in
-                                self.dragBase = self.offset   // 结束把累计位移存为下次起点
-                            }
-                    )
-                    .simultaneousGesture(
-                        MagnificationGesture()
-                            .onChanged { value in
-                                self.scale = min(self.maxScale, max(self.minScale, self.pinchBase * value))
-                                self.rebuild(box: box)
-                            }
-                            .onEnded { _ in
-                                self.pinchBase = self.scale   // 结束把累计倍率存为下次起点
-                            }
-                    )
+                    // 圆形轮廓：提示圆屏真正显示的圆形区域（四角会被裁掉）
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
+                        .frame(width: boxSide, height: boxSide)
+                    // 裁切方框
+                    Rectangle()
+                        .strokeBorder(AppTheme.accent.opacity(0.9), lineWidth: 1)
+                        .frame(width: boxSide, height: boxSide)
                 }
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: boxSide, height: boxSide)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture()
+                        .onChanged { value in
+                            self.offset = CGSize(width: self.dragBase.width + value.translation.width,
+                                                 height: self.dragBase.height + value.translation.height)
+                            self.rebuild()
+                        }
+                        .onEnded { _ in
+                            self.dragBase = self.offset   // 结束把累计位移存为下次起点
+                        }
+                )
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            self.scale = min(self.maxScale, max(self.minScale, self.pinchBase * value))
+                            self.rebuild()
+                        }
+                        .onEnded { _ in
+                            self.pinchBase = self.scale   // 结束把累计倍率存为下次起点
+                        }
+                )
                 .background(AppTheme.card)
                 .cornerRadius(16)
 
@@ -101,23 +146,24 @@ struct CruiseBackgroundCropView: View {
                     Slider(value: $scale, in: minScale...maxScale)
                         .onChange(of: scale) { _ in
                             self.pinchBase = self.scale   // 滑杆改的倍率也要成为下次捏合起点
-                            self.rebuild(box: nil)        // 滑杆用缓存边长
+                            self.rebuild()
                         }
                 }
+                .padding(.horizontal, 20)
 
                 Button {
                     self.scale = 1
                     self.offset = .zero
                     self.dragBase = .zero
                     self.pinchBase = 1
-                    self.rebuild(box: nil)
+                    self.rebuild()
                 } label: {
                     Text("重置").font(.subheadline).foregroundColor(AppTheme.accent)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding()
+            .padding(.vertical)
             .navigationTitle("裁剪背景")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -136,7 +182,8 @@ struct CruiseBackgroundCropView: View {
             }
         }
         .onAppear {
-            self.rebuild(box: nil)
+            self.cachedBox = self.boxSide
+            self.rebuild()
             // 首次预览失败在页内弹窗（sheet 内弹窗必须挂在本页，根 View 的 alert 会被盖住）。
             // 拖拽过程中的失败只在框内显示错误文字，避免弹窗风暴。
             if self.previewError != nil { self.showErrorAlert = true }
@@ -149,15 +196,24 @@ struct CruiseBackgroundCropView: View {
     }
 
     /// 用当前 scale/offset 重绘预览。offset 从预览坐标系换算到 466 输出坐标系。
-    private func rebuild(box: CGFloat?) {
-        if let b = box, b > 0 { self.cachedBox = b }
-        let b = box ?? self.cachedBox
-        let k = b > 0 ? CGFloat(CruiseBackgroundUploader.side) / b : 1
+    private func rebuild() {
+        let b = self.cachedBox > 0 ? self.cachedBox : self.boxSide
+        self.cachedBox = b
+        let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
         switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset) {
         case .success(let img):
-            self.preview = img
-            self.previewError = nil
+            // PLAN-056：render 返回成功但整张图几乎全黑时也算失败——
+            // 否则用户只能盯着一个黑框，没有任何可行动信息。阈值取得很低（8/255），
+            // 正常夜景照片（暗化到 targetLuma≈45）不会被误判。
+            let luma = CruiseBackgroundUploader.averageLuma(img)
+            if luma < 8 {
+                self.preview = nil
+                self.previewError = "预览几乎全黑（源图 \(Int(self.source.size.width))×\(Int(self.source.size.height))，亮度 \(Int(luma))）。请换一张照片，或点「重置」后重试。"
+            } else {
+                self.preview = img
+                self.previewError = nil
+            }
         case .failure(let msg):
             self.preview = nil
             self.previewError = msg
@@ -166,7 +222,8 @@ struct CruiseBackgroundCropView: View {
 
     /// 确认：与预览同一组 scale/offset 再 render 一次 → rgb565 → 回调。
     private func confirm() {
-        let k = self.cachedBox > 0 ? CGFloat(CruiseBackgroundUploader.side) / self.cachedBox : 1
+        let b = self.cachedBox > 0 ? self.cachedBox : self.boxSide
+        let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
         switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset) {
         case .failure(let msg):

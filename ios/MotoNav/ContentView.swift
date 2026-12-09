@@ -44,9 +44,12 @@ struct ContentView: View {
     @State private var shareImportID=UUID()
     @State private var showShareVerification=false
     @State private var cruiseNote = ""
-    @State private var showBgPicker = false                 // PLAN-048 上传巡航背景：PHPicker 选图
-    @State private var showBgCrop = false                   // PLAN-049 选完图后的裁剪页
-    @State private var pendingBgImage: UIImage?             // PLAN-049 待裁剪的原图（选图→裁剪之间暂存）
+    // PLAN-056 / T-078：上传背景改成「单一 sheet + 内部换内容」。
+    // 原来用 showBgPicker/showBgCrop 两个 sheet 交接，关一个的同时开另一个会撞同一帧，
+    // SwiftUI 静默丢掉第二次 present → 用户看到「选完没任何反应」；且 crop 的 content 是
+    // 「if let pendingBgImage」，图片为 nil 时会弹出一个空 sheet → 用户看到「裁剪框全黑」。
+    // 现在只有一个 isPresented，选图/裁剪的切换全在 sheet 内部完成，不存在 present 竞态。
+    @State private var showBgFlow = false
 
     static let bg=AppTheme.bg,card=AppTheme.card,stroke=AppTheme.stroke
     static let pink=AppTheme.accent,cyan=AppTheme.accent,sub=AppTheme.sub
@@ -116,6 +119,24 @@ struct ContentView: View {
             Button("确定", role: .cancel) { self.errors.message = nil }
         } message: {
             Text(self.errors.message ?? "")
+        }
+        // PLAN-056 / T-078：上传巡航背景的唯一 sheet。选图→裁剪在那个容器内部换内容，
+        // 全程只有一次 present，不再有关一个开一个的竞态，也不会出现空 sheet 全黑。
+        .sheet(isPresented: $showBgFlow) {
+            CruiseBgFlowView(
+                onConfirm: { rgb in
+                    self.showBgFlow = false
+                    self.navi.uploadCruiseBackground(rgb)      // 失败由 BLE 回调弹窗
+                },
+                onFailure: { msg in
+                    self.showBgFlow = false
+                    // 必须等 sheet 收完再弹，否则根 View 的 alert 会被 sheet 吞掉。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        AppErrorCenter.shared.show(msg)
+                    }
+                },
+                onCancel: { self.showBgFlow = false }
+            )
         }
     }
 
@@ -229,47 +250,6 @@ struct ContentView: View {
         // 进页 / 认证通过时拿固件权威值（NVS 可能被串口改过，本地记忆只是过渡）
         .onAppear { navi.queryCruiseDisplay() }
         .onChange(of: ble.verified) { now in if now { navi.queryCruiseDisplay() } }
-        // PLAN-048/049：选图 → 裁剪缩放（所见即所得）→ 转码 → 经 BLE bulk(type=5) 上传。
-        // 两个 sheet 错峰：picker dismiss 后下一个 runloop 再弹 crop，避免同帧 present 冲突。
-        // PLAN-055 / T-077：选图失败弹具体原因（原来 guard let ... else { return } 静默吞掉）。
-        .sheet(isPresented: $showBgPicker) {
-            CruiseBackgroundPicker { result in
-                switch result {
-                case .success(let image):
-                    self.pendingBgImage = image
-                    self.showBgPicker = false
-                    DispatchQueue.main.async {
-                        self.showBgCrop = true
-                    }
-                case .failure(let msg):
-                    self.showBgPicker = false
-                    if !msg.isEmpty {          // 空原因 = 用户主动取消，不打扰
-                        AppErrorCenter.shared.show("选图失败：\(msg)")
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showBgCrop) {
-            if let img = pendingBgImage {
-                CruiseBackgroundCropView(
-                    source: img,
-                    onConfirm: { result in
-                        self.showBgCrop = false
-                        self.pendingBgImage = nil
-                        switch result {
-                        case .success(let rgb):
-                            self.navi.uploadCruiseBackground(rgb)
-                        case .failure(let msg):
-                            self.navi.bgUploadReply(ok: false, reason: msg)
-                        }
-                    },
-                    onCancel: {
-                        self.showBgCrop = false
-                        self.pendingBgImage = nil
-                    }
-                )
-            }
-        }
     }
 
     /// PLAN-046 巡航界面控制：背景套系（2 套）/ 布局（2 种）切换。
@@ -318,9 +298,7 @@ struct ContentView: View {
                 Text("自定义背景").font(.caption).foregroundColor(AppTheme.sub)
                 Button {
                     navi.bgUploadState = .idle
-                    self.pendingBgImage = nil
-                    self.showBgCrop = false
-                    self.showBgPicker = true
+                    self.showBgFlow = true
                 } label: {
                     HStack {
                         Image(systemName: "photo.badge.arrow.up")
@@ -348,9 +326,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         Text("上传失败：\(reason)").font(.caption2).foregroundColor(.orange)
                         Button("重试") {
-                            self.pendingBgImage = nil
-                            self.showBgCrop = false
-                            self.showBgPicker = true
+                            self.showBgFlow = true
                         }.font(.caption2).foregroundColor(AppTheme.accent)
                     }
                 }

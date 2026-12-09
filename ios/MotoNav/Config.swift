@@ -48,6 +48,15 @@ import Foundation
 //   iOS v0.7.2 搜索失败时把高德的错误代码翻译成大白话：key 和 Bundle ID 对不上（1008/1009）、key 无效、次数用完、没权限
 //   iOS v0.16.0 build23 后台省电：锁屏且链路空闲（无导航/巡航/录制/音乐显示/传图）心跳 2 秒放慢到 25 秒，
 //             持续满 3 分钟断开圆屏连接（App 可被系统挂起），回到 App 自动重连；圆屏设置里有“锁屏空闲省电”开关（默认开）。
-let APP_VERSION = "iOS v0.16.0"
+//   iOS v0.16.1 build26 修「上传巡航背景」：选完图没反应 / 裁剪框全黑。
+//             根因不是图片算法，是呈现层：① 选图和裁剪用两个 sheet 靠一个 runloop 交接，
+//             关一个的同时开另一个会撞同一帧，SwiftUI 静默丢弃第二次 present（= 选完没反应）；
+//             ② 裁剪 sheet 的 content 是「if let pendingBgImage」，图片为 nil 时弹出的空 sheet
+//             在深色模式下就是一片黑；③ 裁剪页用 GeometryReader + aspectRatio，被文字/滑杆
+//             挤压时方块会塌成 0，Image 不可见只剩深色底（= 全黑）。
+//             改为「单一 sheet + 内部换内容」的 CruiseBgFlowView，全程只 present 一次；
+//             裁剪页改成按屏宽算的固定方块；并加预览亮度兜底检测——渲染结果几乎全黑时
+//             直接显示原因（含源图尺寸和亮度），不再让用户盯着黑框。
+let APP_VERSION = "iOS v0.16.1"
 
 // 高德 key 不再写在代码里（iOS v0.7 起）：用户在 App 的「Key 设置」里填，存在手机上，见 Settings.swift
