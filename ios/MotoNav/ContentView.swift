@@ -96,6 +96,10 @@ struct ContentView: View {
                 showKeys = true
             }
         }
+        // PLAN-051 / T-073：连接认证成功（verified false→true）后自动进巡航。
+        // 挂 body 顶层——不能挂 cruiseTabContent 内，否则用户停在别的 tab 时不触发。
+        // 断连时 verified 置 false、重连再 true → 每次连上都触发（用户确认的语义）。
+        .onChange(of: ble.verified) { now in if now { self.autoEnterCruiseIfNeeded() } }
         .onOpenURL { url in                            // iOS v0.4 高德里“分享到 HYC”：hyc://share?t=分享的文字
             guard url.scheme == "hyc",
                   let t = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value
@@ -253,6 +257,8 @@ struct ContentView: View {
     private var cruiseControlCard: some View {
         CardView {
             Text("巡航界面控制").foregroundColor(AppTheme.text).bold()
+            // PLAN-051 / T-073：本地偏好，未连接圆屏也能切（不影响下面的连接态禁用区）
+            Toggle("连上圆屏自动进入巡航", isOn: $settings.autoCruiseOnConnect)
             let linked = ble.verified
             if !linked {
                 Text("连接圆屏后可切换背景与布局")
@@ -710,6 +716,14 @@ struct ContentView: View {
     }
 
     // MARK: 巡航
+    /// PLAN-051 / T-073：连接圆屏成功后自动进入巡航。由 body 顶层 onChange(verified) 调用。
+    /// 开关关 → 不动；key 缺失 → 静默跳过（自动行为不弹 key 页）；导航中/已巡航/引擎失败由 startCruise() 自身保护或静默。
+    private func autoEnterCruiseIfNeeded() {
+        guard settings.autoCruiseOnConnect else { return }
+        guard !settings.keysMissing else { return }
+        if navi.startCruise() == nil { page = 1 }   // 启动成功（或已在巡航）才切到巡航 tab
+    }
+
     private var cruiseCard: some View {
         CardView {
             HStack {

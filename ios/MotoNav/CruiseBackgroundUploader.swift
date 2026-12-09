@@ -5,7 +5,10 @@ import PhotosUI
 // PLAN-048 / T-068：用户上传巡航背景——选图 + 转码。
 // PLAN-049 / T-070：拆出 render/rgb565——裁剪预览与最终上传共用同一变换，保证所见即所得；
 //                   暗化改为按亮度自适应（修复夜景图叠固定 0.55 蒙版后全黑）。
-// 处理链：UIImage →(cover×用户缩放 + 平移) 裁成 466×466 → 按亮度暗化 → RGB565 小端。
+// T-072：修「非正方形图裁剪页预览全黑」——选图先 normalized() 抹 EXIF 方向；
+//         render 改用 cg.cropping(to:) 先裁正方形源区域 + 正矩形 (0,0,466,466) 绘制，
+//         杜绝旧实现「整图放大画进画布、矩形原点为负且越界」导致 base 画空露黑底。
+// 处理链：UIImage →(方向归一 → cover 裁正方形 → 用户缩放/平移)→ 466×466 →按亮度暗化 →RGB565 小端。
 // 输出字节序与固件 uint16_t 裸数组一致（低字节在前），板端零解码直接画。
 
 /// PHPicker 包装（iOS 14+；项目最低 iOS 15）。PHPicker 不需要相册权限。
@@ -32,12 +35,22 @@ struct CruiseBackgroundPicker: UIViewControllerRepresentable {
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
             guard let provider = results.first?.itemProvider,
-                  provider.canLoadObject(ofClass: UIImage.self) else {
+                  provider.hasItemConformingToTypeIdentifier("public.image") else {
                 completion(nil); return
             }
-            provider.loadObject(ofClass: UIImage.self) { object, _ in
-                let image = object as? UIImage
-                DispatchQueue.main.async { self.completion(image) }
+            // T-072：走 Data → UIImage → normalized() 抹掉 EXIF orientation，令 cgImage 像素与 size 对齐。
+            // 否则 render 里 cg.cropping(to:) 用的像素坐标和 image.size 不一致，正方形成立但非正方偏移。
+            provider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, _ in
+                guard let data = data, let img = UIImage(data: data) else {
+                    DispatchQueue.main.async { self.completion(nil) }
+                    return
+                }
+                let fixed = CruiseBackgroundUploader.normalized(img)
+                guard fixed.cgImage != nil else {
+                    DispatchQueue.main.async { self.completion(nil) }
+                    return
+                }
+                DispatchQueue.main.async { self.completion(fixed) }
             }
         }
     }
@@ -49,35 +62,63 @@ enum CruiseBackgroundUploader {
     static let targetLuma: CGFloat = 45
     static let maxDarkAlpha: CGFloat = 0.8   // 单张图最多压到 20% 亮度，防极端亮图
 
-    /// 变换单一真源：cover 基础缩放 × 用户 scale，平移 offset，裁到 side×side，按需暗化。
+    /// 抹掉 EXIF 方向并把像素尺寸与 size 对齐，后续 cropping 的数学才干净。
+    /// 参考 CircleBase/BackgroundImage.swift 的同名函数：draw(in:) 会应用方向，
+    /// 重绘得到的 cgImage 就是 up 向、宽高与 size 一致。
+    static func normalized(_ image: UIImage) -> UIImage {
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: image.size, format: fmt).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    /// 变换单一真源：cover 裁正方形源区域 × 用户 scale，平移 offset，output 到 side×side，按需暗化。
     /// 预览显示它的结果；确认上传时对同一组 scale/offset 再调它 → rgb565，保证所见即所得。
     /// - scale: 用户缩放倍率，>=1（1=刚好 cover 满屏）
     /// - offset: 平移量，单位是「466 输出坐标系」的像素；内部 clamp 防止露出黑边
     ///
-    /// 暗化策略（T-070 修复夜景全黑）：不再固定叠 0.55 蒙版——夜景/暗图本身亮度就低，
-    /// 再乘 0.45 会压到 ~15，OLED 上等同全黑。改为先量底图平均亮度，只把亮图压到
-    /// targetLuma，暗图（avg<=target）几乎不压，保证白字可读又保留画面细节。
+    /// T-072 核心修复：旧实现把放大后的整图用「原点为负、尺寸远超画布」的矩形画进画布，
+    /// 靠上下文隐式裁剪；只有正方形时矩形恰好=(0,0,s,s)，非正方必然越界→base 画空→黑。
+    /// 新实现先 cg.cropping(to:) 从源图裁出正方形区域，再以正矩形 (0,0,s,s) 绘制，永不越界。
+    ///
+    /// 暗化策略（T-070 修复夜景全黑）：先量底图平均亮度，只把亮图压到 targetLuma，
+    /// 暗图（avg<=target）几乎不压，保证白字可读又保留画面细节。
     static func render(_ image: UIImage, scale: CGFloat = 1, offset: CGSize = .zero,
                        side: Int = 466) -> UIImage? {
-        let w = image.size.width, h = image.size.height
-        guard w > 0, h > 0 else { return nil }
+        guard let cg = image.cgImage else { return nil }
+        let iw = CGFloat(cg.width), ih = CGFloat(cg.height)   // 源图像素（已 normalized，方向 up）
+        guard iw > 0, ih > 0 else { return nil }
         let s = CGFloat(side)
-        // cover：取较大缩放比，让短边也盖满（与板端素材 cover466 一致）
-        let cover = max(s / w, s / h)
-        let total = cover * max(1, scale)
-        let dw = w * total, dh = h * total
-        // clamp 平移：缩放后每边最多能挪 (绘制尺寸 - 画布)/2，避免边缘露黑
-        let maxX = max(0, (dw - s) / 2), maxY = max(0, (dh - s) / 2)
-        let ox = min(maxX, max(-maxX, offset.width))
-        let oy = min(maxY, max(-maxY, offset.height))
+
+        // 输出坐标 ← 源像素 的缩放：cover 取较大比让短边盖满，再乘用户 scale。
+        let st = max(s / iw, s / ih) * max(1, scale)
+        guard st > 0 else { return nil }
+        let cropSidePx = s / st   // 视口对应的源像素边长（正方形）
+
+        // offset 单位是「466 输出坐标系」位移，除以 st 换算回源像素位移。
+        // 符号：offset.width>0（视图向右拖）→ 裁框中心向左移 → 取图偏左，与旧实现 ox>0 一致。
+        var cx = iw / 2 - offset.width / st
+        var cy = ih / 2 - offset.height / st
+        // clamp 裁框中心：保证正方形裁区完全落在源图内，不露黑边、cropping 不失败
+        let half = cropSidePx / 2
+        let minCX = min(iw / 2, half), maxCX = max(iw / 2, iw - half)
+        let minCY = min(ih / 2, half), maxCY = max(ih / 2, ih - half)
+        cx = min(maxCX, max(minCX, cx))
+        cy = min(maxCY, max(minCY, cy))
+        let srcRect = CGRect(x: cx - half, y: cy - half, width: cropSidePx, height: cropSidePx)
+        guard cropSidePx >= 1,
+              srcRect.minX >= -0.5, srcRect.minY >= -0.5,
+              srcRect.maxX <= iw + 0.5, srcRect.maxY <= ih + 0.5,
+              let cropped = cg.cropping(to: srcRect) else { return nil }
+
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
 
-        // ① 裁切后的底图（不带蒙版）
-        let base = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { ctx in
-            image.draw(in: CGRect(x: (s - dw) / 2 + ox, y: (s - dh) / 2 + oy,
-                                  width: dw, height: dh))
+        // ① 正方形源区域 → 正矩形 (0,0,s,s) 绘制，永不越界（T-072 核心修复）
+        let base = UIGraphicsImageRenderer(size: CGSize(width: s, height: s), format: format).image { _ in
+            UIImage(cgImage: cropped).draw(in: CGRect(x: 0, y: 0, width: s, height: s))
         }
         // ② 量底图平均亮度 → 动态蒙版 alpha（暗图不压，亮图压到目标）
         let avg = averageLuma(base)

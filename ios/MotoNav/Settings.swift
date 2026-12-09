@@ -187,6 +187,11 @@ final class Settings: ObservableObject {
     @Published var idleLinkSave: Bool = UserDefaults.standard.object(forKey: "ble_idle_save") as? Bool ?? true {
         didSet { ud.set(idleLinkSave, forKey: "ble_idle_save") }
     }
+    /// PLAN-051 / T-073：连接圆屏成功后自动开始巡航并切到巡航页（默认开）。
+    /// 用 object(forKey:) as? Bool ?? true 而非 bool(forKey:)——后者 key 不存在时返回 false，与「默认开」冲突。
+    @Published var autoCruiseOnConnect: Bool = UserDefaults.standard.object(forKey: "auto_cruise_on_connect") as? Bool ?? true {
+        didSet { ud.set(autoCruiseOnConnect, forKey: "auto_cruise_on_connect") }
+    }
     @Published var progressRing = UserDefaults.standard.object(forKey: "trip_prog") as? Bool ?? true {
         didSet { ud.set(progressRing,forKey:"trip_prog"); BleLink.shared.send(progressRing ? "#M1" : "#M0") }
     }

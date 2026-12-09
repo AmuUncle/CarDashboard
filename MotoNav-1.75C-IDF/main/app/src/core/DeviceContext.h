@@ -157,8 +157,6 @@ char cruiseWarnTxt[64] = {0};            // 前方设施预警，"#CW,<utf8>"
 bool cruiseRoadScrolling = false;
 int cruiseRoadOffset = 0;
 uint32_t cruiseRoadHoldUntil = 0, cruiseRoadScrollAt = 0;
-// PLAN-040 运行期数据源：初值取编译宏（1=DEMO），巡航页短按 BOOT 翻转。
-bool cruiseDemoOn = (CRUISE_DEMO != 0);
 IdlePowerOffTimer idlePowerOffTimer = {0, false};
 IdlePowerSupply idlePowerSupply = {0, false, false};
 volatile bool powerOffPending = false;

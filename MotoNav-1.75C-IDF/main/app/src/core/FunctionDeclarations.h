@@ -87,9 +87,6 @@ void dialStyleSet(int id);
 void dialCycle();
 void dialDogRelease();
 void drawPairScreen();
-// PLAN-040 巡航页运行期数据源切换（实现放 NavigationPage.h，调用点在 DeviceControlRuntime.h）
-bool cruiseDemoShortPressArmed();
-void cruiseDemoToggle();
 // PLAN-041 巡航路名跑马灯：新 #CN 复位，主循环 100ms 推进
 void cruiseRoadResetScroll();
 void cruiseRoadTick();

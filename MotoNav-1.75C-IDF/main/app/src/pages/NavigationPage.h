@@ -26,30 +26,8 @@ void animateRing() {
   navDirty = true;
 }
 
-// PLAN-037/040 DEMO 模拟数据源：用 millis() 生成巡航数据。
-// PLAN-040 起两种宏值都参与编译，由 cruiseDemoOn 运行期决定是否套用；
-// 每帧先存真实全局量、画完还原，BLE 收到的真实值不会被 DEMO 覆盖。
-struct CruiseDemoSnapshot {
-  int speed, camLimit, camDist, distM, durS;
-  bool hasCam;
-  char road[CRUISE_ROAD_MAX], warn[64];
-};
-static uint32_t cruiseDemoStart = 0;
 // T-047：预警/路名共用胶囊，绘制层记录当前显示源；源切换时复位滚动，避免沿用上一条的 offset/loopW。
 static bool cruiseShownWarn = false;
-
-static void cruiseDemoSaveLive(CruiseDemoSnapshot &s) {
-  s.speed = speedKmh; s.hasCam = hasCam; s.camLimit = camLimit; s.camDist = camDist;
-  s.distM = cruiseDistM; s.durS = cruiseDurS;
-  memcpy(s.road, cruiseRoadTxt, sizeof(s.road));
-  memcpy(s.warn, cruiseWarnTxt, sizeof(s.warn));
-}
-static void cruiseDemoRestoreLive(const CruiseDemoSnapshot &s) {
-  speedKmh = s.speed; hasCam = s.hasCam; camLimit = s.camLimit; camDist = s.camDist;
-  cruiseDistM = s.distM; cruiseDurS = s.durS;
-  memcpy(cruiseRoadTxt, s.road, sizeof(cruiseRoadTxt));
-  memcpy(cruiseWarnTxt, s.warn, sizeof(cruiseWarnTxt));
-}
 
 // PLAN-041：新路名到达后从头显示并停留；滚动状态由绘制层按实际像素宽决定。
 void cruiseRoadResetScroll() {
@@ -65,52 +43,6 @@ void cruiseRoadTick() {
   cruiseRoadScrollAt = now;
   cruiseRoadOffset += 2;                                  // 20px/s
   navDirty = true;
-}
-
-void applyCruiseDemo() {
-  const uint32_t now = millis();
-  if (cruiseDemoStart == 0) cruiseDemoStart = now;
-  const int sec = (int)((now - cruiseDemoStart) / 1000);
-
-  speedKmh = (int)((now - cruiseDemoStart) / 100) % 180;
-
-  // 限速牌：固定 80，距离 900→0 每 30s 循环
-  hasCam = true;
-  camLimit = 80;
-  camDist = 900 - (sec % 30) * 30;
-
-  snprintf(cruiseWarnTxt, sizeof(cruiseWarnTxt), "%s", "前方急弯前方急弯前方急弯200米");
-  if (speedKmh > camLimit)
-  {
-    cruiseWarnTxt[0] = 0;
-  }
-
-  // 道路名：每 10s 轮换（PLAN-041：换名时复位跑马灯）
-  static const char *roads[] = {"深南大道深南大道深南大道深南大道", "人民路", "建设路"};
-  static int lastDemoRoad = -1;
-  const int roadIdx = (sec / 10) % 3;
-  if (roadIdx != lastDemoRoad) { lastDemoRoad = roadIdx; cruiseRoadResetScroll(); }
-  snprintf(cruiseRoadTxt, sizeof(cruiseRoadTxt), "%s", roads[roadIdx]);
-
-  // 巡航里程 / 时长：按运行时长累加
-  cruiseDurS = sec;
-  cruiseDistM = sec * 18;
-}
-
-// PLAN-040：只有正显示巡航仪表、且未被配对/来电/特效/滑屏/休眠接管时，短按才切数据源。
-bool cruiseDemoShortPressArmed() {
-  return inNav && cruiseOn && page == 0 &&
-         !pairOn && !callOn && !fxOn && !sliding && !deviceControls.asleep;
-}
-void cruiseDemoToggle() {
-  cruiseDemoOn = !cruiseDemoOn;
-  cruiseDemoStart = 0;                       // 切回 DEMO 时从第 0 秒重新播
-  staleShown = false;                        // 清掉真实模式可能留下的“数据中断”标记
-  cruiseRoadResetScroll();                   // PLAN-041：切模式后路名从头显示
-  navDirty = true;                           // 立即重画巡航页
-  controlFeedbackUntil = millis() + 1000;
-  cruiseModeFeedback = true;
-  LOGI("Cruise source: %s", cruiseDemoOn ? "DEMO" : "REAL");
 }
 
 // PLAN-042 共用：在指定胶囊内画一行文本（固定 0.72 字号，超宽则胶囊内跑马灯）。
@@ -250,11 +182,8 @@ static void drawCruiseLayout1(bool over) {
 
 // PLAN-034 巡航精简仪表 + PLAN-035 背景图：只显示锁屏后稳定可得的信息，不进地图渲染路径。
 // 背景为整幅 RGB565 实拍夜景（车身/车道已含在图中），叠加层只保留数据；不再画几何车模/车道/弧光带。
-// PLAN-042：公共帧头（DEMO 快照/背景/状态栏）之后按 cruiseLayout 分流到两个布局。
+// PLAN-052：全真数据——公共帧头（背景/状态栏）之后按 cruiseLayout 分流到两个布局。
 void drawCruiseDashboard() {
-  CruiseDemoSnapshot live;
-  const bool demo = cruiseDemoOn;
-  if (demo) { cruiseDemoSaveLive(live); applyCruiseDemo(); }  // 临时覆盖，画完还原
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
   // PLAN-045：背景走多套索引层。第0套静态；第1套4帧动图，帧索引按 millis() 与
   // 33ms 置脏解耦（3fps 换帧），无局部擦除、无副作用。
@@ -276,7 +205,6 @@ void drawCruiseDashboard() {
   else                   drawCruiseLayout1(over);
 
   needFlush = true;
-  if (demo) cruiseDemoRestoreLive(live);              // 真实数据始终保留给 BLE 链路
 }
 
 // 按当前全部状态画一整帧导航画面

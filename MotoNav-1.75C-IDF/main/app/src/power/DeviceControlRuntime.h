@@ -1,7 +1,6 @@
 #pragma once
 #include "../../TouchLockBadge.h"
 uint32_t controlFeedbackUntil=0;
-bool cruiseModeFeedback=false;   // PLAN-040：1 秒提示条显示 DEMO/REAL，而不是触摸锁定
 // Only the main loop touches panel/state; BLE callbacks continue queueing while asleep.
 void controlCancelGestures() {
   dragAbort(); sliding=false; dragging=false;
@@ -29,17 +28,11 @@ bool controlTouchGate(bool down,uint32_t now) {
 }
 
 void controlBootTick() {
-  if(controlFeedbackUntil && int32_t(controlFeedbackUntil-millis())<=0) {controlFeedbackUntil=0;cruiseModeFeedback=false;controlWakeFrame=true;}
-  // PLAN-040：只有巡航页短按才截获为数据源切换；其余页面/状态保持原夜景模式行为。
-  const bool demoShort = cruiseDemoShortPressArmed();
-  const int event=deviceControls.bootPoll(digitalRead(0)==LOW,millis(),demoShort);
+  if(controlFeedbackUntil && int32_t(controlFeedbackUntil-millis())<=0) {controlFeedbackUntil=0;controlWakeFrame=true;}
+  const int event=deviceControls.bootPoll(digitalRead(0)==LOW,millis());
   if(event)idlePowerOffReset(&idlePowerOffTimer,millis());
-  if(event==1) {
-    if(demoShort) { cruiseModeFeedback=true; cruiseDemoToggle(); }
-    else cruiseModeFeedback=false;
-  }
-  if(event==2){cruiseModeFeedback=false;controlCancelGestures();controlWakeFrame=true;controlFeedbackUntil=millis()+1000;}
-  if(event==3){cruiseModeFeedback=false;controlWake();}
+  if(event==2){controlCancelGestures();controlWakeFrame=true;controlFeedbackUntil=millis()+1000;}
+  if(event==3){controlWake();}
 }
 void controlSleep() {
   dialDogRelease();
@@ -146,8 +139,7 @@ void controlDrawLock() {
   needFlush=true;
   if(feedback) {
     gfx->fillRoundRect(CX-100,46,200,28,6,C_BLACK);
-    if(cruiseModeFeedback) printCentered(cruiseDemoOn?"DEMO MODE":"REAL MODE",CX,52,2,C_YELLOW);
-    else printCentered(deviceControls.locked?"TOUCH LOCKED":"TOUCH UNLOCKED",CX,52,2,C_YELLOW);
+    printCentered(deviceControls.locked?"TOUCH LOCKED":"TOUCH UNLOCKED",CX,52,2,C_YELLOW);
     needFlush=true;
   }
 }

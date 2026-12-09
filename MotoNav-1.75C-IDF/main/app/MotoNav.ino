@@ -257,11 +257,7 @@ void setup() {
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
   LOGI("MotoNav ready, firmware %s", FW_VERSION);
-#if CRUISE_DEMO
-  // PLAN-037：DEMO 绕过 BLE，开机直接进巡航仪表（不连手机也能看效果）
-  inNav = true; cruiseOn = true; navDir = "S"; page = 0;
-  navDirty = true;
-#endif
+  // PLAN-052：开机停首页，连上手机后由 App 决定是否进巡航（不再有固件 DEMO 自启）。
 }
 
 #include "src/power/Shutdown.h"
@@ -376,7 +372,7 @@ void loop() {
   if (mapNow != wasMap) { wasMap = mapNow; navDirty = true; }   // 进出地图模式时整帧重画
   if (mapNow) navDirty = true;
 
-  // T-057：巡航页统一 33ms 置脏（约 30fps），真实/DEMO 都生效，取代原 DEMO 专用 100ms。
+  // T-057：巡航页统一 33ms 置脏（约 30fps），全真数据下保持这一频率。
   // 40MHz QSPI 整屏推屏约 22ms，33ms 是留有余量的可行周期；改 80MHz 后可再加密。
   static uint32_t cruiseRefreshAt = 0;
   if (cruiseOn && inNav && page == 0 && !deviceControls.asleep &&
@@ -384,7 +380,7 @@ void loop() {
     cruiseRefreshAt = millis();
     navDirty = true;
   }
-  // PLAN-041：路名超宽时按 100ms 推进跑马灯（真实/DEMO 都生效，函数内部自行判断）
+  // PLAN-041：路名超宽时按 100ms 推进跑马灯（函数内部自行判断）
   cruiseRoadTick();
 
   // 4. 需要时重画导航画面
@@ -446,8 +442,8 @@ void loop() {
   }
 
   // 5. 导航中长时间收不到任何消息 → 数据中断提示
-  // PLAN-040：DEMO 巡航无 BLE 心跳，运行期屏蔽；切到真实后立即恢复该检测。
-  if (!(cruiseOn && cruiseDemoOn) && inNav && conn && !fxOn && !callOn && !pairOn && page == 0 && !sliding && !staleShown && millis() - lastRxMs > STALE_MS) {
+  // PLAN-052：全真数据——巡航同样依赖 BLE 心跳，超时无条件提示数据中断。
+  if (inNav && conn && !fxOn && !callOn && !pairOn && page == 0 && !sliding && !staleShown && millis() - lastRxMs > STALE_MS) {
     staleShown = true;
     drawStaleOverlay();
   }
