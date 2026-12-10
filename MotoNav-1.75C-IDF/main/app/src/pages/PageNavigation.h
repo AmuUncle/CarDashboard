@@ -573,6 +573,7 @@ void dragAbort() {
 
 // 将触摸点换算到画布坐标，按钮使用较大的点按范围。
 void gInstrumentTap(int x,int y) {
+  antiBurnTouchCompensate(x,y);
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
   if(y<360||y>414)return;
   if(x<CX)gScaleIndex=(gScaleIndex+1)%3;else gOutput.clear();
@@ -580,6 +581,7 @@ void gInstrumentTap(int x,int y) {
 }
 
 int musicButtonAt(int x, int y) {
+  antiBurnTouchCompensate(x,y);
   float dx = x - CX, dy = y - CX;
   touchVectorToCanvas(dx, dy);
   x = lroundf(CX + dx); y = lroundf(CX + dy);

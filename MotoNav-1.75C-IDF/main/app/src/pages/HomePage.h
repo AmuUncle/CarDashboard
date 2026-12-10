@@ -134,6 +134,208 @@ unsigned long pageAt = 0;
 void drawPageDots() { FixedPageLayout::drawPageDots(page, wxDetail, inNav); }
 
 // ===== 表盘样式切换：状态保存、循环（设置页已移除，入口=主页点按 + BLE #DIAL）=====
+bool dialPickerActive = false;
+bool dialPickerFullFlushPending = true;
+int dialPickerPreviewStyle = DIAL_CLASSIC;
+void dialDogRelease();
+static const int DIAL_PICKER_THUMB_SIZE = 260;
+uint16_t *dialPickerThumbs[2] = {nullptr, nullptr};
+int dialPickerThumbStyles[2] = {-1, -1};
+uint8_t dialPickerCurrentThumb = 0, dialPickerTargetThumb = 1;
+int dialPickerTargetStyle = DIAL_CLASSIC;
+bool dialPickerAnimating = false;
+int8_t dialPickerAnimSign = 0;
+uint32_t dialPickerAnimAt = 0, dialPickerAnimDrawAt = 0;
+
+const char *dialStyleName(int id) {
+  static const char *names[DIAL_COUNT] = {
+    "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal", "Gradient", "Lucky Dog"
+  };
+  return (id >= 0 && id < DIAL_COUNT) ? names[id] : "Watch Face";
+}
+
+void drawDialMini(int id, int cx, int cy, float r) {
+  gfx->fillCircle(cx, cy, r, C_BLACK);
+  switch (id) {
+    case DIAL_CLASSIC: DialClassic::mini(cx, cy, r); break;
+    case DIAL_DIGITAL: DialDigital::mini(cx, cy, r); break;
+    case DIAL_SPORT: DialSport::mini(cx, cy, r); break;
+    case DIAL_SPEED: DialSpeed::mini(cx, cy, r); break;
+    case DIAL_ROMAN: DialRoman::mini(cx, cy, r); break;
+    case DIAL_ARABIC: DialArabic::mini(cx, cy, r); break;
+    case DIAL_BLACK: DialBlack::mini(cx, cy, r); break;
+    case DIAL_MINIMAL: DialMinimal::mini(cx, cy, r); break;
+    case DIAL_GRADIENT_SPEED:
+      gfx->drawCircle(cx, cy, r, 0x2187);
+      DialCommon::miniArc(cx, cy, r - 3, 135, 405, 0x0842);
+      DialCommon::miniArc(cx, cy, r - 3, 135, 300, DialGradientSpeed::SPEED_BLUE);
+      printCentered("75", cx, cy - 4, 1, C_WHITE);
+      printCentered("KMH", cx, cy + 9, 1, C_GREY);
+      break;
+    case DIAL_DOG:
+      gfx->drawCircle(cx, cy, r, 0xFEA0);
+      gfx->fillCircle(cx - r * .28f, cy - r * .18f, r * .13f, 0xFEA0);
+      gfx->fillCircle(cx + r * .28f, cy - r * .18f, r * .13f, 0xFEA0);
+      gfx->fillCircle(cx - r * .22f, cy - r * .03f, r * .055f, C_BLACK);
+      gfx->fillCircle(cx + r * .22f, cy - r * .03f, r * .055f, C_BLACK);
+      gfx->fillCircle(cx, cy + r * .18f, r * .22f, 0xFBE0);
+      gfx->fillCircle(cx, cy + r * .10f, r * .055f, C_BLACK);
+      printCentered("DOG", cx, cy + r * .55f, 1, 0xFEA0);
+      break;
+    default: DialClassic::mini(cx, cy, r); break;
+  }
+}
+
+bool dialPickerCapture(int id, uint16_t *thumb) {
+  if (!thumb) return false;
+  const uint32_t now = millis();
+  homeClock.format(now, homeClockTime, homeClockDate);
+  HomeClock::Reading reading;
+  const bool valid = homeClock.read(now, reading);
+  const int hour = valid ? reading.hour : 12;
+  const int minute = valid ? reading.minute : 0;
+  const float second = valid ? reading.second + reading.millisecond / 1000.f : 0.f;
+  gfx->fillScreen(C_BLACK);
+  switch (id) {
+    case DIAL_DIGITAL: DialDigital::draw(valid, hour, minute, second); break;
+    case DIAL_SPORT: DialSport::draw(valid, hour, minute, second); break;
+    case DIAL_SPEED: DialSpeed::draw(valid, hour, minute, second); break;
+    case DIAL_GRADIENT_SPEED: DialGradientSpeed::draw(); break;
+    case DIAL_ROMAN: DialRoman::draw(valid, hour, minute, second); break;
+    case DIAL_ARABIC: DialArabic::draw(valid, hour, minute, second); break;
+    case DIAL_BLACK: DialBlack::draw(valid, hour, minute, second); break;
+    case DIAL_MINIMAL: DialMinimal::draw(valid, hour, minute, second); break;
+    case DIAL_DOG:
+      if (DogAnim::ensureBuffers() && DialDog::draw(now)) break;
+      DialDog::drawUnavailable();
+      break;
+    default: DialClassic::draw(valid, hour, minute, second); break;
+  }
+  const uint16_t *frame = gfx->getFramebuffer();
+  if (!frame) {
+    if (id == DIAL_DOG) dialDogRelease();
+    return false;
+  }
+  for (int y = 0; y < DIAL_PICKER_THUMB_SIZE; ++y) {
+    const int sy = y * LCD_HEIGHT / DIAL_PICKER_THUMB_SIZE;
+    const int sy1 = min(sy + 1, LCD_HEIGHT - 1);
+    for (int x = 0; x < DIAL_PICKER_THUMB_SIZE; ++x) {
+      const int dx2 = 2 * x - (DIAL_PICKER_THUMB_SIZE - 1);
+      const int dy2 = 2 * y - (DIAL_PICKER_THUMB_SIZE - 1);
+      if (dx2 * dx2 + dy2 * dy2 > (DIAL_PICKER_THUMB_SIZE - 1) * (DIAL_PICKER_THUMB_SIZE - 1)) {
+        thumb[y * DIAL_PICKER_THUMB_SIZE + x] = C_BLACK;
+        continue;
+      }
+      const int sx = x * LCD_WIDTH / DIAL_PICKER_THUMB_SIZE;
+      const int sx1 = min(sx + 1, LCD_WIDTH - 1);
+      const uint16_t a = frame[sy * LCD_WIDTH + sx], b = frame[sy * LCD_WIDTH + sx1];
+      const uint16_t c = frame[sy1 * LCD_WIDTH + sx], d = frame[sy1 * LCD_WIDTH + sx1];
+      const uint16_t avg = (uint16_t)(((((a >> 11) & 31) + ((b >> 11) & 31) + ((c >> 11) & 31) + ((d >> 11) & 31)) >> 2) << 11 |
+                                      ((((a >> 5) & 63) + ((b >> 5) & 63) + ((c >> 5) & 63) + ((d >> 5) & 63)) >> 2) << 5 |
+                                      (((a & 31) + (b & 31) + (c & 31) + (d & 31)) >> 2));
+      thumb[y * DIAL_PICKER_THUMB_SIZE + x] = avg;
+    }
+  }
+  if (id == DIAL_DOG) dialDogRelease();
+  dialPickerThumbStyles[thumb == dialPickerThumbs[0] ? 0 : 1] = id;
+  return true;
+}
+
+void dialPickerReleaseThumbs() {
+  for (int i = 0; i < 2; ++i) {
+    if (dialPickerThumbs[i]) free(dialPickerThumbs[i]);
+    dialPickerThumbs[i] = nullptr;
+    dialPickerThumbStyles[i] = -1;
+  }
+  dialPickerAnimating = false;
+}
+
+void dialPickerEnsureThumbs() {
+  const size_t bytes = (size_t)DIAL_PICKER_THUMB_SIZE * DIAL_PICKER_THUMB_SIZE * sizeof(uint16_t);
+  for (int i = 0; i < 2; ++i) {
+    if (!dialPickerThumbs[i]) dialPickerThumbs[i] = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+  }
+  if (!dialPickerThumbs[0] || !dialPickerThumbs[1]) dialPickerReleaseThumbs();
+}
+
+void drawDialPicker() {
+  if (!dialPickerActive || deviceControls.asleep) return;
+  gfx->fillScreen(C_BLACK);
+  cnTextVisualCenter(cn24, "选择表盘", CX, 42, 0xAD55, 0.9f);
+  const int cardY = 218;
+  auto drawCard = [&](int style, int thumbIndex, int offset) {
+    const int cx = CX + offset;
+    const int left = cx - DIAL_PICKER_THUMB_SIZE / 2;
+    const int top = cardY - DIAL_PICKER_THUMB_SIZE / 2;
+    if (dialPickerThumbs[thumbIndex] && dialPickerThumbStyles[thumbIndex] == style)
+      gfx->draw16bitRGBBitmap(left, top, dialPickerThumbs[thumbIndex], DIAL_PICKER_THUMB_SIZE, DIAL_PICKER_THUMB_SIZE);
+    else
+      drawDialMini(style, cx, cardY, DIAL_PICKER_THUMB_SIZE * .47f);
+    gfx->drawCircle(cx, cardY, DIAL_PICKER_THUMB_SIZE / 2 + 3, 0x39C7);
+    printCentered(dialStyleName(style), cx, 365, 3, C_WHITE);
+  };
+  if (dialPickerAnimating) {
+    const uint32_t elapsed = millis() - dialPickerAnimAt;
+    const float t = fminf(1.f, elapsed / 220.f);
+    const float eased = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
+    const int travel = (int)(eased * 230.f);
+    drawCard(dialPickerPreviewStyle, dialPickerCurrentThumb, dialPickerAnimSign * travel);
+    drawCard(dialPickerTargetStyle, dialPickerTargetThumb, -dialPickerAnimSign * (230 - travel));
+  } else {
+    drawCard(dialPickerPreviewStyle, dialPickerCurrentThumb, 0);
+  }
+  for (int i = 0; i < DIAL_COUNT; ++i) {
+    const int x = CX + (2 * i - (DIAL_COUNT - 1)) * 6;
+    if (i == dialPickerPreviewStyle) gfx->fillCircle(x, 412, 3, C_CYAN);
+    else gfx->fillCircle(x, 412, 2, 0x39C7);
+  }
+  needFlush = true;
+  frameIsMap = false;
+}
+
+void dialPickerOpen() {
+  if (dialPickerActive || page != 0 || inNav || !onWaitScreen) return;
+  dialPickerActive = true;
+  dialPickerFullFlushPending = true;
+  dialPickerPreviewStyle = dialStyle;
+  dialPickerCurrentThumb = 0;
+  dialPickerTargetThumb = 1;
+  dialPickerTargetStyle = dialStyle;
+  dialPickerEnsureThumbs();
+  if (dialPickerThumbs[0]) dialPickerCapture(dialStyle, dialPickerThumbs[0]);
+  drawDialPicker();
+}
+
+void dialPickerStep(int direction) {
+  if (!dialPickerActive || !direction) return;
+  if (dialPickerAnimating) {
+    dialPickerPreviewStyle = dialPickerTargetStyle;
+    dialPickerCurrentThumb = dialPickerTargetThumb;
+    dialPickerAnimating = false;
+  }
+  dialPickerTargetStyle = (dialPickerPreviewStyle + direction + DIAL_COUNT) % DIAL_COUNT;
+  dialPickerTargetThumb = 1 - dialPickerCurrentThumb;
+  if (dialPickerThumbs[dialPickerTargetThumb]) dialPickerCapture(dialPickerTargetStyle, dialPickerThumbs[dialPickerTargetThumb]);
+  dialPickerAnimSign = direction > 0 ? -1 : 1;
+  dialPickerAnimating = true;
+  dialPickerAnimAt = dialPickerAnimDrawAt = millis();
+  drawDialPicker();
+}
+
+void dialPickerTick() {
+  if (!dialPickerActive || !dialPickerAnimating) return;
+  const uint32_t now = millis();
+  if (uint32_t(now - dialPickerAnimAt) >= 220) {
+    dialPickerPreviewStyle = dialPickerTargetStyle;
+    dialPickerCurrentThumb = dialPickerTargetThumb;
+    dialPickerAnimating = false;
+    drawDialPicker();
+  } else if (uint32_t(now - dialPickerAnimDrawAt) >= 28) {
+    dialPickerAnimDrawAt = now;
+    drawDialPicker();
+  }
+}
+
 void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
 void dialDogRelease() { DogAnim::releaseBuffers(); }
 void dialStyleSave() {
@@ -142,6 +344,8 @@ void dialStyleSave() {
 }
 void dialStyleSet(int id) {
   if (id < 0 || id >= DIAL_COUNT) return;
+  dialPickerReleaseThumbs();
+  dialPickerActive = false;
   if (dialStyle == DIAL_DOG && id != DIAL_DOG) dialDogRelease();
   if (dialStyle != DIAL_DOG && id == DIAL_DOG) DialDog::enter(millis());
   dialStyle = id;
@@ -149,8 +353,20 @@ void dialStyleSet(int id) {
   if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
 }
 void dialCycle() { dialStyleSet((dialStyle + 1) % DIAL_COUNT); }
+void dialPickerClose(bool apply) {
+  if (dialPickerAnimating) {
+    dialPickerPreviewStyle = dialPickerTargetStyle;
+    dialPickerCurrentThumb = dialPickerTargetThumb;
+  }
+  const int selected = dialPickerPreviewStyle;
+  dialPickerActive = false;
+  dialPickerReleaseThumbs();
+  if (apply) dialStyleSet(selected);
+  else drawHomeClock(true);
+}
 
 void drawHomeClock(bool force=false) {
+  if (dialPickerActive) return;
   if(deviceControls.asleep) { if (dialStyle == DIAL_DOG) dialDogRelease(); return; }
   if (dialStyle == DIAL_DOG && (!onWaitScreen || sliding || page != 0 || inNav)) dialDogRelease();
   if(!onWaitScreen||sliding||page!=0||inNav)return;
@@ -217,6 +433,7 @@ void drawHomeClock(bool force=false) {
 
 void drawWaiting(int st) {
   waitSt = st;
+  if (dialPickerActive) { drawDialPicker(); return; }
   if (dialStyle == DIAL_DOG && (page != 0 || inNav)) dialDogRelease();
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画

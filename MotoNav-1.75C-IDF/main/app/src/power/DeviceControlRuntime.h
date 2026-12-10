@@ -70,7 +70,11 @@ void controlApplyTheme() {
 }
 void controlFadeTick() {
   if(deviceControls.asleep || controlWakeFrame || millis()-controlFadeAt<100)return;
-  const int next=DeviceControls::fadeStep(controlBrightness,deviceControls.targetBrightness());
+  int target=deviceControls.targetBrightness();
+  // Navigation and cruise are long-running screens; cap bright themes gently while
+  // preserving a lower user/tunnel dim setting.
+  if((inNav || cruiseOn) && target>160)target=160;
+  const int next=DeviceControls::fadeStep(controlBrightness,target);
   if(next==controlBrightness)return;
   if(flushDone)xSemaphoreTake(flushDone,portMAX_DELAY);
   panel->setBrightness(next);controlBrightness=next;controlFadeAt=millis();

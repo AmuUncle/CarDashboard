@@ -41,11 +41,14 @@ void musicTap(int x, int y);
 void gInstrumentTap(int x,int y);
 void dragEnd();
 void dragAbort();
+void touchVectorToCanvas(float &dx, float &dy);
 
 // 读触摸：按下 → 报坐标；来电时按住够久 → 接听；拖动 → 跟手换页（v5.5）
 // 手指离开超过 0.15 秒才算松开（防止读数偶尔丢一下）
 void touchPoll() {
   static unsigned long lastPoll = 0;
+  static bool pickerOpenedThisTouch = false;
+  static bool pickerSwipeHandled = false;
   unsigned long now = millis();
   if (!touchOK) return;
   if (!touchIrq && !touchDown && !callOn && !deviceControls.touchBlocked) return;
@@ -59,6 +62,8 @@ void touchPoll() {
   if (n > 0) {
     if (!touchDown) {
       touchDown = true;
+      pickerOpenedThisTouch = false;
+      pickerSwipeHandled = false;
       touchHoldAt = now;
       touchX0 = touchX1 = x[0]; touchY0 = touchY1 = y[0];
       dragTouchBegin();
@@ -68,7 +73,23 @@ void touchPoll() {
     }
     touchX1 = x[0]; touchY1 = y[0];
     touchLastSeen = now;
-    if (callOn || pairOn || touchEat || fxOn) dragAbort();
+    if (!dialPickerActive && page == 0 && !inNav && !callOn && !pairOn && !touchEat && !fxOn &&
+        !sliding && uint32_t(now - touchHoldAt) >= 650 &&
+        abs(touchX1 - touchX0) < 12 && abs(touchY1 - touchY0) < 12) {
+      dialPickerOpen();
+      pickerOpenedThisTouch = dialPickerActive;
+      if (pickerOpenedThisTouch) dragAbort();
+    }
+    if (dialPickerActive) {
+      if (!pickerOpenedThisTouch && !pickerSwipeHandled) {
+        float dx = touchX1 - touchX0, dy = touchY1 - touchY0;
+        touchVectorToCanvas(dx, dy);
+        if (fabsf(dx) >= 44 && fabsf(dx) > fabsf(dy)) {
+          dialPickerStep(dx < 0 ? 1 : -1);
+          pickerSwipeHandled = true;
+        }
+      }
+    } else if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
   } else if (touchDown && now - touchLastSeen > 80) {
     // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
@@ -78,16 +99,21 @@ void touchPoll() {
          (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;
     touchHoldAt = 0;
-    if (callOn || pairOn || touchEat || fxOn) dragAbort();
+    if (dialPickerActive) {
+      if (!pickerOpenedThisTouch && !pickerSwipeHandled &&
+          abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) {
+        dialPickerClose(true);
+      }
+      dragAbort();
+    } else if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else {
       if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) musicTap(touchX0, touchY0);
       if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
-      // 首页轻点循环切表盘（导航中不切），静默切换。
-      const bool dialTap = !dragging && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
-      if (page == 0 && dialTap && !inNav) dialCycle();
       dragEnd();
     }
+    pickerOpenedThisTouch = false;
+    pickerSwipeHandled = false;
     touchEat = false;
     if (musicPressed >= 0) { musicPressed = -1; musicDirty = true; }
   }

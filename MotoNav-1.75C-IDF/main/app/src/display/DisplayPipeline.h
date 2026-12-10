@@ -59,8 +59,16 @@ spi_device_handle_t fastDev = nullptr;
 uint8_t *fastBuf[2] = {nullptr, nullptr};
 
 int screenRot = 0;                        // v6.2 圆屏方向：0 / 1 / 2 / 3 = 0° / 90° / 180° / 270°
+// Small periodic output offset for OLED image-retention mitigation; touch hit-tests compensate below.
+int8_t antiBurnShiftX = 0, antiBurnShiftY = 0;
 int screenDeg = 0;                        // v6.4 圆屏方向（度，0~359）
 bool rotFree = false;                     // v6.4 不是 90° 的整数倍：推屏时逐像素按角度取样
+static inline void antiBurnTouchCompensate(int &x, int &y) {
+  if (fastDev && !rotFree && screenRot == 0) {
+    x -= antiBurnShiftX;
+    y -= antiBurnShiftY;
+  }
+}
 int32_t rotCos = 65536, rotSin = 0;       // v6.4 角度的 cos / sin（×65536）
 float rotCosF = 1, rotSinF = 0;
 unsigned long rotSaveAt = 0;              // v6.4 角度停下后过一会儿再存进板子
@@ -144,7 +152,8 @@ void __attribute__((optimize("O3"))) fastPush(const uint16_t *fb) {
   bool first = true;
   while (sent < total) {
     uint32_t l = total - sent;
-    const uint32_t block=(!rotFree && (screenRot==1 || screenRot==3))?LCD_WIDTH*8:FAST_PIX;
+    const bool shifted = !rotFree && screenRot == 0 && (antiBurnShiftX || antiBurnShiftY);
+    const uint32_t block=shifted ? LCD_WIDTH*8 : ((!rotFree && (screenRot==1 || screenRot==3))?LCD_WIDTH*8:FAST_PIX);
     if (l > block) l = block;
     if (inflight == 2) {                                  // 两块都在传：等最早那块传完再复用
       spi_transaction_t *r;
@@ -193,6 +202,28 @@ void __attribute__((optimize("O3"))) fastPush(const uint16_t *fb) {
         fx += rotCos; fy -= rotSin;
         if (++px == W) { px = 0; py++; rowInit = false; }
       }
+    } else if (shifted) {
+      // Keep blocks row aligned so the two-pixel offset can be composed directly into DMA buffers.
+      uint16_t *dst = (uint16_t *)fastBuf[bi];
+      const int w = LCD_WIDTH, dx = antiBurnShiftX, dy = antiBurnShiftY;
+      const int dstX = dx > 0 ? dx : 0;
+      const int srcX = dx < 0 ? -dx : 0;
+      const int copyW = w - abs(dx);
+      const int firstY = sent / w;
+      const int rows = l / w;
+      for (int row = 0; row < rows; ++row) {
+        const int outY = firstY + row, srcY = outY - dy;
+        uint16_t *out = dst + row * w;
+        memset(out, 0, w * sizeof(uint16_t));
+        if ((unsigned)srcY >= (unsigned)LCD_HEIGHT || copyW <= 0) continue;
+        const uint16_t *in = fb + srcY * w + srcX;
+        const uint32_t *in32 = (const uint32_t *)in;
+        uint32_t *out32 = (uint32_t *)(out + dstX);
+        for (int x = 0; x < copyW / 2; ++x) {
+          const uint32_t v = in32[x];
+          out32[x] = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+        }
+      }
     } else if (screenRot == 0) {
       const uint32_t *src = (const uint32_t *)(fb + sent);
       uint32_t *dst = (uint32_t *)fastBuf[bi];
@@ -216,6 +247,65 @@ void __attribute__((optimize("O3"))) fastPush(const uint16_t *fb) {
         d16[i] = (uint16_t)((v >> 8) | (v << 8));
         if (++px == W) { px = 0; py++; }
       }
+    }
+    spi_transaction_ext_t &t = tr[bi];
+    memset(&t, 0, sizeof(t));
+    if (first) {
+      t.base.flags = SPI_TRANS_MODE_QIO;
+      t.base.cmd = 0x32;
+      t.base.addr = 0x003C00;
+      first = false;
+    } else {
+      t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
+    }
+    t.base.tx_buffer = fastBuf[bi];
+    t.base.length = l * 16;
+    spi_device_queue_trans(fastDev, (spi_transaction_t *)&t, portMAX_DELAY);
+    inflight++;
+    bi ^= 1;
+    sent += l;
+  }
+  while (inflight) {
+    spi_transaction_t *r;
+    spi_device_get_trans_result(fastDev, &r, portMAX_DELAY);
+    inflight--;
+  }
+  digitalWrite(LCD_CS, HIGH);
+  spi_device_release_bus(fastDev);
+}
+
+// Fast DMA path for a full-width row band. Used by the watch-face carousel to
+// avoid rewriting the unchanged header and screen margins on every animation frame.
+void __attribute__((optimize("O3"))) fastPushRegion(const uint16_t *fb, int y, int h) {
+  if (!fastDev || !fb || y < 0 || h <= 0 || y + h > LCD_HEIGHT) return;
+  panel->startWrite();
+  panel->writeAddrWindow(0, y, LCD_WIDTH, h);
+  panel->endWrite();
+  spi_device_acquire_bus(fastDev, portMAX_DELAY);
+  digitalWrite(LCD_CS, LOW);
+  static spi_transaction_ext_t tr[2];
+  const uint16_t *src = fb + (uint32_t)y * LCD_WIDTH;
+  const uint32_t total = (uint32_t)LCD_WIDTH * h;
+  uint32_t sent = 0;
+  int bi = 0, inflight = 0;
+  bool first = true;
+  while (sent < total) {
+    uint32_t l = total - sent;
+    if (l > FAST_PIX) l = FAST_PIX;
+    if (inflight == 2) {
+      spi_transaction_t *r;
+      spi_device_get_trans_result(fastDev, &r, portMAX_DELAY);
+      inflight--;
+    }
+    const uint32_t *s32 = (const uint32_t *)(src + sent);
+    uint32_t *d32 = (uint32_t *)fastBuf[bi];
+    for (uint32_t i = 0; i < l / 2; ++i) {
+      const uint32_t v = s32[i];
+      d32[i] = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+    }
+    if (l & 1) {
+      const uint16_t v = src[sent + l - 1];
+      ((uint16_t *)fastBuf[bi])[l - 1] = (uint16_t)((v >> 8) | (v << 8));
     }
     spi_transaction_ext_t &t = tr[bi];
     memset(&t, 0, sizeof(t));
@@ -292,6 +382,16 @@ void flushSync() {
   xSemaphoreGive(flushReq);
   flushWait();                                    // 等这一帧推完
   xSemaphoreGive(flushDone);
+}
+
+// Picker motion changes only the central band. Sending that band alone reduces
+// visible tearing on panels without a wired TE synchronization signal.
+void flushRegionSync(int16_t y, uint16_t h, const uint16_t *pixels) {
+  if (deviceControls.asleep || !pixels) return;
+  if (fbBuf[1] && flushDone) flushWait();
+  if (fastDev) fastPushRegion(pixels, y, h);
+  else panel->draw16bitRGBBitmap(0, y, const_cast<uint16_t *>(pixels + (uint32_t)y * LCD_WIDTH), LCD_WIDTH, h);
+  if (fbBuf[1] && flushDone) xSemaphoreGive(flushDone);
 }
 
 void initDoubleBuffer() {

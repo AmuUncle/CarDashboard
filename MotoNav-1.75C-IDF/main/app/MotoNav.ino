@@ -276,6 +276,31 @@ void loop() {
   gStreamSessionTick();
   controlBootTick();
   controlApplyTheme();
+  // Move the composed image by at most two pixels every ten awake, idle minutes.
+  // This is limited to the normal 0-degree fast-push path and never runs during touch/drag.
+  {
+    static const int8_t offsets[][2] = {
+      {0,0}, {2,0}, {2,2}, {0,2}, {-2,2}, {-2,0}, {-2,-2}, {0,-2}, {2,-2}
+    };
+    static uint32_t lastShiftAt = 0;
+    static uint8_t shiftIndex = 0;
+    const uint32_t now = millis();
+    if (!lastShiftAt) lastShiftAt = now;
+    const bool shiftSafe = fastDev && !deviceControls.asleep && !rotFree && screenRot == 0 &&
+                           !touchDown && !dragging && !sliding;
+    if (!shiftSafe) lastShiftAt = now;
+    else if (uint32_t(now - lastShiftAt) >= 10UL * 60 * 1000) {
+      if (flushDone) xSemaphoreTake(flushDone, portMAX_DELAY);
+      shiftIndex = (shiftIndex + 1) % (sizeof(offsets) / sizeof(offsets[0]));
+      antiBurnShiftX = offsets[shiftIndex][0];
+      antiBurnShiftY = offsets[shiftIndex][1];
+      if (flushDone) xSemaphoreGive(flushDone);
+      lastShiftAt = now;
+      needFlush = true;
+      frameIsMap = false;
+      LOGI("OLED shift x=%d y=%d", antiBurnShiftX, antiBurnShiftY);
+    }
+  }
   // New phone/connection must opt in again; old Android/iOS clients are unchanged.
   if(rasterBuildingCarryEpoch!=mediaConnectionEpoch) {
     cancelPendingRaster();
@@ -343,6 +368,7 @@ void loop() {
 
   controlPowerKeyTick();
   touchPoll();
+  dialPickerTick();
   slideAnimationTick();
   batPoll();
   idlePowerPollSupply();
@@ -486,7 +512,12 @@ void loop() {
   drawAncsBanner();                                    // PLAN-054：ANCS 横幅叠加在推屏前（不替换当前页面）
   // 6. 有变化才把画布推到屏幕（小地图帧异步推送，其他画面同步推送）
   if (needFlush && !sliding) {
-    if (frameIsMap) flushAsync(); else flushSync();
+    if (frameIsMap) flushAsync();
+    else if (dialPickerActive && !dialPickerFullFlushPending && !rotFree && screenRot == 0 &&
+             antiBurnShiftX == 0 && antiBurnShiftY == 0) {
+      flushRegionSync(64, 362, fbBuf[fbCur]);
+    } else flushSync();
+    if (dialPickerActive) dialPickerFullFlushPending = false;
     needFlush = false;
     frameIsMap = false;
   }
