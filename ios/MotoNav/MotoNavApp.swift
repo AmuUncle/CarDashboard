@@ -37,6 +37,9 @@ struct MotoNavApp: App {
         BleLink.shared.onNotify = { msg in
             if Settings.shared.deviceReply(msg) { return }
             let p = msg.split(separator: ",").map(String.init)
+            if p.first == "TRANS", p.count == 2, let style = Int(p[1]) {
+                Settings.shared.pageTransitionReply(style); return
+            }
             // PLAN-046 巡航界面控制回显：切换 ACK "BG,n" 与查询回包 "BG,n,count" 兼容解析。
             // PLAN-048：上传成功时固件回 "BG,2,3"，顺带结束上传态（成功切到"我的背景"）。
             if p.first == "BG", p.count >= 2, let v = Int(p[1]) {

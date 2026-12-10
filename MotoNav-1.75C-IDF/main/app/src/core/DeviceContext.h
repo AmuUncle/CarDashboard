@@ -47,6 +47,9 @@ String pendingLayoutAck;
 // PLAN-045 巡航背景套系：0=静态 background3，1=bg4 四帧动图；越界钳制到 [0,COUNT)
 int cruiseBgStyle = 0;
 String pendingBgAck;
+// 页面换页效果：0=原有叠层滑动，1=iOS 桌面式同速平移。
+int pageTransitionStyle = 0;
+String pendingTransitionAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式

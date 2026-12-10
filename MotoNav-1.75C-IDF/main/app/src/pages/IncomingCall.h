@@ -34,6 +34,7 @@ void touchInit() {
 bool touchDown = false;
 int16_t touchX0 = 0, touchY0 = 0, touchX1 = 0, touchY1 = 0;
 void dragMove(int dx, int dy, unsigned long now);   // v5.5 跟手换页
+void dragTouchBegin();
 extern bool dragging;   // 定义在 PageNavigation.h（本文件之后才被包含）
 int musicButtonAt(int x, int y);
 void musicTap(int x, int y);
@@ -60,6 +61,7 @@ void touchPoll() {
       touchDown = true;
       touchHoldAt = now;
       touchX0 = touchX1 = x[0]; touchY0 = touchY1 = y[0];
+      dragTouchBegin();
       pendingEvt = "T,P," + String(x[0]) + "," + String(y[0]);
       if (page == 2 && !callOn && !pairOn) { musicPressed = musicButtonAt(x[0], y[0]); musicDirty = true; }
       if (fxOn && !callOn) { stopArriveFx(); touchEat = true; }          // v7.1 点一下结束到达特效
@@ -71,7 +73,7 @@ void touchPoll() {
   } else if (touchDown && now - touchLastSeen > 80) {
     // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
     // 若按住很久 gap 也很大，说明手指还在屏上却读不到点。
-    LOGI("TOUCH up p=%d a=(%d,%d) b=(%d,%d) hold=%lu gap=%lu",
+    LOGD("TOUCH up p=%d a=(%d,%d) b=(%d,%d) hold=%lu gap=%lu",
          page, touchX0, touchY0, touchX1, touchY1,
          (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;

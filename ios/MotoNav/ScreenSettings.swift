@@ -17,7 +17,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
     }
     var subtitle: String {
         switch self {
-        case .display: return "方向 · 亮度 · 主题 · 地图"
+        case .display: return "方向 · 亮度 · 主题 · 地图 · 转场"
         case .keysPower: return "实体按键 · 供电休眠 · 省电"
         case .boot: return "开机动画 · 提示音"
         case .music: return "授权 · 歌词"
@@ -160,6 +160,23 @@ struct ScreenDisplaySettings: View {
             Toggle("弯道急缓上色", isOn: $settings.curve).foregroundColor(AppTheme.text).tint(AppTheme.accent)
             Toggle("清爽模式", isOn: $settings.clean).foregroundColor(AppTheme.text).tint(AppTheme.accent)
             Text("仅保留地图和路线，隐藏其他提示").font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        CardView {
+            Text("页面切换").foregroundColor(AppTheme.text).bold()
+            Picker("转场效果", selection: Binding(
+                get: { settings.pageTransitionStyle },
+                set: { settings.setPageTransitionStyle($0) }
+            )) {
+                Text("叠层滑动").tag(0)
+                Text("桌面平移").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!ble.isReady || !ble.verified)
+            Text(settings.pageTransitionStyle == 0
+                 ? "新页面覆盖旧页面，旧页面轻微退后并变暗。"
+                 : "新旧页面同速跟随手指平移，不做暗化和叠层。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+            Text(settings.pageTransitionStatus).font(.caption2).foregroundColor(AppTheme.sub)
         }
         CardView {
             Toggle("隧道自动调暗", isOn: $settings.tunnelAuto).foregroundColor(AppTheme.text).tint(AppTheme.accent)

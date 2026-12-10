@@ -137,6 +137,21 @@ void handleText(const String &m) {
     pendingLayoutAck = "LAYOUT," + String(cruiseLayout);
     return;
   }
+  // 页面切换效果：0=原叠层，1=iOS 桌面式平移。NVS 保存，ACK 回报当前生效值。
+  if (m.startsWith("#TRANS,")) {
+    const int id = m.substring(7).toInt();
+    if (id >= 0 && id <= 1 && id != pageTransitionStyle) {
+      pageTransitionStyle = id;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putInt("pagetrans", id); pr.end(); }
+    }
+    pendingTransitionAck = "TRANS," + String(pageTransitionStyle);
+    return;
+  }
+  if (m == "#TRANS?") {
+    pendingTransitionAck = "TRANS," + String(pageTransitionStyle);
+    return;
+  }
   // PLAN-045 巡航背景套系切换：#BG,0..COUNT-1；回 ACK "BG,n"（失败回当前值）。
   if (m.startsWith("#BG,")) {
     const int id = m.substring(4).toInt();

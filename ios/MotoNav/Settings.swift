@@ -198,6 +198,8 @@ final class Settings: ObservableObject {
     @Published var leadMs = UserDefaults.standard.object(forKey: "lead_ms") as? Int ?? 300 {
         didSet { ud.set(leadMs,forKey:"lead_ms"); BleLink.shared.send("#L\(leadMs)") }
     }
+    @Published private(set) var pageTransitionStyle = UserDefaults.standard.object(forKey: "page_transition_style") as? Int ?? 0
+    @Published private(set) var pageTransitionStatus = "连接后读取圆屏设置"
     @Published var voiceMuted: Bool { didSet { ud.set(voiceMuted, forKey: "nav_muted") } }
 
     // Key 设置：用户在 App 里填自己的 key，只存在这台手机上。iOS v0.7 起代码里不再内置任何 key，没填时打开 App 会提醒
@@ -306,6 +308,21 @@ final class Settings: ObservableObject {
         b.send(progressRing ? "#M1" : "#M0")
         b.send("#L\(leadMs)")
         b.send(clean ? "#w,1" : "#w,0")
+        b.send("#TRANS?")
+    }
+
+    /// 页面换页效果由圆屏保存；ACK 是固件当前值，切换后跨手机连接仍保持一致。
+    func setPageTransitionStyle(_ style: Int) {
+        guard (0...1).contains(style), BleLink.shared.isReady, BleLink.shared.verified else { return }
+        pageTransitionStatus = "等待圆屏确认…"
+        BleLink.shared.send("#TRANS,\(style)")
+    }
+
+    func pageTransitionReply(_ style: Int) {
+        guard (0...1).contains(style) else { return }
+        pageTransitionStyle = style
+        ud.set(style, forKey: "page_transition_style")
+        pageTransitionStatus = "圆屏已保存"
     }
 
     // Device-owned preferences are read before editing and are never replayed from the phone.

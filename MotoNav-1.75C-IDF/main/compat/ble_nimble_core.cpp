@@ -152,7 +152,7 @@ static int chr_access(uint16_t conn_handle, uint16_t attr_handle,
             // 业务回调在 host 任务执行（Bluetooth.h:152-179 的临界区入队语义）
             if (chr->getCallbacks()) {
                 chr->getCallbacks()->onWrite(chr);
-                ble_log("I", "chr WRITE attr=%u len=%u cb=ok", attr_handle, copied);
+                //ble_log("I", "chr WRITE attr=%u len=%u cb=ok", attr_handle, copied);
             } else {
                 ble_log("E", "chr WRITE attr=%u len=%u but NO RxCB registered", attr_handle, copied);
             }

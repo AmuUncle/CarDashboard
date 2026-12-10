@@ -7,8 +7,7 @@ int fbCur = 0;                    // 画布当前用的是哪一块
 // 不能再让 flushAsync 把画布换过去（见 PageNavigation::slidePrepare）。
 bool slideFbFixed = false;
 uint16_t *slideOut = nullptr;       // 滑动合成缓冲归显示管线所有；页面仅借用指针
-// 滑动合成的独立输出块（三缓冲）。非空时推屏读它，画布保持不动，
-// 从而让「读旧页/读新页」与「写合成结果」落在三块不同内存上，彻底消除重叠污染。
+// 滑动合成的独立输出块。非空时推屏读它，画布保持不动。
 uint16_t *flushSrcOverride = nullptr;
 SemaphoreHandle_t flushReq = nullptr, flushDone = nullptr;
 uint16_t *volatile flushSrc = nullptr;
@@ -29,8 +28,9 @@ const char *displayPipelineModeName() {
 uint16_t *displayBeginSlide(size_t bytes) {
   if (!slideOut) {
     slideOut = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-    if (slideOut) memset(slideOut, 0, bytes);
-    else resourceLogAllocFailure("display-slide-output", bytes, MALLOC_CAP_SPIRAM);
+    // slideCompose overwrites every pixel inside the round panel before queueing a frame;
+    // the rectangular corners are outside the physical display, so clearing 434 KiB is unnecessary.
+    if (!slideOut) resourceLogAllocFailure("display-slide-output", bytes, MALLOC_CAP_SPIRAM);
   }
   flushSrcOverride = slideOut;
   slideFbFixed = true;
@@ -247,10 +247,11 @@ void flushTask(void *arg) {
   for (;;) {
     xSemaphoreTake(flushReq, portMAX_DELAY);
     const bool slideFrame = slideFbFixed;
+    const uint16_t *src = flushSrc;
     uint32_t t0 = millis();
     uint32_t slideT0 = micros();
-    if (fastDev) fastPush(flushSrc);
-    else panel->draw16bitRGBBitmap(0, 0, flushSrc, LCD_WIDTH, LCD_HEIGHT);
+    if (fastDev) fastPush(src);
+    else panel->draw16bitRGBBitmap(0, 0, src, LCD_WIDTH, LCD_HEIGHT);
     flushMsAcc += millis() - t0; flushCnt++;
     if (slideFrame) {
       const uint32_t elapsed = micros() - slideT0;
@@ -274,9 +275,10 @@ void flushAsync() {
   if(deviceControls.asleep)return;
   if (!fbBuf[1]) { gfx->flush(); return; }
   flushWait();                                    // 等上一帧推完
+  const bool slideFrame = slideFbFixed;
   flushSrc = flushSrcOverride ? flushSrcOverride : fbBuf[fbCur];
   xSemaphoreGive(flushReq);
-  if (slideFbFixed) return;                       // 滑动中：画布固定，不换缓冲
+  if (slideFrame) return;                       // 滑动中：画布固定，不换缓冲
   fbCur ^= 1;
   gfx->setFramebuffer(fbBuf[fbCur]);
 }

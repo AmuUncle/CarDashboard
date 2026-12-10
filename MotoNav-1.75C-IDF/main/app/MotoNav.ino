@@ -129,6 +129,8 @@ void setup() {
     // PLAN-045 巡航背景套系：默认 0（静态背景），越界回落 0
     cruiseBgStyle = pr.getInt("cruisebg", 0);
     if (cruiseBgStyle < 0 || cruiseBgStyle >= CruiseBgSets::COUNT) cruiseBgStyle = 0;
+    pageTransitionStyle = pr.getInt("pagetrans", 0);
+    if (pageTransitionStyle < 0 || pageTransitionStyle > 1) pageTransitionStyle = 0;
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）

@@ -123,6 +123,10 @@ static void consoleOutf(const char *fmt, ...) {
 void serialConsolePrintHelp() {
   consoleOut("$LOG,n   set level 0=err 1=warn 2=info 3=debug");
   consoleOut("$LOG?    show level");
+  consoleOut("$QSPI,n  set display QSPI clock 40/60/80 MHz (restarts)");
+  consoleOut("$QSPI?   show active display QSPI clock");
+  consoleOut("$TRANS,n set page transition 0=layered 1=desktop (saved)");
+  consoleOut("$TRANS?  show active page transition");
   consoleOut("$REBOOT  restart");
   consoleOut("$OFF     power off");
   consoleOut("$BT      bluetooth status");
@@ -152,6 +156,44 @@ void serialConsoleExec(const char *cmd) {
   if (!strcmp(cmd, "$LOG?")) {
     consoleOutf("LOG level=%u (%s)", logLevel,
                 logLevel == LOG_ERROR ? "error" : logLevel == LOG_WARN ? "warn" : logLevel == LOG_INFO ? "info" : "debug");
+    return;
+  }
+  if (!strncmp(cmd, "$TRANS,", 7)) {
+    char *end = nullptr;
+    const long id = strtol(cmd + 7, &end, 10);
+    if (end == cmd + 7 || *end != '\0' || id < 0 || id > 1) {
+      consoleOut("ERR: use $TRANS,0 or $TRANS,1");
+    } else {
+      pageTransitionStyle = (int)id;
+      Preferences pr;
+      bool saved = pr.begin("motonav", false);
+      if (saved) { saved = pr.putInt("pagetrans", (int)id) == sizeof(int32_t); pr.end(); }
+      consoleOutf("TRANS=%d (%s), %s", pageTransitionStyle,
+                  pageTransitionStyle == 0 ? "layered" : "desktop",
+                  saved ? "saved" : "save failed");
+    }
+    return;
+  }
+  if (!strcmp(cmd, "$TRANS?")) {
+    consoleOutf("TRANS=%d (%s)", pageTransitionStyle,
+                pageTransitionStyle == 0 ? "layered" : "desktop");
+    return;
+  }
+  if (!strncmp(cmd, "$QSPI,", 6)) {
+    char *end = nullptr;
+    const long mhz = strtol(cmd + 6, &end, 10);
+    if (end == cmd + 6 || *end != '\0' || (mhz != 40 && mhz != 60 && mhz != 80)) {
+      consoleOut("ERR: use $QSPI,40 or $QSPI,60 or $QSPI,80");
+    } else if (mhz == qspiMHz) {
+      consoleOutf("QSPI already %ld MHz", mhz);
+    } else {
+      consoleOutf("QSPI %d -> %ld MHz; saving and restarting", qspiMHz, mhz);
+      saveAndRestart("qspi", (int)mhz, false);
+    }
+    return;
+  }
+  if (!strcmp(cmd, "$QSPI?")) {
+    consoleOutf("QSPI active=%d MHz", qspiMHz);
     return;
   }
   if (!strcmp(cmd, "$REBOOT")) { LOGI("reboot requested via serial"); delay(100); ESP.restart(); return; }

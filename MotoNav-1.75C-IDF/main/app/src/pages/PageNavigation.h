@@ -69,6 +69,8 @@ struct SlidePerfStats {
   uint32_t composeUsTotal, composeUsMax;
   uint32_t frameGapUsTotal, frameGapUsMax;
   uint32_t lastComposeUs;
+  uint8_t targetPage, transitionStyle;
+  bool targetMap, outputBuffer;
   uint16_t frames;
   bool active;
 };
@@ -143,8 +145,18 @@ bool dragging = false;
 int dragTarget = 0, dragSign = 1;
 int dragWeatherDetail = 0;
 bool dragHoriz = true;
+int activePageTransitionStyle = 0;           // 每次手势开始时锁定样式，避免中途切设置改变当前合成
 float dragP = 0, dragV = 0;                 // 新页面已经进来多少像素；速度（像素/毫秒）
 unsigned long dragT = 0;
+static bool dragSampleValid = false;
+static int dragSampleX = 0, dragSampleY = 0;
+static unsigned long dragSampleAt = 0;
+
+void dragTouchBegin() {
+  dragSampleValid = false;
+  dragSampleX = dragSampleY = 0;
+  dragSampleAt = 0;
+}
 
 uint16_t *shownFrame() {
   if (displayOutputOverride()) return displayOutputOverride();   // 滑动中：屏幕上是合成输出块
@@ -152,9 +164,24 @@ uint16_t *shownFrame() {
   return gfx->getFramebuffer();
 }
 
+// 滑动时旧页面的大量像素都要变暗。将 RGB565 通道缩放预计算到内部 RAM，
+// 减少热循环中逐像素重复的乘法和移位。
+static uint8_t slideDimR[33][32], slideDimG[33][64], slideDimB[33][32];
+static bool slideDimReady = false;
+static void slideDimInit() {
+  if (slideDimReady) return;
+  for (int k = 0; k <= 32; k++) {
+    for (int c = 0; c < 32; c++) {
+      slideDimR[k][c] = (uint8_t)((c * k) >> 5);
+      slideDimB[k][c] = (uint8_t)((c * k) >> 5);
+    }
+    for (int c = 0; c < 64; c++) slideDimG[k][c] = (uint8_t)((c * k) >> 5);
+  }
+  slideDimReady = true;
+}
 static inline uint16_t dim565(uint16_t c, uint32_t k) {   // k: 0~32，32 = 原样
-  uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
-  return (uint16_t)(((r * k >> 5) << 11) | ((g * k >> 5) << 5) | (b * k >> 5));
+  return (uint16_t)((slideDimR[k][(c >> 11) & 31] << 11) |
+                    (slideDimG[k][(c >> 5) & 63] << 5) | slideDimB[k][c & 31]);
 }
 
 // 画一个页面到画布（不改当前页）
@@ -171,11 +198,13 @@ void renderPage(int p, int detail) {
   page = keep; wxDetail = keepDetail; sliding = ks;
 }
 
-// 准备滑动：旧画面借用刷屏的空闲块，新页画在画布上，合成结果写入独立输出块（T-022 三缓冲）。
+// 准备滑动：保存旧画面，新页留在画布，合成结果写入独立输出块。
 // 早期版本为省内存做过"同块原地合成"，会被自身写入污染、逐帧累积成拖影，已废弃。
 bool slidePrepare(int target, int detail) {
   const size_t BYTES = (size_t)LCD_WIDTH * LCD_HEIGHT * 2;
   if (!fbBuf[1]) return false;                    // 没有第二块缓冲：不支持跟手，退回直切
+  activePageTransitionStyle = pageTransitionStyle;
+  slideDimInit();
   if (!chordReady) {
     for (int y = 0; y < LCD_HEIGHT; y++) {
       float d = y + 0.5f - LCD_HEIGHT / 2.0f, r = LCD_WIDTH / 2.0f + 1;
@@ -198,12 +227,14 @@ bool slidePrepare(int target, int detail) {
   uint32_t t0 = micros();
   memcpy(slideOld, slideNew, BYTES);
   slidePerf.prepCopyUs = micros() - t0;
-  // 三缓冲（T-022）：再要一块独立的合成输出，让「读旧页 / 读新页 / 写结果」落在三块
-  // 不同内存上，任何横向、纵向重叠都不可能发生。空载 PSRAM 约 626 KB，434 KB 可满足。
-  // 分配失败不返回 false：退回原地合成，滑动仍然可用（旧方案，重叠区可能轻微残影）。
+  // 使用独立合成输出，避免覆盖新页源画面；分配失败时退回原地合成路径。
   t0 = micros();
   slideOutBorrowed = displayBeginSlide(BYTES);
   slidePerf.prepBufferUs = micros() - t0;
+  slidePerf.targetPage = (uint8_t)target;
+  slidePerf.transitionStyle = (uint8_t)activePageTransitionStyle;
+  slidePerf.targetMap = target == 0 && inNav && mapModeActive();
+  slidePerf.outputBuffer = slideOutBorrowed != nullptr;
   resourceMarkStage(RESOURCE_STAGE_SLIDE, slideOutBorrowed ? "slide-buffer" : "slide-fallback");
   t0 = micros();
   renderPage(target, detail);                     // 目标页画在当前画布（= slideNew）
@@ -214,7 +245,7 @@ bool slidePrepare(int target, int detail) {
   return true;
 }
 
-// 合成一帧：新页面已经进来 p 像素（盖在上面），旧页面往同方向退 30%、变暗，交界处一道阴影
+// 合成一帧：样式 0 为新页覆盖旧页；样式 1 为新旧页面同速平移（iOS 桌面页切换）。
 void slideCompose(int p) {
   const uint32_t composeT0 = micros();
   const int W = LCD_WIDTH, H = LCD_HEIGHT;
@@ -226,15 +257,16 @@ void slideCompose(int p) {
   if (!slideOutBorrowed) renderPage(dragTarget, dragWeatherDetail);
   uint16_t *fb = slideOutBorrowed ? slideOutBorrowed : gfx->getFramebuffer();
   int full = dragHoriz ? W : H;
-  int q = p * 3 / 10;                                   // 旧页面退后的距离
-  uint32_t k0 = 32 - (uint32_t)(p * 13 / full);         // 旧页面整体亮度：100% → 约 60%
+  const bool iosDesktopTransition = activePageTransitionStyle == 1;
+  int q = iosDesktopTransition ? p : p * 3 / 10;         // iOS 样式中新旧页同速，旧样式退 30%
+  uint32_t k0 = iosDesktopTransition ? 32 : 32 - (uint32_t)(p * 13 / full);
   const int SH = 22;                                    // 阴影宽度
   if (dragHoriz) {
     static uint8_t colK[LCD_WIDTH];
     for (int x = 0; x < W; x++) {
       int dist = dragSign > 0 ? x - p : (W - p - 1) - x;   // 离交界多远（旧页面这一侧）
       uint32_t k = k0;
-      if (p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
+      if (!iosDesktopTransition && p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
       colK[x] = (uint8_t)k;
     }
     for (int y = 0; y < H; y++) {
@@ -243,6 +275,22 @@ void slideCompose(int p) {
       int xa = max(0, W / 2 - h), xb = min(W, W / 2 + h);
       uint16_t *row = fb + (size_t)y * W;
       const uint16_t *o = slideOld + (size_t)y * W, *n = slideNew + (size_t)y * W;
+      if (iosDesktopTransition) {
+        // In desktop mode both pages are copied at full brightness. Copy each
+        // visible span in bulk instead of running per-pixel shift/brightness math.
+        if (dragSign > 0) {
+          const int newA = xa, newB = min(p, xb);
+          if (newB > newA) memmove(row + newA, n + (W - p) + newA, (newB - newA) * 2);
+          const int oldA = max(p, xa);
+          if (xb > oldA) memcpy(row + oldA, o + oldA - p, (xb - oldA) * 2);
+        } else {
+          const int newA = max(W - p, xa), newB = xb;
+          if (newB > newA) memmove(row + newA, n + newA - (W - p), (newB - newA) * 2);
+          const int oldB = min(W - p, xb);
+          if (oldB > xa) memcpy(row + xa, o + xa + p, (oldB - xa) * 2);
+        }
+        continue;
+      }
       if (dragSign > 0) {                               // 新页面从左边进来
         int a = xa, b = min(p, xb);
         if (b > a) memmove(row + a, n + (W - p) + a, (b - a) * 2);   // 原地合成，源目标同块可能重叠
@@ -253,7 +301,7 @@ void slideCompose(int p) {
         for (int x = xa; x < min(W - p, xb); x++) row[x] = colK[x] >= 32 ? o[x + q] : dim565(o[x + q], colK[x]);
       }
       // 新页面前沿一道细亮边，看得出是一张“卡片”盖过来
-      if (p > 1 && p < W - 1) {
+      if (!iosDesktopTransition && p > 1 && p < W - 1) {
         int ex = dragSign > 0 ? p - 1 : W - p;
         if (ex >= xa && ex < xb) row[ex] = 0x4A69;
         int ex2 = ex + (dragSign > 0 ? -1 : 1);
@@ -277,14 +325,18 @@ void slideCompose(int p) {
       int xa = max(0, W / 2 - h), xb = min(W, W / 2 + h);
       uint16_t *row = fb + (size_t)y * W;
       int sy = dragSign > 0 ? y - q : y + q;
+      if (iosDesktopTransition) {
+        memcpy(row + xa, slideOld + (size_t)sy * W + xa, (xb - xa) * 2);
+        continue;
+      }
       int dist = dragSign > 0 ? y - p : (H - p - 1) - y;
       uint32_t k = k0;
-      if (p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
+      if (!iosDesktopTransition && p > 0 && dist < SH) k = k * (14 + dist * 18 / SH) / 32;
       const uint16_t *o = slideOld + (size_t)sy * W;
       for (int x = xa; x < xb; x++) row[x] = k >= 32 ? o[x] : dim565(o[x], k);
     }
     // 新页前沿一道细亮边，压在它与旧页的交界上
-    if (p > 1 && p < H - 1) {
+    if (!iosDesktopTransition && p > 1 && p < H - 1) {
       int edge = dragSign > 0 ? p - 1 : H - p;
       for (int t = 0; t < 2; t++) {
         int y = edge + (dragSign > 0 ? -t : t);
@@ -298,7 +350,7 @@ void slideCompose(int p) {
       }
     }
   }
-  flushAsync();                                         // 两块画布轮流：推这一帧的同时画下一帧
+  flushAsync();                                         // 交给刷屏任务输出
   needFlush = false; frameIsMap = false;
   const uint32_t nowUs = micros();
   const uint32_t composeUs = nowUs - composeT0;
@@ -335,7 +387,9 @@ void slideTeardown() {
     const uint32_t composeAvg = slidePerf.frames ? slidePerf.composeUsTotal / slidePerf.frames : 0;
     const uint32_t gapAvg = slidePerf.frames > 1 ? slidePerf.frameGapUsTotal / (slidePerf.frames - 1) : 0;
     const uint32_t flushAvg = slideFlushTaskCount ? slideFlushTaskUsTotal / slideFlushTaskCount : 0;
-    LOGI("SLIDE PERF prepWait=%luus prepCopy=%luus prepBuf=%luus prepDraw=%luus frames=%u composeAvg=%luus composeMax=%luus gapAvg=%luus gapMax=%luus flushAvg=%luus flushMax=%luus flushN=%lu",
+    LOGI("SLIDE PERF target=%u map=%u style=%u out=%u prepWait=%luus prepCopy=%luus prepBuf=%luus prepDraw=%luus frames=%u composeAvg=%luus composeMax=%luus gapAvg=%luus gapMax=%luus flushAvg=%luus flushMax=%luus flushN=%lu",
+         (unsigned)slidePerf.targetPage, (unsigned)slidePerf.targetMap,
+         (unsigned)slidePerf.transitionStyle, (unsigned)slidePerf.outputBuffer,
          (unsigned long)slidePerf.prepWaitUs, (unsigned long)slidePerf.prepCopyUs,
          (unsigned long)slidePerf.prepBufferUs, (unsigned long)slidePerf.prepRenderUs,
          (unsigned)slidePerf.frames, (unsigned long)composeAvg, (unsigned long)slidePerf.composeUsMax,
@@ -394,7 +448,22 @@ void slideAnimationTick() {
     if (now - slideLastFrameAt < SLIDE_FRAME_INTERVAL_MS || !slideFrameReady()) return;
     float t = slideAnimDurationMs ? (now - slideAnimStartAt) / (float)slideAnimDurationMs : 1.0f;
     if (t > 1.0f) t = 1.0f;
-    const float e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); // ease-out
+    float e;
+    if (activePageTransitionStyle == 1 && slideAnimCommit) {
+      // Desktop transition: carry release velocity into a short acceleration,
+      // then ease to a complete stop at the destination page.
+      const float distance = fabsf(slideAnimTo - slideAnimFrom);
+      float v0 = distance > 0.0f
+          ? dragV * slideAnimDurationMs / distance
+          : 0.25f;
+      if (v0 < 0.25f) v0 = 0.25f;
+      if (v0 > 0.65f) v0 = 0.65f;
+      e = (v0 - 2.0f) * t * t * t + (3.0f - 2.0f * v0) * t * t + v0 * t;
+      if (e < 0.0f) e = 0.0f;
+      if (e > 1.0f) e = 1.0f;
+    } else {
+      e = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); // existing ease-out
+    }
     slideCompose((int)(slideAnimFrom + (slideAnimTo - slideAnimFrom) * e));
     slideLastFrameAt = now;
     if (t >= 1.0f) slideFinalQueued = true;
@@ -423,6 +492,11 @@ void dragMove(int dx, int dy, unsigned long now) {
   float vx = dx, vy = dy;
   touchVectorToCanvas(vx, vy);
   dx = (int)lroundf(vx); dy = (int)lroundf(vy);
+  const bool havePrevious = dragSampleValid;
+  const int previousX = dragSampleX, previousY = dragSampleY;
+  const float sampleDt = havePrevious ? (float)(now - dragSampleAt) : 0.0f;
+  dragSampleX = dx; dragSampleY = dy; dragSampleAt = now; dragSampleValid = true;
+  bool justStarted = false;
   if (!dragging) {
     int threshold = page == 2 ? 36 : DRAG_START;
     if (abs(dx) < threshold && abs(dy) < threshold) return;
@@ -442,6 +516,7 @@ void dragMove(int dx, int dy, unsigned long now) {
     }
     dragging = true;
     dragP = 0; dragV = 0; dragT = now;
+    justStarted = true;
     slideLastFrameAt = now - SLIDE_FRAME_INTERVAL_MS;
   }
   float p = (dragHoriz ? dx : dy) * dragSign;
@@ -449,7 +524,15 @@ void dragMove(int dx, int dy, unsigned long now) {
   const int full = dragHoriz ? LCD_WIDTH : LCD_HEIGHT;
   if (p > full) p = full;
   float dt = now - dragT;
-  if (dt > 0) dragV = dragV * 0.5f + ((p - dragP) / dt) * 0.5f;
+  if (justStarted) {
+    // Include the sample that crossed the drag threshold; slidePrepare may block for tens of ms,
+    // and the old initialization discarded this first (often fastest) movement sample.
+    const int previousAxis = dragHoriz ? previousX : previousY;
+    const float previousP = havePrevious ? max(0.0f, (float)previousAxis * dragSign) : 0.0f;
+    dragV = sampleDt > 0 ? (p - previousP) / sampleDt : 0.0f;
+  } else if (dt > 0) {
+    dragV = dragV * 0.5f + ((p - dragP) / dt) * 0.5f;
+  }
   dragP = p; dragT = now;
 }
 
@@ -459,6 +542,8 @@ void dragEnd() {
   int full = dragHoriz ? LCD_WIDTH : LCD_HEIGHT;
   bool go = dragP > full * 0.3f || (dragV > 0.35f && dragP > 24);
   if (dragV < -0.35f) go = false;                       // 往回甩：取消
+  LOGD("DRAG settle from=%d to=%d axis=%c sign=%d p=%.1f v=%.3f commit=%d",
+       page, dragTarget, dragHoriz ? 'H' : 'V', dragSign, dragP, dragV, (int)go);
   float target = go ? full : 0;
   float left = fabsf(target - dragP);
   int ms = 140 + (int)(260 * left / full);
