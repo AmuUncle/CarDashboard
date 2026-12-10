@@ -139,6 +139,7 @@ bool dialPickerFullFlushPending = true;
 int dialPickerPreviewStyle = DIAL_CLASSIC;
 void dialDogRelease();
 static const int DIAL_PICKER_THUMB_SIZE = 260;
+static const int DIAL_PICKER_PITCH     = 270;   // 两卡中心距，>266（位图260+圆环描边）保证动画全程不重叠
 uint16_t *dialPickerThumbs[2] = {nullptr, nullptr};
 int dialPickerThumbStyles[2] = {-1, -1};
 uint8_t dialPickerCurrentThumb = 0, dialPickerTargetThumb = 1;
@@ -278,9 +279,9 @@ void drawDialPicker() {
     const uint32_t elapsed = millis() - dialPickerAnimAt;
     const float t = fminf(1.f, elapsed / 220.f);
     const float eased = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
-    const int travel = (int)(eased * 230.f);
+    const int travel = (int)(eased * DIAL_PICKER_PITCH);
     drawCard(dialPickerPreviewStyle, dialPickerCurrentThumb, dialPickerAnimSign * travel);
-    drawCard(dialPickerTargetStyle, dialPickerTargetThumb, -dialPickerAnimSign * (230 - travel));
+    drawCard(dialPickerTargetStyle, dialPickerTargetThumb, -dialPickerAnimSign * (DIAL_PICKER_PITCH - travel));
   } else {
     drawCard(dialPickerPreviewStyle, dialPickerCurrentThumb, 0);
   }
