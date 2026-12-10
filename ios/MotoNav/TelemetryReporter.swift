@@ -99,8 +99,8 @@ final class TelemetryReporter {
     /// 一条定位的发送评估：位置按移动/心跳，速度按阈值/心跳。
     /// `force` = 后台补发：跳过阈值判断，保证锁屏时低频定位也能持续喂数据。
     private func evaluate(_ fix: CLLocation, now: TimeInterval, force: Bool) {
-        // PLAN-052：内置模拟期间真实 1Hz 心跳必须停——否则每秒 "#v,真实速度" 覆盖模拟值
-        if NaviBridge.shared.cruiseLocalSim { return }
+        // PLAN-052 / PLAN-063：模拟期间真实 1Hz 心跳必须停——否则每秒 "#v,真实速度" 覆盖模拟值
+        if NaviBridge.shared.cruiseLocalSim || NaviBridge.shared.speedSimActive { return }
         guard fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= maxAccuracyMeters,
               abs(now - fix.timestamp.timeIntervalSince1970) <= maxFixAge else { return }
 
@@ -140,8 +140,8 @@ final class TelemetryReporter {
     /// 定位不可用：10s 一次无效包。同时清掉防抖基准，恢复定位后第一帧必定发出。
     /// 导航中不动速度：导航侧有自己的定位源，GPS 抖一下不该把表盘打成 NO SPEED。
     private func sendInvalid(_ now: TimeInterval) {
-        // PLAN-052：定位失效也不能在模拟期发 "#v,-1"，否则模拟速度会被清成 NO SPEED
-        if NaviBridge.shared.cruiseLocalSim { return }
+        // PLAN-052 / PLAN-063：定位失效也不能在模拟期发 "#v,-1"，否则模拟速度会被清成 NO SPEED
+        if NaviBridge.shared.cruiseLocalSim || NaviBridge.shared.speedSimActive { return }
         guard now - lastInvalidAt >= invalidHeartbeat else { return }
         lastInvalidAt = now
         BleLink.shared.sendOnce("#GPS,0,0,-1,-1")

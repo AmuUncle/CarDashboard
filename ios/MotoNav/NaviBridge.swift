@@ -79,6 +79,8 @@ final class NaviBridge: NSObject, ObservableObject {
     @Published var cruiseSimulating = false
     // PLAN-052 / T-074：内置模拟中——统一闸门，切断 6 类真实数据回调
     @Published var cruiseLocalSim = false
+    // PLAN-063 / T-086：长按车速模拟中——独立闸门，切断真实遥测 #v/#GPS；归零后自动恢复
+    @Published var speedSimActive = false
 
     // PLAN-046 巡航界面控制状态：背景套系/布局，UserDefaults 记忆，ACK/查询回包校正。
     // 用 object(forKey:) 区分「没存过」与「存了 0」，避免 0 被误判成缺省。
@@ -950,6 +952,7 @@ final class NaviBridge: NSObject, ObservableObject {
     func startCruise() -> String? {
         if navigating || NavigationCoordinator.shared.navigationActive { return "导航中不能开巡航，先退出导航" }
         if cruising { return nil }
+        SpeedSimulator.shared.cancel()       // PLAN-063：与长按车速模拟互斥，恢复真实遥测
         surfaceRidePlanTakeoverNotice()      // 引擎抢占提示：官方骑行“已规划未导航”被巡航取代（不阻断）
         guard attach() else { return NavigationCoordinator.shared.lastFailure ?? "巡航没能开始，请重试" }
         arrival.cancel(arrival.generation)
@@ -1025,16 +1028,28 @@ final class NaviBridge: NSObject, ObservableObject {
 
     // MARK: PLAN-052 / T-074 内置巡航模拟（数据全内置，不依赖路线/高德/定位）
 
-    /// 内置模拟器专用：同步速度到 App UI（真实回调已由 cruiseLocalSim 闸门切断）
+    /// 模拟器专用：同步速度到 App UI（真实回调已由 cruiseLocalSim / speedSimActive 闸门切断）
     func applyLocalSimSpeed(_ kmh: Int) {
-        guard cruiseLocalSim else { return }
+        guard cruiseLocalSim || speedSimActive else { return }
         speedKmhNow = kmh
         uiSpeed = kmh
+    }
+
+    /// PLAN-063：长按模拟归零收尾——开闸门、清去重、补一帧真实数据（不等 1s 心跳）。
+    /// 只清速度相关状态，不碰巡航（长按模拟本就不进巡航）。
+    func finishSpeedSim() {
+        guard speedSimActive else { return }
+        speedSimActive = false
+        lastSpeedMsg = ""                           // 强制下一帧真实 #v 发出，避免被模拟值去重挡掉
+        speedKmhNow = 0
+        uiSpeed = 0
+        TelemetryReporter.shared.forceTick()
     }
 
     /// 启动内置模拟：未在巡航先自动进巡航；导航中被拒；与沿路线模拟互斥。
     func startCruiseLocalSim() -> String? {
         if navigating || NavigationCoordinator.shared.navigationActive { return "导航中不能开模拟" }
+        SpeedSimulator.shared.cancel()              // PLAN-063：与长按车速模拟互斥
         if cruiseLocalSim { return nil }
         if cruiseSimulating {                       // 与 PLAN-036 沿路线模拟互斥
             CruiseSimulator.shared.stop()

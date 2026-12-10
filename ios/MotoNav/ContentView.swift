@@ -782,6 +782,9 @@ struct ContentView: View {
                 if navi.cruiseLocalSim { navi.stopCruiseLocalSim() }
                 else if let err = navi.startCruiseLocalSim() { cruiseNote = err }
             }
+            // PLAN-063 / T-086：长按车速模拟——未导航、未巡航、已认证时可用；按住加速、松手滑行回落
+            SpeedSimButton(enabled: ble.verified && !NavigationCoordinator.shared.navigationActive
+                           && !navi.navigating && !navi.cruising && !navi.cruiseSimulating)
             if !ble.verified { Text("连接圆屏后才能发送模拟数据").font(.caption2).foregroundColor(.orange) }
             if !cruiseNote.isEmpty { Text(cruiseNote).font(.caption).foregroundColor(Color.orange) }
             // 官方骑行规划被巡航抢占：与独立导航（WebMotorSession.ridePlanNotice）同机制的短暂提示
@@ -972,6 +975,39 @@ struct PillButton: View {
                 .background(Capsule().fill(enabled ? color : Color.gray.opacity(0.4)))
         }
         .disabled(!enabled)
+    }
+}
+
+/// PLAN-063 / T-086：长按车速模拟按钮。按住加速、松手滑行回落，速度归零后闸门自动恢复。
+/// 滑行回落期间仍可按住再次加速（enabled 不含 speedSimActive），符合"回落中途再按下继续加速"。
+struct SpeedSimButton: View {
+    @ObservedObject var navi = NaviBridge.shared
+    let enabled: Bool
+    @State private var pressing = false
+
+    private let maxKmh: Double = 200
+
+    private var title: String {
+        if pressing { return "加速中 · \(navi.uiSpeed) km/h" }
+        if navi.speedSimActive { return "滑行回落中 · \(navi.uiSpeed) km/h" }
+        return "长按加速模拟（松手自然回落）"
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(enabled ? ContentView.cyan.opacity(0.35) : Color.gray.opacity(0.4))
+            GeometryReader { g in
+                Capsule().fill(Color.orange.opacity(0.75))
+                    .frame(width: g.size.width * CGFloat(min(maxKmh, Double(max(0, navi.uiSpeed))) / maxKmh))
+            }
+            Text(title).font(.headline).foregroundColor(.white).frame(maxWidth: .infinity)
+        }
+        .frame(height: 46).clipShape(Capsule()).contentShape(Capsule())
+        .onLongPressGesture(minimumDuration: 0.1, pressing: { down in
+            guard enabled else { return }
+            if down && !pressing { pressing = true; SpeedSimulator.shared.press() }
+            if !down && pressing { pressing = false; SpeedSimulator.shared.release() }
+        }) { }
     }
 }
 
