@@ -70,8 +70,8 @@ inline void draw(bool valid, int hour, int minute, float second) {              
     char b[6]; snprintf(b, sizeof(b), "%d", speedKmh);                                                              // 速度整数转文本：6 字节栈缓冲（容纳 "999" + '\0' 绰绰有余），不用 String 避免每帧堆分配
     const int numW = (int)strlen(b) * 12, unitW = 24;                                                               // numW=数字宽（字符数×6px×字号2）；unitW="km/h" 宽（4 字符×6px×字号1=24px）
     const float x = CX - (numW + 4 + unitW) * .5f;                                                                  // 组合总宽 = 数字 + 4px 间隔 + 单位；x 为整组左起点，使整组在屏幕水平居中
-    label(b, x + numW * .5f, CY + 80.f, 2, PAL_INK);                                                                // 速度数字：字号 2 白色，中心 y = 盘心下方 80px（避开 6 点数字与中心毂）
-    label("km/h", x + numW + 4 + unitW * .5f, CY + 84.f, 1, PAL_DIM);                                               // 单位：字号 1 灰色，中心 y 再下移 4px 补偿字号差（2 的半高 8px vs 1 的半高 4px）
+    label(b, x + numW * .5f, CY + 120.f, 3, PAL_INK);                                                                // 速度数字：字号 2 白色，中心 y = 盘心下方 80px（避开 6 点数字与中心毂）
+    label("km/h", x + numW + 4 + unitW * .5f, CY + 124.f, 2, PAL_DIM);                                               // 单位：字号 1 灰色，中心 y 再下移 4px 补偿字号差（2 的半高 8px vs 1 的半高 4px）
   }
 
   // ---- 【第 3 层】时针（白色 baton 风锥形针，抗锯齿） ----

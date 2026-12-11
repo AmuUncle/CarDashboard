@@ -47,7 +47,7 @@ inline void draw(const Style &s, bool valid, int hour, int minute, float second)
   // 分针刻度：有外圈分钟数字时整圈往里收，给数字让位（同参考项目布局）。
   const float rOut = s.minuteNumbers ? 185.f : 208.f;
   for (int i = 0; i < 60; ++i) {
-    if (i == 0 || i == 1 || i == 59) continue;   // 顶部三格留空（状态层位置，同 DialClassic）
+    //if (i == 0 || i == 1 || i == 59) continue;   // 顶部三格留空（状态层位置，同 DialClassic）
     const bool five = (i % 5 == 0);
     const float rIn = s.minuteNumbers ? (five ? rOut - 12.f : rOut - 8.f)
                                       : (five ? rOut - 20.f : rOut - 9.f);

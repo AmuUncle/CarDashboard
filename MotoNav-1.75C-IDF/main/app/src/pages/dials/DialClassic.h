@@ -58,7 +58,7 @@ inline void draw(bool valid, int hour, int minute, float second) {
   gfx->fillScreen(C_BLACK);
   DialCommon::baseRings();
   for (int i = 0; i < 60; ++i) {
-    if (i == 0 || i == 1 || i == 59) continue;   // 顶部三格留空给状态栏
+    //if (i == 0 || i == 1 || i == 59) continue;   // 顶部三格留空给状态栏
     float x0, y0, x1, y1;
     const bool major = (i % 5 == 0);
     DialCommon::point(i * 6.f, major ? 184.f : 194.f, x0, y0);

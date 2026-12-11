@@ -9,7 +9,7 @@ static const DialPocket::Style STYLE = {
   NUM, 5, 92, false, true, true,
   0x0020, 0x1082, 0xF77B, 0x9CD3, 0xCE9A, 0x7C31, 0xDEFC, 0xDEFC,
   0.48f, 0.74f, 0.82f, 6.f, 4.f, 2.f,
-  330, 3                        // 速度窗：6 点数字（y=374）上方，字号 3
+  320, 3                        // 速度窗：6 点数字（y=374）上方，字号 3
 };
 inline void draw(bool valid, int hour, int minute, float second) {
   DialPocket::draw(STYLE, valid, hour, minute, second);
