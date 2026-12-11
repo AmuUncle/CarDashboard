@@ -86,6 +86,15 @@ void drawHomeClock(bool force);
 void dialStyleSet(int id);
 void dialCycle();
 void dialDogRelease();
+// PLAN-062 robot-face 表情表盘
+void roboFaceShuffle();
+void roboFaceEnter(uint32_t now);
+void roboFaceBlit3x(const uint8_t *fb);
+void roboFaceTick(uint32_t now);
+// PLAN-066/T-089 Robot Face 闲时屏保
+void screenSaverKick();
+void screenSaverStateTick(uint32_t now);
+void screenSaverDraw(uint32_t now);
 void drawPairScreen();
 // PLAN-041 巡航路名跑马灯：新 #CN 复位，主循环 100ms 推进
 void cruiseRoadResetScroll();

@@ -115,12 +115,11 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..9（8 为渐变纯速度、9 为小财犬）；旧编号 10 作为兼容别名。
+  // 表盘样式切换：#DIAL,0..10（8 渐变纯速度、9 小财犬、10 robot-face 表情）。PLAN-065 已去除旧 id=10 别名。
   // 回 ACK "DIAL,n"（失败时回当前值）。
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
-    if (id == 10) dialStyleSet(DIAL_GRADIENT_SPEED);
-    else if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
+    if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
     pendingDialAck = "DIAL," + String(dialStyle);
     return;
   }

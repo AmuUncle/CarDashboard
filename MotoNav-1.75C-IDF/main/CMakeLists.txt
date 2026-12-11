@@ -43,6 +43,15 @@ idf_component_register(
         # 第0套 cruise_bg.cpp 保持不变（已验收字节不动）。
         "app/resources/cruise_bg2.cpp"
         "app/resources/cruise_bg_sets.cpp"
+        # PLAN-062：robot-face v0.3.1 表情动画库 7 个 core .c（独立 TU，纯 C99，无 malloc/全局状态）。
+        # 不取 face_ssd1306.c（I2C 适配器，会引入 esp_lcd/i2c 依赖）；只依赖 math.h/string.h。
+        "app/libraries/robot_face/src/face.c"
+        "app/libraries/robot_face/src/face_draw.c"
+        "app/libraries/robot_face/src/face_emoji.c"
+        "app/libraries/robot_face/src/face_model.c"
+        "app/libraries/robot_face/src/face_noise.c"
+        "app/libraries/robot_face/src/face_overlays.c"
+        "app/libraries/robot_face/src/face_presets.c"
     INCLUDE_DIRS
         "."
         "compat"
@@ -53,6 +62,8 @@ idf_component_register(
         "app/libraries/SensorLib/src"
         "app/libraries/MotoNavIpcStackGuard"
         "app/libraries/MotoNavIpcStackGuard/src"
+        "app/libraries/robot_face/include"
+        "app/libraries/robot_face/src"
     REQUIRES
         nvs_flash
         esp_system

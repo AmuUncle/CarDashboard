@@ -37,6 +37,7 @@
 #include "src/pages/NotificationBanner.h"   // PLAN-054：ANCS 通知消费 + 顶部横幅（依赖 IncomingCall 的 callOn/callNum）
 #include "src/pages/WeatherPage.h"
 #include "src/pages/PageNavigation.h"
+#include "src/power/ScreenSaver.h"  // PLAN-066/T-089：闲时屏保（依赖上面的页面状态变量，故放在 PageNavigation.h 之后）
 #include "src/map/MapState.h"
 #include "src/map/VectorMapReceiver.h"
 #include "src/map/RasterDecoder.h"
@@ -112,16 +113,18 @@ void setup() {
     bootBrand = BootAnimation::valid(pr.getInt("bootbrand", 0));
     const int savedDialStyle = pr.getInt("dialstyle", DIAL_CLASSIC);
     const int savedDialRevision = pr.getInt("dialrev", 0);
-    const bool migrateDialStyle = savedDialRevision < 1;
-    if (savedDialRevision >= 1) {
+    // PLAN-065：dialrev=2 编号填平（表情 11→10、删 id=10 别名）。旧 rev<2 需迁移：
+    //   旧 11（原表情盘）→ 10；旧 10（原 legacy 别名=渐变速度）→ 8；旧 0~9 原样。
+    const bool migrateDialStyle = savedDialRevision < 2;
+    if (migrateDialStyle) {
+      if (savedDialStyle == 11) dialStyle = DIAL_ROBO_FACE;
+      else if (savedDialStyle == 10) dialStyle = DIAL_GRADIENT_SPEED;
+      else if (savedDialStyle >= DIAL_CLASSIC && savedDialStyle <= DIAL_DOG)
+        dialStyle = savedDialStyle;
+      else dialStyle = DIAL_CLASSIC;
+    } else {
       dialStyle = (savedDialStyle >= 0 && savedDialStyle < DIAL_COUNT)
           ? savedDialStyle : DIAL_CLASSIC;
-    } else if (savedDialStyle == 10) {
-      dialStyle = DIAL_GRADIENT_SPEED;                          // 旧版 10 号渐变速度表盘
-    } else if (savedDialStyle >= DIAL_CLASSIC && savedDialStyle <= DIAL_MINIMAL) {
-      dialStyle = savedDialStyle;
-    } else {
-      dialStyle = DIAL_CLASSIC;                                 // 旧 8/9 含义冲突，安全回到经典
     }
     // PLAN-042 巡航布局：默认 1（新示意图布局），越界回落 1
     cruiseLayout = pr.getInt("cruiselayout", 1);
@@ -141,7 +144,7 @@ void setup() {
       Preferences writePr;
       if (writePr.begin("motonav", false)) {
         writePr.putInt("dialstyle", dialStyle);
-        writePr.putInt("dialrev", 1);
+        writePr.putInt("dialrev", 2);   // PLAN-065：写回新编号版本，避免下次开机重复迁移
         writePr.end();
       }
     }
@@ -381,6 +384,7 @@ void loop() {
   if(deviceControls.activityWake(navigating,pairOn || pairReq || callOn))controlWake();
   if(!deviceControls.asleep && knownPower && deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
       idlePowerSupply.batteryOnly,navigating || interacting))controlSleep();
+  screenSaverStateTick(millis());  // PLAN-066：闲时检测（读 idlePowerOffTimer.since，须在 idlePowerOffDue 之后）
   gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3));
   if(!deviceControls.asleep) {
   gInstrumentPageTick();
@@ -492,8 +496,9 @@ void loop() {
   const bool showLight=(trafficLightLab.valid(lightNow) || trafficLightFrame.valid(lightNow) || lightPreview) && conn && page==0 && !sliding && !pairOn && !callOn && !fxOn && !staleShown;
   static bool lightShown=false;
   static uint32_t lightDrawAt=0;
-  animateCat();
-  drawHomeClock();
+  // PLAN-066：屏保期间跳过常规表盘/猫动画；退出帧强制重画原表盘（防渐变速度盘去抖留黑）
+  if (screenSaverRedrawPending) { drawHomeClock(true); screenSaverRedrawPending = false; }
+  else if (!screenSaverOn) { animateCat(); drawHomeClock(); }
   if(showLight) {
     if(!lightShown || needFlush || lightNow-lightDrawAt>=200) {
       drawTrafficLightLab(lightNow);lightDrawAt=lightNow;
@@ -510,6 +515,7 @@ void loop() {
 
   controlDrawLock();
   drawAncsBanner();                                    // PLAN-054：ANCS 横幅叠加在推屏前（不替换当前页面）
+  screenSaverDraw(millis());                           // PLAN-066：屏保最后落笔，覆盖横幅/状态栏，纯黑底+表情
   // 6. 有变化才把画布推到屏幕（小地图帧异步推送，其他画面同步推送）
   if (needFlush && !sliding) {
     if (frameIsMap) flushAsync();

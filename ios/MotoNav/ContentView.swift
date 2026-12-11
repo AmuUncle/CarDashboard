@@ -980,15 +980,20 @@ struct PillButton: View {
 
 /// PLAN-063 / T-086：长按车速模拟按钮。按住加速、松手滑行回落，速度归零后闸门自动恢复。
 /// 滑行回落期间仍可按住再次加速（enabled 不含 speedSimActive），符合"回落中途再按下继续加速"。
+///
+/// 手势实现坑（T-086 修复）：SwiftUI `onLongPressGesture` 语义是「按够时长触发一次」，
+/// perform 后手势即完成、pressing 收到 false——按住 0.1s 就自动 release，无法持续加速。
+/// 改用 UIKit `UILongPressGestureRecognizer` 的 .began/.ended，挂在 UIView 上不受 body 重算影响，
+/// 且允许与 ScrollView 滚动共存（见 SpeedSimGestureHost）。
 struct SpeedSimButton: View {
     @ObservedObject var navi = NaviBridge.shared
     let enabled: Bool
-    @State private var pressing = false
+    @State private var held = false
 
     private let maxKmh: Double = 200
 
     private var title: String {
-        if pressing { return "加速中 · \(navi.uiSpeed) km/h" }
+        if held { return "加速中 · \(navi.uiSpeed) km/h" }
         if navi.speedSimActive { return "滑行回落中 · \(navi.uiSpeed) km/h" }
         return "长按加速模拟（松手自然回落）"
     }
@@ -1002,12 +1007,74 @@ struct SpeedSimButton: View {
             }
             Text(title).font(.headline).foregroundColor(.white).frame(maxWidth: .infinity)
         }
-        .frame(height: 46).clipShape(Capsule()).contentShape(Capsule())
-        .onLongPressGesture(minimumDuration: 0.1, pressing: { down in
+        .frame(height: 46).clipShape(Capsule())
+        .overlay(
+            SpeedSimGestureHost(enabled: enabled) {
+                held = true
+                SpeedSimulator.shared.press()
+            } onRelease: {
+                held = false
+                SpeedSimulator.shared.release()
+            }
+        )
+    }
+}
+
+/// UIKit 长按手势宿主：UILongPressGestureRecognizer 的 .began=按下、.ended/.cancelled=抬手，
+/// 天然表达「持续按住」；minimumPressDuration 0.12s 避免正常滚动误触发；
+/// cancelsTouchesInView=false + 允许与 ScrollView pan 共存，按钮区域仍可滚动列表。
+struct SpeedSimGestureHost: UIViewRepresentable {
+    let enabled: Bool
+    let onPress: () -> Void
+    let onRelease: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = true
+        let lp = UILongPressGestureRecognizer(target: context.coordinator,
+                                              action: #selector(Coordinator.onLongPress(_:)))
+        lp.minimumPressDuration = 0.12
+        lp.cancelsTouchesInView = false
+        lp.delegate = context.coordinator
+        v.addGestureRecognizer(lp)
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        let c = context.coordinator
+        c.enabled = enabled
+        c.onPress = onPress
+        c.onRelease = onRelease
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = false
+        var onPress: (() -> Void)?
+        var onRelease: (() -> Void)?
+        private var pressing = false
+
+        @objc func onLongPress(_ g: UILongPressGestureRecognizer) {
             guard enabled else { return }
-            if down && !pressing { pressing = true; SpeedSimulator.shared.press() }
-            if !down && pressing { pressing = false; SpeedSimulator.shared.release() }
-        }) { }
+            switch g.state {
+            case .began:
+                pressing = true
+                onPress?()
+            case .ended, .cancelled, .failed:
+                guard pressing else { return }
+                pressing = false
+                onRelease?()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }
 

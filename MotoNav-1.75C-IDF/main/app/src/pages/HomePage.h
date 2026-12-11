@@ -36,6 +36,8 @@ char homeClockDate[11]={};
 #include "dials/DialBlack.h"
 // 独立绘制三款（极简黑盘/橙扇大数字/绿大数字）：各自自包含，只依赖 DialCommon/DialClassic 工具。
 #include "dials/DialMinimal.h"
+// PLAN-062：robot-face v0.3.1 表情表盘（纯 C 库，公开头自带 extern "C"）
+#include "robot_face.h"
 uint16_t riderColor(char ch) {
   switch (ch) {
     case 'K': return 0x18C6;
@@ -148,11 +150,104 @@ bool dialPickerAnimating = false;
 int8_t dialPickerAnimSign = 0;
 uint32_t dialPickerAnimAt = 0, dialPickerAnimDrawAt = 0;
 
+// ===== PLAN-062 robot-face 表情表盘状态（静态、无堆、无 PSRAM）=====
+static face_t roboFaceMain;                            // 主表情状态（调用方持有）
+static face_t roboFaceThumb;                           // 缩略图专用实例（固定表情，不污染主状态）
+static uint8_t roboFaceFb[FACE_FB_SIZE];               // 1024B SSD1306 页格式帧缓冲
+static uint8_t roboFaceShuffleSeq[FACE_EMO_COUNT - 1];  // 洗牌序列：只装 1..22（非 neutral）
+static int roboFaceShuffleIdx = FACE_EMO_COUNT - 1;     // ==22 表示需要重新洗牌
+static bool roboFaceInserting = false;                  // false=neutral 待机 / true=表情插播中
+static uint32_t roboFaceWaitMs = 10000;                 // 本次 neutral 待机时长（10~60s 随机）
+static uint32_t roboFaceSwitchAt = 0;                   // 当前阶段起点时间戳
+static uint32_t roboFaceDrawAt = 0;                     // 限帧时间戳
+static bool roboFaceReady = false;                      // 是否已进入初始化（切表盘时重置）
+static const uint16_t ROBO_FACE_COLOR = 0xF7FF;         // 偏青白，观感柔和
+static const uint32_t ROBO_WAIT_MIN_MS = 10000;         // 待机下限 10s
+static const uint32_t ROBO_WAIT_SPAN_MS = 50001;        // 随机跨度 10s+[0,50000] = 10~60s（含端点）
+static const uint32_t ROBO_INSERT_MS = 8000;            // 插播固定 8s
+
 const char *dialStyleName(int id) {
   static const char *names[DIAL_COUNT] = {
-    "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal", "Gradient", "Lucky Dog"
+    "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal",
+    "Gradient", "Lucky Dog", "Robot Face"
   };
   return (id >= 0 && id < DIAL_COUNT) ? names[id] : "Watch Face";
+}
+
+// ===== PLAN-062 robot-face 表情表盘核心函数 =====
+// Fisher-Yates 洗牌：22 种非 neutral 表情不重复轮播，播完一轮重洗
+void roboFaceShuffle() {
+  const int n = FACE_EMO_COUNT - 1;  // 22 种非 neutral
+  for (int i = 0; i < n; ++i) roboFaceShuffleSeq[i] = (uint8_t)(i + 1);  // 1..22，跳过 neutral=0
+  for (int i = n - 1; i > 0; --i) {
+    const int j = esp_random() % (i + 1);
+    const uint8_t t = roboFaceShuffleSeq[i];
+    roboFaceShuffleSeq[i] = roboFaceShuffleSeq[j];
+    roboFaceShuffleSeq[j] = t;
+  }
+  roboFaceShuffleIdx = 0;
+}
+
+// 抽本次 neutral 待机时长：10~60s（含端点）
+static uint32_t roboFaceRandomWait() {
+  return ROBO_WAIT_MIN_MS + (esp_random() % ROBO_WAIT_SPAN_MS);
+}
+
+// 进入表情表盘：初始化状态 + 洗牌 + 默认 neutral 待机（不立即设表情）
+void roboFaceEnter(uint32_t now) {
+  face_init(&roboFaceMain, esp_random());
+  roboFaceShuffle();
+  face_set_emotion(&roboFaceMain, FACE_EMO_NEUTRAL);
+  roboFaceInserting = false;
+  roboFaceWaitMs = roboFaceRandomWait();
+  roboFaceSwitchAt = now;
+  roboFaceDrawAt = 0;
+}
+
+// 把 1bpp 页格式 fb 解包成 3× 放大 RGB565 画到当前帧缓冲（背景已 fillScreen 清黑）
+// fb[(y >> 3) * FACE_W + x] 的 bit (y & 7) = 该像素亮/灭
+void roboFaceBlit3x(const uint8_t *fb) {
+  const int x0 = CX - (FACE_W * 3) / 2;   // 233 - 192 = 41
+  const int y0 = CY - (FACE_H * 3) / 2;   // 233 - 96 = 137
+  for (int py = 0; py < FACE_H; ++py) {
+    const uint8_t rowBit = 1u << (py & 7);
+    const int rowBase = (py >> 3) * FACE_W;
+    const int dy = y0 + py * 3;
+    for (int px = 0; px < FACE_W; ++px) {
+      if (!(fb[rowBase + px] & rowBit)) continue;   // 灭：跳过（背景已清黑）
+      gfx->fillRect(x0 + px * 3, dy, 3, 3, ROBO_FACE_COLOR);
+    }
+  }
+}
+
+// 主表情每帧推进（内部限帧 30fps）：neutral 待机/插播两态切换 + 渲染上屏
+void roboFaceTick(uint32_t now) {
+  if (uint32_t(now - roboFaceDrawAt) < 33) return;
+  roboFaceDrawAt = now;
+  face_tick(&roboFaceMain, 1.f / FACE_FPS);
+  const uint32_t elapsed = (uint32_t)(now - roboFaceSwitchAt);
+  if (!roboFaceInserting) {
+    // 待机：等够随机时长 → 插播一个非 neutral 表情
+    if (elapsed >= roboFaceWaitMs) {
+      if (roboFaceShuffleIdx >= FACE_EMO_COUNT - 1) roboFaceShuffle();
+      face_set_emotion(&roboFaceMain, (face_emotion_t)roboFaceShuffleSeq[roboFaceShuffleIdx++]);
+      roboFaceInserting = true;
+      roboFaceSwitchAt = now;
+    }
+  } else {
+    // 插播：8s 后回 neutral，重抽等待时长开新一轮
+    if (elapsed >= ROBO_INSERT_MS) {
+      face_set_emotion(&roboFaceMain, FACE_EMO_NEUTRAL);
+      roboFaceInserting = false;
+      roboFaceWaitMs = roboFaceRandomWait();
+      roboFaceSwitchAt = now;
+    }
+  }
+  face_render(&roboFaceMain, roboFaceFb);
+  gfx->fillScreen(C_BLACK);
+  roboFaceBlit3x(roboFaceFb);
+  drawStatus();
+  needFlush = true;
 }
 
 void drawDialMini(int id, int cx, int cy, float r) {
@@ -183,6 +278,14 @@ void drawDialMini(int id, int cx, int cy, float r) {
       gfx->fillCircle(cx, cy + r * .10f, r * .055f, C_BLACK);
       printCentered("DOG", cx, cy + r * .55f, 1, 0xFEA0);
       break;
+    case DIAL_ROBO_FACE:               // 静态卡通眼缩略图（缩略图确定性，不跑 face_render）
+      gfx->drawCircle(cx, cy, r, 0x07FF);
+      gfx->fillRoundRect(cx - r * .68f, cy - r * .30f, r * .50f, r * .48f, r * .12f, 0x07FF);
+      gfx->fillRoundRect(cx + r * .18f, cy - r * .30f, r * .50f, r * .48f, r * .12f, 0x07FF);
+      gfx->fillCircle(cx - r * .43f, cy - r * .06f, r * .10f, C_BLACK);
+      gfx->fillCircle(cx + r * .43f, cy - r * .06f, r * .10f, C_BLACK);
+      printCentered("^_^", cx, cy + r * .38f, 1, 0x07FF);
+      break;
     default: DialClassic::mini(cx, cy, r); break;
   }
 }
@@ -210,6 +313,13 @@ bool dialPickerCapture(int id, uint16_t *thumb) {
       if (DogAnim::ensureBuffers() && DialDog::draw(now)) break;
       DialDog::drawUnavailable();
       break;
+    case DIAL_ROBO_FACE: {              // 独立静态表情实例，固定 HAPPY，避免污染正在播放的主表情
+      face_init(&roboFaceThumb, 0x5EEDu);
+      face_set_emotion(&roboFaceThumb, FACE_EMO_HAPPY);
+      face_render(&roboFaceThumb, roboFaceFb);
+      roboFaceBlit3x(roboFaceFb);
+      break;
+    }
     default: DialClassic::draw(valid, hour, minute, second); break;
   }
   const uint16_t *frame = gfx->getFramebuffer();
@@ -341,14 +451,16 @@ void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要�
 void dialDogRelease() { DogAnim::releaseBuffers(); }
 void dialStyleSave() {
   Preferences pr;
-  if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.putInt("dialrev", 1); pr.end(); }
+  if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.putInt("dialrev", 2); pr.end(); }
 }
 void dialStyleSet(int id) {
+  screenSaverKick();  // PLAN-066：改表盘（板端选择器 / app #DIAL）算作人为操作，立即退出屏保
   if (id < 0 || id >= DIAL_COUNT) return;
   dialPickerReleaseThumbs();
   dialPickerActive = false;
   if (dialStyle == DIAL_DOG && id != DIAL_DOG) dialDogRelease();
   if (dialStyle != DIAL_DOG && id == DIAL_DOG) DialDog::enter(millis());
+  if (id == DIAL_ROBO_FACE) roboFaceReady = false;   // PLAN-062：切入表情表盘时重新洗牌初始化
   dialStyle = id;
   dialStyleSave();
   if (onWaitScreen && page == 0 && !inNav) drawHomeClock(true);
@@ -383,6 +495,11 @@ void drawHomeClock(bool force=false) {
     DialGradientSpeed::draw();
     drawStatus();
     needFlush = true;
+    return;
+  }
+  if (dialStyle == DIAL_ROBO_FACE) {     // PLAN-064：neutral 待机 + 随机 10~60s 插播表情 8s
+    if (!roboFaceReady || force) { roboFaceEnter(now); roboFaceReady = true; }
+    roboFaceTick(now);                    // 内部限帧 30fps，并置 needFlush
     return;
   }
   if (dialStyle == DIAL_DOG) {
