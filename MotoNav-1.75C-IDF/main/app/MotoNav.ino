@@ -134,6 +134,9 @@ void setup() {
     if (cruiseBgStyle < 0 || cruiseBgStyle >= CruiseBgSets::COUNT) cruiseBgStyle = 0;
     pageTransitionStyle = pr.getInt("pagetrans", 0);
     if (pageTransitionStyle < 0 || pageTransitionStyle > 1) pageTransitionStyle = 0;
+    // PLAN-068：自动关机默认永不；非法 NVS 值一并回落 0
+    const uint32_t savedAutoPowerOff = pr.getUInt("autopoweroff", 0);
+    autoPowerOffSec = autoPowerOffValid(savedAutoPowerOff) ? savedAutoPowerOff : 0;
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）
@@ -356,6 +359,8 @@ void loop() {
       bool wasNav = inNav;
       resetNavState();
       staleShown = false;
+      // PLAN-068：断连瞬间重新计满关机倒计时（也同步刷新休眠/屏保闲时基准）
+      idlePowerOffReset(&idlePowerOffTimer, millis());
       drawWaiting(wasNav ? WAIT_LOST : WAIT_NOLINK);   // 导航途中断开 → 红色 LINK LOST
     }
   }
@@ -380,9 +385,15 @@ void loop() {
   const bool interacting = pairOn || pairReq || callOn || touchDown || dragging || sliding || deviceControls.stableBoot;
   const bool knownPower = idlePowerSupply.sampled && idlePowerSupply.valid &&
       uint32_t(millis()-idlePowerSupply.checkedAt)<=1500;
-  const bool hardOffDue=idlePowerOffDue(&idlePowerOffTimer,millis(),navigating,interacting || !knownPower);
+  // PLAN-068：蓝牙认证连接期间永不自动关机；断连后按 App 设定档位计时
+  const uint32_t powerOffLimitMs =
+      (!conn && autoPowerOffSec) ? (uint32_t)autoPowerOffSec * 1000UL : 0;
+  const bool hardOffDue=idlePowerOffDue(&idlePowerOffTimer,millis(),navigating,
+      interacting || !knownPower, powerOffLimitMs);
   if(deviceControls.activityWake(navigating,pairOn || pairReq || callOn))controlWake();
-  if(!deviceControls.asleep && knownPower && deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
+  // PLAN-068：外接直供电时不自动屏幕休眠（手动电源键休眠不受影响）
+  if(!deviceControls.asleep && knownPower && idlePowerSupply.batteryOnly &&
+      deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
       idlePowerSupply.batteryOnly,navigating || interacting))controlSleep();
   screenSaverStateTick(millis());  // PLAN-066：闲时检测（读 idlePowerOffTimer.since，须在 idlePowerOffDue 之后）
   gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3));
@@ -538,7 +549,8 @@ void loop() {
     if(!queued) {
       idlePowerPollSupply(true);
       if(idlePowerSupplyAllowsOff(&idlePowerSupply,millis()) &&
-         idlePowerOffDue(&idlePowerOffTimer,millis(),navigating,interacting))idlePowerOffShutdown();
+         idlePowerOffDue(&idlePowerOffTimer,millis(),navigating,interacting,
+                         powerOffLimitMs))idlePowerOffShutdown();
     }
   }
   controlSendStatus();

@@ -29,6 +29,23 @@ int hexVal(char c) {
   return 0xF;
 }
 
+// PLAN-068：严格解析 "#AUTOFF,n"；拒绝空串、非数字、尾字符与非法档位。
+static bool parseAutoPowerOff(const String &m, uint32_t &sec) {
+  if (!m.startsWith("#AUTOFF,")) return false;
+  const String tail = m.substring(8);
+  if (!tail.length() || tail.length() > 5) return false;
+  uint32_t value = 0;
+  for (unsigned i = 0; i < tail.length(); i++) {
+    const char c = tail.charAt(i);
+    if (c < '0' || c > '9') return false;
+    value = value * 10 + (uint32_t)(c - '0');
+    if (value > 10800) return false;
+  }
+  if (!autoPowerOffValid(value)) return false;
+  sec = value;
+  return true;
+}
+
 // 处理文字类消息
 void handleText(const String &m) {
   if(controlCommand(m))return;
@@ -121,6 +138,24 @@ void handleText(const String &m) {
     const int id = m.substring(6).toInt();
     if (id >= 0 && id < DIAL_COUNT) dialStyleSet(id);
     pendingDialAck = "DIAL," + String(dialStyle);
+    return;
+  }
+  // PLAN-068 自动关机档位：0=永不，300/900/1800/3600/10800 秒。
+  // 回 ACK "AUTOFF,n"（非法值不改状态，仍回当前生效值）。
+  if (m.startsWith("#AUTOFF,")) {
+    uint32_t sec = 0;
+    if (parseAutoPowerOff(m, sec) && sec != autoPowerOffSec) {
+      autoPowerOffSec = sec;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putUInt("autopoweroff", sec); pr.end(); }
+      idlePowerOffReset(&idlePowerOffTimer, millis());   // 改档位不因历史闲置立刻关机
+      LOGI("AUTOFF sec=%u", (unsigned)sec);
+    }
+    pendingAutoPowerAck = "AUTOFF," + String((unsigned long)autoPowerOffSec);
+    return;
+  }
+  if (m == "#AUTOFF?") {
+    pendingAutoPowerAck = "AUTOFF," + String((unsigned long)autoPowerOffSec);
     return;
   }
   // PLAN-042 巡航仪表布局切换：#LAYOUT,0..1；回 ACK "LAYOUT,n"（失败回当前值）。

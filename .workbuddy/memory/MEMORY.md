@@ -16,6 +16,9 @@ vendored MIT 库 `main/app/libraries/robot_face/`（GitLab **v0.3.1**，23 情�
 ## Robot Face 闲时屏保（PLAN-066/T-089，已实施待验收）
 非巡航/导航/无人为操作（含 app 改表盘）时，闲时 60~90s 随机弹出黑底+随机表情 10~30s，人为或到时立即回原界面。核心：**复用 `idlePowerOffTimer.since`（DeviceContext.h:166）作"最后人为活动"信号**——触摸/BOOT键/电源键/配对/来电/拖拽/滑动都维护它，BLE 心跳 `P`/遥测 `#v#GPS` 不重置；app 改表盘靠 `dialStyleSet` 加 `screenSaverKick()` 覆盖（板端+BLE 两条路径）。新增 `src/power/ScreenSaver.h`（独立 face_t+1024B fb 静态无 PSRAM，复用 roboFaceBlit3x），MotoNav.ino 四处接线，FunctionDeclarations.h 三声明。退出用 redrawPending 强制重画原表盘（防渐变速度盘去抖留黑）。**坑：ScreenSaver.h 必须 include 在 PageNavigation.h 之后（非 HomePage.h 之后）**——函数体引用的 pairOn/callOn/fxOn/dragging 都在 :34~39 才定义；screenSaverKick 靠 FunctionDeclarations.h(:10) 声明提前可见。状态机两态 IDLE/SHOW，闲时阈值/显示时长变量集中文件顶部便于将来 app 配。详见 docs/plans/PLAN-066。
 
+## 自动关机与屏保闲时基准（PLAN-068/T-091、PLAN-067/T-090，待验收）
+`IdlePowerOff.h` 已参数化：`idlePowerOffDue(...,limitMs)`，`0=永不`且**不重置 since**（保住屏保/休眠基准），固定 5min 宏已删。全局 `autoPowerOffSec`（NVS `autopoweroff`，档位 0/300/900/1800/3600/10800s，默认 0）经 BLE `#AUTOFF,n` / `#AUTOFF?`、ACK `AUTOFF,n` 控制，固件 NVS 权威；蓝牙认证连接期间永不关机，断连重置计时，仅电池供电才可能关机，外接直供不自动休眠但屏保照常。屏保另用 `screenSaverLastExitAt`（取上次退出与人为活动 since 较晚者）作闲时基准，退出后不再立刻重触发，**不碰 `idlePowerOffTimer.since`**。详见 PLAN-068/067 与 LOG-2026-12-11-auto-poweroff-and-screensaver.md。
+
 ## 分区与 Flash（T-017，PLAN-019）
 32MB QIO 80MHz flash，`partitions_motonav.csv` 由 sdkconfig `PARTITION_TABLE_CUSTOM_FILENAME` 指向。单 app 无 OTA 无 FAT：`nvs 0x9000/20K`（**永不移动**，保住 Preferences/BLE 绑定/dialstyle/日志等级）+ `app0 app,factory,0x10000,0x1FE0000`（31.875 MiB）+ `coredump 0x1FF0000/64K`。删 otadata 后 subtype 必须 `factory`；**改 CSV 后必须 `idf.py fullclean`**（CMake 缓存分区信息）。16MB XIP 边界：分区 size 只是容器上限，声明 31.875 MiB 不影响启动；镜像涨到 >16MB 才需评估 experimental 的 `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`（未开、别贸然开）。资源：464×464 RGB565 单张 420.5 KiB；招财犬 24 帧 RLE 1.38 MiB（T-018）；镜像 3.57 MiB，XIP 余量 12.4 MiB。
 

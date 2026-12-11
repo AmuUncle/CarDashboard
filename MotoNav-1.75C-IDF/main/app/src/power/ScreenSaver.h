@@ -17,6 +17,7 @@ static bool     screenSaverRedrawPending = false;  // 退出后强制重画一�
 static uint32_t screenSaverStartSince    = 0;      // 进入时记录的 since（人为检测基准）
 static uint32_t screenSaverUntil         = 0;      // 本次显示结束时刻
 static uint32_t screenSaverNextIdleMs    = 0;      // 本轮闲时阈值（0=首轮待抽）
+static uint32_t screenSaverLastExitAt    = 0;      // 上次屏保退出时刻（闲时基准，独立于关机计时）
 static uint32_t ssDrawAt                 = 0;      // 限帧时间戳
 static face_t   ssFace;                           // 屏保专用表情实例（不污染表盘 face）
 static uint8_t  ssFb[FACE_FB_SIZE];               // 1024B 页格式帧缓冲（静态，无 PSRAM）
@@ -39,6 +40,7 @@ void screenSaverStateTick(uint32_t now) {
         pairOn || pairReq || callOn || fxOn || dialPickerActive || staleShown;
     if (humanActed || timedOut || condBroken) {
       screenSaverOn = false;
+      screenSaverLastExitAt = now;                            // 闲时从"本次退出"重新起算
       screenSaverRedrawPending = true;                        // 下一帧强制重画原表盘
       screenSaverNextIdleMs = ssIdleMinMs + ssRand(ssIdleJitter);  // 重抽下一轮
     }
@@ -50,7 +52,10 @@ void screenSaverStateTick(uint32_t now) {
       dialPickerActive || staleShown) return;
   if (screenSaverNextIdleMs == 0)
     screenSaverNextIdleMs = ssIdleMinMs + ssRand(ssIdleJitter);
-  if ((uint32_t)(now - idlePowerOffTimer.since) < screenSaverNextIdleMs) return;
+  // 取"最后人为活动"与"上次屏保退出"中较晚者，避免退出后立刻重触发
+  const uint32_t idleBase = screenSaverLastExitAt > idlePowerOffTimer.since
+                            ? screenSaverLastExitAt : idlePowerOffTimer.since;
+  if ((uint32_t)(now - idleBase) < screenSaverNextIdleMs) return;
 
   // 进入屏保：随机一个表情（0~22 全池）
   screenSaverOn = true;

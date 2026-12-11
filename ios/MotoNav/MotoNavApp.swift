@@ -58,6 +58,10 @@ struct MotoNavApp: App {
             if p.first == "LAYOUT", p.count == 2, let v = Int(p[1]) {
                 NaviBridge.shared.cruiseReply("LAYOUT", v); return
             }
+            // PLAN-068 自动关机档位回包：ACK "AUTOFF,n" 与查询回包同格式。
+            if p.first == "AUTOFF", p.count == 2, let v = Int(p[1]) {
+                NaviBridge.shared.autoPowerReply(v); return
+            }
             if p.first == "BOOT", p.count >= 2, let id = Int(p[1]) { Settings.shared.bootReply(id); return }
             if p.count >= 3, p[0] == "T", p[1] == "M" { MusicBridge.shared.handle(p[2]); return }
             if p.first == "T", p.count >= 2 {

@@ -49,6 +49,10 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)pendingTransitionAck.c_str(), pendingTransitionAck.length());
     txChar->notify(); pendingTransitionAck = "";
   }
+  if (pendingAutoPowerAck.length()) {
+    txChar->setValue((uint8_t *)pendingAutoPowerAck.c_str(), pendingAutoPowerAck.length());
+    txChar->notify(); pendingAutoPowerAck = "";
+  }
   if (pendingBgAck.length()) {
     txChar->setValue((uint8_t *)pendingBgAck.c_str(), pendingBgAck.length());
     txChar->notify(); pendingBgAck = "";

@@ -52,6 +52,8 @@ String pendingBgAck;
 // 页面换页效果：0=原有叠层滑动，1=iOS 桌面式同速平移。
 int pageTransitionStyle = 0;
 String pendingTransitionAck;
+// PLAN-068 自动关机设置回包
+String pendingAutoPowerAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式
@@ -165,6 +167,14 @@ int cruiseRoadOffset = 0;
 uint32_t cruiseRoadHoldUntil = 0, cruiseRoadScrollAt = 0;
 IdlePowerOffTimer idlePowerOffTimer = {0, false};
 IdlePowerSupply idlePowerSupply = {0, false, false};
+// PLAN-068: 0=永不自动关机；仅接受 App 预设档位，NVS/协议越界一律回落 0。
+uint32_t autoPowerOffSec = 0;
+static const uint32_t AUTO_POWER_OFF_STEPS[] = {0, 300, 900, 1800, 3600, 10800};
+static inline bool autoPowerOffValid(uint32_t sec) {
+  for (unsigned i = 0; i < sizeof(AUTO_POWER_OFF_STEPS) / sizeof(AUTO_POWER_OFF_STEPS[0]); i++)
+    if (AUTO_POWER_OFF_STEPS[i] == sec) return true;
+  return false;
+}
 volatile bool powerOffPending = false;
 bool cleanOn = false;         // v4.9 清爽模式：地图照常，去掉红绿灯、电子眼、安全提示、测速牌和行程信息（"#w,1/0"）
 int tripRemainM = 0, tripEta = 0, tripLights = 0;

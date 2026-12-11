@@ -192,6 +192,7 @@ struct ScreenDisplaySettings: View {
 struct ScreenKeysPowerSettings: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var ble = BleLink.shared
+    @ObservedObject private var navi = NaviBridge.shared
     private var connected: Bool { ble.isReady && ble.verified }
     private func duration(_ seconds: Int) -> String { seconds == 0 ? "永不" : "\(seconds) 秒" }
     var body: some View {
@@ -215,12 +216,32 @@ struct ScreenKeysPowerSettings: View {
                 Picker("电池供电休眠", selection: Binding(get: { settings.batterySleep }, set: { settings.setDevicePower(usb: settings.usbSleep, battery: $0) })) {
                     ForEach(Settings.batterySleepOptions, id: \.self) { Text(duration($0)).tag($0) }
                 }.disabled(!connected || !settings.devicePowerRead)
+                // PLAN-068 自动关机：固件 NVS 为权威值，未连接时禁用，不发乐观更新。
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("自动关机").font(.caption).foregroundColor(AppTheme.sub)
+                    Picker("自动关机", selection: Binding(
+                        get: { navi.autoPowerOffSec },
+                        set: { navi.sendAutoPowerOff($0) }
+                    )) {
+                        Text("永不").tag(0)
+                        Text("5 分钟").tag(300)
+                        Text("15 分钟").tag(900)
+                        Text("30 分钟").tag(1800)
+                        Text("1 小时").tag(3600)
+                        Text("3 小时").tag(10800)
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(!connected)
+                }
                 Text(settings.devicePowerStatus).font(.caption).foregroundColor(AppTheme.sub)
-                Text("休眠保留蓝牙；电池空闲累计 5 分钟关机。导航、巡航、配对和通话时不会休眠。").font(.caption)
+                Text("休眠保留蓝牙。自动关机默认永不；仅在电池供电、蓝牙断开后按设定时长计时，连接圆屏期间永不关机。外接直供电不自动休眠，屏保照常。导航、巡航、配对和通话时不会自动休眠或关机。")
+                    .font(.caption)
             } else {
                 Text("连接支持的新版圆屏固件后，可分别设置 USB 与电池供电的休眠时间。").font(.caption).foregroundColor(AppTheme.sub)
             }
         }
+        .onAppear { navi.queryAutoPowerOff() }
+        .onChange(of: ble.verified) { now in if now { navi.queryAutoPowerOff() } }
         CardView {
             Text("锁屏空闲省电").foregroundColor(AppTheme.text).bold()
             Toggle("锁屏空闲省电", isOn: $settings.idleLinkSave).foregroundColor(AppTheme.text).tint(AppTheme.accent)

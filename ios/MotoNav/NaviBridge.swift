@@ -94,6 +94,13 @@ final class NaviBridge: NSObject, ObservableObject {
         return d.object(forKey: "cruise_layout") == nil ? 1 : d.integer(forKey: "cruise_layout")
     }()
 
+    // PLAN-068 自动关机档位：0=永不，其余为秒。固件 NVS 为权威值，ACK/查询回包校正本地缓存。
+    static let autoPowerOffOptions = [0, 300, 900, 1800, 3600, 10800]
+    @Published private(set) var autoPowerOffSec: Int = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "auto_power_off_sec") == nil ? 0 : d.integer(forKey: "auto_power_off_sec")
+    }()
+
     private var manager: AMapNaviDriveManager { AMapNaviDriveManager.sharedInstance() }
     private var attached = false
     private let arrival = ArrivalPolicy()
@@ -1103,6 +1110,27 @@ final class NaviBridge: NSObject, ObservableObject {
     func queryCruiseDisplay() {
         BleLink.shared.send("#BG?")
         BleLink.shared.send("#LAYOUT?")
+    }
+
+    // MARK: - PLAN-068 自动关机
+
+    /// 下发档位（0=永不）。不发乐观更新，等固件 ACK "AUTOFF,n" 校正。
+    func sendAutoPowerOff(_ sec: Int) {
+        guard BleLink.shared.isReady, BleLink.shared.verified,
+              Self.autoPowerOffOptions.contains(sec) else { return }
+        BleLink.shared.send("#AUTOFF,\(sec)")
+    }
+
+    /// 固件 ACK/查询回包：以固件值为准，并持久化到本地缓存。
+    func autoPowerReply(_ sec: Int) {
+        guard Self.autoPowerOffOptions.contains(sec) else { return }
+        autoPowerOffSec = sec
+        UserDefaults.standard.set(sec, forKey: "auto_power_off_sec")
+    }
+
+    /// 查询固件当前自动关机档位（进电源设置页 / 连接认证后调用）。
+    func queryAutoPowerOff() {
+        BleLink.shared.send("#AUTOFF?")
     }
 
     // MARK: - PLAN-048 用户上传巡航背景

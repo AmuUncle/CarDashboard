@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Same timer is compiled into the firmware and the native C regression test. */
-#define IDLE_POWER_OFF_MS UINT32_C(300000)
+/* PLAN-068: the auto-off limit is App-controlled (0 = never).
+   Same timer is compiled into the firmware and the native C regression test. */
 
 typedef struct {
   uint32_t since;
@@ -46,20 +46,26 @@ static inline bool idlePowerOffNavigationActive(bool connected, bool inNav,
 }
 
 static inline bool idlePowerOffDue(IdlePowerOffTimer *timer, uint32_t now,
-                                   bool navigating, bool interacting) {
+                                   bool navigating, bool interacting,
+                                   uint32_t limitMs) {
   if (!timer->armed || navigating || interacting) {
     idlePowerOffReset(timer, now);
     return false;
   }
+  /* PLAN-068: 0 means never; do not reset `since` here, or screen sleep and
+     the screensaver would lose their "last human activity" reference. */
+  if (!limitMs) return false;
   /* Unsigned subtraction also handles the approximately 49-day millis wrap. */
-  return (uint32_t)(now - timer->since) >= IDLE_POWER_OFF_MS;
+  return (uint32_t)(now - timer->since) >= limitMs;
 }
 
 static inline bool idlePowerOffDueOnBattery(IdlePowerOffTimer *timer, uint32_t now,
                                            bool navigating, bool interacting,
+                                           uint32_t limitMs,
                                            const IdlePowerSupply *supply) {
   return idlePowerOffDue(timer, now, navigating,
-                        interacting || !idlePowerSupplyAllowsOff(supply, now));
+                        interacting || !idlePowerSupplyAllowsOff(supply, now),
+                        limitMs);
 }
 
 #endif
