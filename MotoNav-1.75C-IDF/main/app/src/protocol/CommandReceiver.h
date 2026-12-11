@@ -59,6 +59,27 @@ static bool parseAutoPowerOff(const String &m, uint32_t &sec) {
   return true;
 }
 
+// PLAN-075：严格解析 "#SS,<0|1>,<sec>"；拒绝空串、非数字、尾字符与非法档位。
+static bool parseScreenSaver(const String &m, bool &enabled, uint32_t &sec) {
+  if (!m.startsWith("#SS,")) return false;
+  const String tail = m.substring(4);
+  const int comma = tail.indexOf(',');
+  if (comma < 1) return false;
+  const String enStr = tail.substring(0, comma), secStr = tail.substring(comma + 1);
+  if (enStr.length() != 1 || (enStr.charAt(0) != '0' && enStr.charAt(0) != '1')) return false;
+  if (!secStr.length() || secStr.length() > 3) return false;
+  uint32_t value = 0;
+  for (unsigned i = 0; i < secStr.length(); i++) {
+    const char c = secStr.charAt(i);
+    if (c < '0' || c > '9') return false;
+    value = value * 10 + (uint32_t)(c - '0');
+  }
+  if (!ssIdleValid(value)) return false;
+  enabled = (enStr.charAt(0) == '1');
+  sec = value;
+  return true;
+}
+
 // 处理文字类消息
 void handleText(const String &m) {
   if(controlCommand(m))return;
@@ -169,6 +190,23 @@ void handleText(const String &m) {
   }
   if (m == "#AUTOFF?") {
     pendingAutoPowerAck = "AUTOFF," + String((unsigned long)autoPowerOffSec);
+    return;
+  }
+  // PLAN-075 屏保配置：#SS,<0|1>,<sec> / #SS?；回 ACK "SS,en,sec"（非法值不改状态，仍回当前生效值）。
+  if (m.startsWith("#SS,")) {
+    bool en = ssEnabled; uint32_t sec = ssIdleSec;
+    if (parseScreenSaver(m, en, sec) && (en != ssEnabled || sec != ssIdleSec)) {
+      ssEnabled = en; ssIdleSec = sec;
+      Preferences pr;
+      if (pr.begin("motonav", false)) { pr.putBool("ssenable", en); pr.putUInt("ssidle", sec); pr.end(); }
+      screenSaverKick();                                  // 改配置算人为操作：立即退出当前屏保并重抽闲时
+      LOGI("SS en=%d idle=%u", en ? 1 : 0, (unsigned)sec);
+    }
+    pendingSsAck = "SS," + String(ssEnabled ? 1 : 0) + "," + String((unsigned long)ssIdleSec);
+    return;
+  }
+  if (m == "#SS?") {
+    pendingSsAck = "SS," + String(ssEnabled ? 1 : 0) + "," + String((unsigned long)ssIdleSec);
     return;
   }
   // PLAN-042 巡航仪表布局切换：#LAYOUT,0..1；回 ACK "LAYOUT,n"（失败回当前值）。

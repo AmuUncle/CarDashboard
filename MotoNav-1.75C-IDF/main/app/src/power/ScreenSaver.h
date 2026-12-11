@@ -5,9 +5,11 @@
 // app 改表盘由 dialStyleSet -> screenSaverKick 补一处重置。
 // 函数声明见 src/core/FunctionDeclarations.h（供 HomePage.h 内的 dialStyleSet 提前看到 kick）。
 
-// ---- 默认参数（后续 app 可配置；集中在此，便于将来加 BLE 命令改写）----
-static uint32_t ssIdleMinMs   = 60000;   // 闲时下限 60s
-static uint32_t ssIdleJitter  = 30000;   // 抖动 0~30s → 触发点 60~90s
+// ---- 参数 ----
+// PLAN-075：闲时等待由 App 配置（ssIdleSec 档位，见 DeviceContext.h），抖动固定 0~30s。
+// 默认 60s + 0~30s = 60~90s，与改造前一致。显示时长不配置，仍 10~30s 随机。
+static inline uint32_t ssIdleBaseMs() { return ssIdleSec * 1000UL; }
+static const uint32_t SS_IDLE_JITTER_MS = 30000;   // 抖动 0~30s
 static uint32_t ssShowMinMs   = 10000;   // 显示下限 10s
 static uint32_t ssShowJitter  = 20000;   // 抖动 0~20s → 显示 10~30s
 static const uint32_t SS_FRAME_MS = 33;  // 30fps 限帧
@@ -24,14 +26,24 @@ static uint8_t  ssFb[FACE_FB_SIZE];               // 1024B 页格式帧缓冲（
 
 static uint32_t ssRand(uint32_t span) { return span ? esp_random() % (span + 1) : 0; }
 
-// app 改表盘 / 其它需要“算作人为”的入口调用：重置活动信号 + 立即退出屏保
+// app 改表盘 / 改屏保配置 / 其它需要“算作人为”的入口调用：重置活动信号 + 立即退出屏保
 void screenSaverKick() {
   idlePowerOffReset(&idlePowerOffTimer, millis());
   screenSaverOn = false;
+  screenSaverNextIdleMs = 0;   // PLAN-075：清掉当前轮阈值，改档位后用新档位重抽（否则旧阈值要走完才生效）
 }
 
 // 每帧状态推进（放在主循环 idlePowerOffDue 之后、绘制之前）
 void screenSaverStateTick(uint32_t now) {
+  // PLAN-075：开关关闭时完全不触发；若关命令到达时正在显示，立即退出恢复原表盘。
+  if (!ssEnabled) {
+    if (screenSaverOn) {
+      screenSaverOn = false;
+      screenSaverLastExitAt = now;
+      screenSaverRedrawPending = true;
+    }
+    return;
+  }
   if (screenSaverOn) {
     const bool humanActed = idlePowerOffTimer.since != screenSaverStartSince;
     const bool timedOut   = (int32_t)(now - screenSaverUntil) >= 0;
@@ -42,7 +54,7 @@ void screenSaverStateTick(uint32_t now) {
       screenSaverOn = false;
       screenSaverLastExitAt = now;                            // 闲时从"本次退出"重新起算
       screenSaverRedrawPending = true;                        // 下一帧强制重画原表盘
-      screenSaverNextIdleMs = ssIdleMinMs + ssRand(ssIdleJitter);  // 重抽下一轮
+      screenSaverNextIdleMs = ssIdleBaseMs() + ssRand(SS_IDLE_JITTER_MS);  // 重抽下一轮
     }
     return;
   }
@@ -51,7 +63,7 @@ void screenSaverStateTick(uint32_t now) {
       sliding || dragging || touchDown || pairOn || pairReq || callOn || fxOn ||
       dialPickerActive || staleShown) return;
   if (screenSaverNextIdleMs == 0)
-    screenSaverNextIdleMs = ssIdleMinMs + ssRand(ssIdleJitter);
+    screenSaverNextIdleMs = ssIdleBaseMs() + ssRand(SS_IDLE_JITTER_MS);
   // 取"最后人为活动"与"上次屏保退出"中较晚者，避免退出后立刻重触发
   const uint32_t idleBase = screenSaverLastExitAt > idlePowerOffTimer.since
                             ? screenSaverLastExitAt : idlePowerOffTimer.since;

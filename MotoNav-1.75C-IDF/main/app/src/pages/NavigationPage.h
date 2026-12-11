@@ -135,24 +135,9 @@ static void drawCruiseWeather() {
   if (!wxHave) return;
   const int sx = 380, sy = 293, w = 100, h = 56;
   ui::Painter painter(gfx);
-  // 半透明深色背景：逐像素把近黑色按 bgAlpha 混合进当前画面（每帧全清后叠加，非局部擦除）。
-  // 圆角用「最近点 clamp 到内矩形」判断，四角自然裁出 r=6 圆角；调透明度只改 bgAlpha。
-  const int r = 6, bgAlpha = 140;                 // bgAlpha 0..255，越大越不透明（140≈55% 深色）
-  const int x0 = sx - w / 2, x1 = sx + w / 2 - 1;
-  const int y0 = sy - h / 2, y1 = sy + h / 2 - 1;
-  uint16_t *fb = gfx->getFramebuffer();
-  if (fb) {
-    for (int y = y0; y <= y1; ++y) {
-      for (int x = x0; x <= x1; ++x) {
-        const int nx = x < x0 + r ? x0 + r : (x > x1 - r ? x1 - r : x);
-        const int ny = y < y0 + r ? y0 + r : (y > y1 - r ? y1 - r : y);
-        const int dx = x - nx, dy = y - ny;
-        if (dx * dx + dy * dy > r * r) continue;
-        uint16_t &px = fb[y * LCD_WIDTH + x];
-        px = blend565(px, RGB565(16, 17, 19), bgAlpha);
-      }
-    }
-  }
+  // 半透明深色背景（PLAN-073/T-096 改用 Painter 通用 API）：alpha=140≈55% 深色，调透明度只改末参数。
+  const int r = 6;
+  painter.fillRoundRectCenter(sx, sy, w, h, r, RGB565(16, 17, 19), 140);
   painter.roundRectCenter(sx, sy, w, h, r, RGB565(60, 60, 60));   // 边框保留实色勾勒轮廓
   // 图标偏左（s≈16 即半宽），垂直居中；drawWxIcon 内部按 id 画 12 种天气图形。
   drawWxIcon(wxIcon, sx - 22, sy, 16);

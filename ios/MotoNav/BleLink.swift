@@ -782,6 +782,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if BleAuthenticatedReply.accepts(s), !verified {
             verified = true; Settings.shared.deviceAuthenticated(); syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
+            Weather.shared.pushOnAuthenticated()   // PLAN-074：认证后主动推一次天气（定位未就绪时由定位回调兜底）
         }
         if s == "CAP,GMOT,1" { gMotion.setCapability(); return }
         if s == "CAP,GLOG,1" { GRecorder.shared.setCapability(); return }

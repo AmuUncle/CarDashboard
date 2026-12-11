@@ -62,6 +62,10 @@ struct MotoNavApp: App {
             if p.first == "AUTOFF", p.count == 2, let v = Int(p[1]) {
                 NaviBridge.shared.autoPowerReply(v); return
             }
+            // PLAN-075 屏保配置回包：ACK "SS,en,idle" 与查询回包同格式。
+            if p.first == "SS", p.count == 3, let en = Int(p[1]), let idle = Int(p[2]), en == 0 || en == 1 {
+                NaviBridge.shared.screenSaverReply(en == 1, idle); return
+            }
             if p.first == "BOOT", p.count >= 2, let id = Int(p[1]) { Settings.shared.bootReply(id); return }
             if p.count >= 3, p[0] == "T", p[1] == "M" { MusicBridge.shared.handle(p[2]); return }
             if p.first == "T", p.count >= 2 {

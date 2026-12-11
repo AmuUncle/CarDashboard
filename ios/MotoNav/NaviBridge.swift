@@ -101,6 +101,17 @@ final class NaviBridge: NSObject, ObservableObject {
         return d.object(forKey: "auto_power_off_sec") == nil ? 0 : d.integer(forKey: "auto_power_off_sec")
     }()
 
+    // PLAN-075 屏保配置：开关默认开启、闲时档位默认 60s。固件 NVS 权威，ACK/查询回包校正本地缓存。
+    static let ssIdleOptions = [30, 60, 120, 300, 600]
+    @Published private(set) var ssEnabled: Bool = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "ss_enabled") == nil ? true : d.bool(forKey: "ss_enabled")
+    }()
+    @Published private(set) var ssIdleSec: Int = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "ss_idle_sec") == nil ? 60 : d.integer(forKey: "ss_idle_sec")
+    }()
+
     private var manager: AMapNaviDriveManager { AMapNaviDriveManager.sharedInstance() }
     private var attached = false
     private let arrival = ArrivalPolicy()
@@ -1140,6 +1151,28 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 查询固件当前自动关机档位（进电源设置页 / 连接认证后调用）。
     func queryAutoPowerOff() {
         BleLink.shared.send("#AUTOFF?")
+    }
+
+    // MARK: - PLAN-075 屏保配置
+
+    /// 下发开关+闲时档位；不发乐观更新，等固件 ACK "SS,en,idle" 校正。
+    func sendScreenSaver(enabled: Bool, idleSec: Int) {
+        guard BleLink.shared.isReady, BleLink.shared.verified,
+              Self.ssIdleOptions.contains(idleSec) else { return }
+        BleLink.shared.send("#SS,\(enabled ? 1 : 0),\(idleSec)")
+    }
+
+    /// 固件 ACK/查询回包：以固件值为准，并持久化到本地缓存。
+    func screenSaverReply(_ enabled: Bool, _ idleSec: Int) {
+        guard Self.ssIdleOptions.contains(idleSec) else { return }
+        ssEnabled = enabled; ssIdleSec = idleSec
+        UserDefaults.standard.set(enabled, forKey: "ss_enabled")
+        UserDefaults.standard.set(idleSec, forKey: "ss_idle_sec")
+    }
+
+    /// 查询固件当前屏保配置（进屏保设置页 / 连接认证后调用）。
+    func queryScreenSaver() {
+        BleLink.shared.send("#SS?")
     }
 
     // MARK: - PLAN-048 用户上传巡航背景

@@ -54,6 +54,8 @@ int pageTransitionStyle = 0;
 String pendingTransitionAck;
 // PLAN-068 自动关机设置回包
 String pendingAutoPowerAck;
+// PLAN-075 屏保配置回包
+String pendingSsAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式
@@ -186,6 +188,15 @@ static const uint32_t AUTO_POWER_OFF_STEPS[] = {0, 300, 900, 1800, 3600, 10800};
 static inline bool autoPowerOffValid(uint32_t sec) {
   for (unsigned i = 0; i < sizeof(AUTO_POWER_OFF_STEPS) / sizeof(AUTO_POWER_OFF_STEPS[0]); i++)
     if (AUTO_POWER_OFF_STEPS[i] == sec) return true;
+  return false;
+}
+// PLAN-075 屏保配置：固件 NVS 权威，App ACK 校正。默认开启、闲时档位 60s。
+bool ssEnabled = true;
+uint32_t ssIdleSec = 60;
+static const uint32_t SS_IDLE_STEPS[] = {30, 60, 120, 300, 600};
+static inline bool ssIdleValid(uint32_t s) {
+  for (unsigned i = 0; i < sizeof(SS_IDLE_STEPS) / sizeof(SS_IDLE_STEPS[0]); i++)
+    if (SS_IDLE_STEPS[i] == s) return true;
   return false;
 }
 volatile bool powerOffPending = false;

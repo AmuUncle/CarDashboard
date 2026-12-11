@@ -240,6 +240,8 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             // v0.15 圆屏遥测：定位回调驱动（后台/锁屏 Timer 被挂起，只有这条路径还活着）。
             // 放在巡航之后：先让 uiSpeed 更新，遥测再取同源值补发，避免发上一帧的旧速度。
             TelemetryReporter.shared.handle(l)
+            // PLAN-074：同一定位回调驱动天气 30min 定时 / 失败 30s 重试（锁屏下 Timer 被挂起，只有这条路径活着）。
+            Weather.shared.onLocationFix(l)
         }
     }
 

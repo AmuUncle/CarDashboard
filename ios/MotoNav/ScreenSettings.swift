@@ -243,6 +243,27 @@ struct ScreenKeysPowerSettings: View {
         .onAppear { navi.queryAutoPowerOff() }
         .onChange(of: ble.verified) { now in if now { navi.queryAutoPowerOff() } }
         CardView {
+            Text("屏保").foregroundColor(AppTheme.text).bold()
+            Toggle("启用屏保", isOn: Binding(
+                get: { navi.ssEnabled },
+                set: { navi.sendScreenSaver(enabled: $0, idleSec: navi.ssIdleSec) }
+            )).foregroundColor(AppTheme.text).tint(AppTheme.accent).disabled(!connected)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("闲时等待").font(.caption).foregroundColor(AppTheme.sub)
+                Picker("闲时等待", selection: Binding(
+                    get: { navi.ssIdleSec },
+                    set: { navi.sendScreenSaver(enabled: navi.ssEnabled, idleSec: $0) }
+                )) {
+                    Text("30 秒").tag(30); Text("1 分钟").tag(60); Text("2 分钟").tag(120)
+                    Text("5 分钟").tag(300); Text("10 分钟").tag(600)
+                }.pickerStyle(.menu).disabled(!connected || !navi.ssEnabled)
+            }
+            Text("无操作且停在表盘页达到设定时长（含 0~30 秒随机抖动）后，显示随机机器人表情屏保；触摸或按键立即退出。导航、巡航、配对、通话时不触发。")
+                .font(.caption).foregroundColor(AppTheme.sub)
+        }
+        .onAppear { navi.queryScreenSaver() }
+        .onChange(of: ble.verified) { now in if now { navi.queryScreenSaver() } }
+        CardView {
             Text("锁屏空闲省电").foregroundColor(AppTheme.text).bold()
             Toggle("锁屏空闲省电", isOn: $settings.idleLinkSave).foregroundColor(AppTheme.text).tint(AppTheme.accent)
             Text("锁屏且无导航、巡航、录制和音乐显示持续 3 分钟后断开圆屏，回到 App 自动重连；期间后台心跳也会放慢。关闭则只放慢心跳、不断开。")

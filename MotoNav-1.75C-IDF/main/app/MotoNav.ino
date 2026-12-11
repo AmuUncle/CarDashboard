@@ -137,6 +137,10 @@ void setup() {
     // PLAN-068：自动关机默认永不；非法 NVS 值一并回落 0
     const uint32_t savedAutoPowerOff = pr.getUInt("autopoweroff", 0);
     autoPowerOffSec = autoPowerOffValid(savedAutoPowerOff) ? savedAutoPowerOff : 0;
+    // PLAN-075：屏保默认开启、闲时 60s；非法 NVS 档位回落 60
+    ssEnabled = pr.getBool("ssenable", true);
+    const uint32_t savedSsIdle = pr.getUInt("ssidle", 60);
+    ssIdleSec = ssIdleValid(savedSsIdle) ? savedSsIdle : 60;
     hidMusicMode = pr.getBool("mediahid", false);
     fastFlushOn = pr.getBool("fastf", true);
     logLevelLoad(pr);                                  // 日志级别持久化（默认 warn）

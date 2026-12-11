@@ -13,7 +13,10 @@ final class Weather: ObservableObject {
     private var busy = false
     private var lastAt = Date.distantPast
     private var cacheLifetime: TimeInterval = 600
-    private var retryAt = Date.distantPast
+    private var retryAt = Date.distantPast          // 失败后的冷却截止（request 守卫用）
+    private var retryPending = false                // 是否有失败待重试；成功/改配置时清除，避免定时回调反复重试
+    private var lastAutoPushAt = Date.distantPast   // 上次 App 主动推送时间（30min 节流锚点）
+    private var autoPushInterval: TimeInterval = 30 * 60
     private var messages: [String] = []
     private var images: [(Int, TextImage.Img?)] = []
     private let geocoder = CLGeocoder()
@@ -31,7 +34,7 @@ final class Weather: ObservableObject {
         }
         UserDefaults.standard.set(normalized, forKey: "qw_host")
         UserDefaults.standard.set(key, forKey: "qw_key")
-        generation += 1; busy = false; messages = []; images = []; lastAt = .distantPast; retryAt = .distantPast
+        generation += 1; busy = false; messages = []; images = []; lastAt = .distantPast; retryAt = .distantPast; retryPending = false; lastAutoPushAt = .distantPast
         info = "配置已保存，请切换到天气页查询"; detail = info
         clearScreen()
     }
@@ -56,6 +59,32 @@ final class Weather: ObservableObject {
             }
         }
     }
+
+    // MARK: - PLAN-074 主动推送驱动入口（App 侧主导天气节奏，固件不再轮询 T,W）
+
+    /// 认证成功后调用：立即推一次，不受 30min 节流限制（仍走 request 的 busy/重试/定位守卫）。
+    /// 注意：这里不写 lastAutoPushAt——若此刻定位未就绪，request 会 return，需让下一条定位回调兜底补推；
+    /// 真正的推送锚点在 build() 成功处记录，避免认证失败/未就绪时把 30min 窗口空耗掉。
+    func pushOnAuthenticated() {
+        guard !host.isEmpty, !key.isEmpty else { return }
+        request(force: true)
+    }
+
+    /// 定位回调驱动（仿 TelemetryReporter.handle）：距上次推送 30min 到期或失败 30s 后重试。
+    /// 锁屏下裸 Timer 会被系统挂起，故把节奏判断挂在持续到达的定位回调上。
+    func onLocationFix(_ fix: CLLocation) {
+        guard !host.isEmpty, !key.isEmpty else { return }
+        // 与 request 同一新鲜度门槛：定位过旧/无效则本次不推，等下一次回调。
+        guard abs(fix.timestamp.timeIntervalSinceNow) < 120, fix.horizontalAccuracy >= 0 else { return }
+        let now = Date()
+        let retryDue = retryPending && now >= retryAt      // 仅"失败待重试"时为真，成功后 cleared，避免每次回调都推
+        let intervalDue = now.timeIntervalSince(lastAutoPushAt) >= autoPushInterval
+        guard retryDue || intervalDue else { return }
+        request(force: true)                               // force 跳过 iOS 缓存守卫，确保真去拉网络刷新
+        // 锚点只由 build() 成功时记（lastAutoPushAt）。此处不写：若 request 因 busy 被挡或拉取失败，
+        // 不空耗 30min 窗口；失败重试由 retryPending/retryAt 负责，下一条定位回调继续兜底。
+    }
+
     @MainActor private func fetch(_ loc: CLLocation, place: String, host: String, key: String, id: Int) async {
         let point = String(format: "%.2f/%.2f", locale: Locale(identifier: "en_US_POSIX"), loc.coordinate.latitude, loc.coordinate.longitude)
         let location = String(format: "%.2f%%2C%.2f", locale: Locale(identifier: "en_US_POSIX"), loc.coordinate.longitude, loc.coordinate.latitude)
@@ -70,13 +99,13 @@ final class Weather: ObservableObject {
             } catch {
                 guard generation == id else { return }
                 notes.append("\(labels[i])：\(error.localizedDescription)"); results.append(nil)
-                if i == 0 { busy = false; retryAt = Date().addingTimeInterval(30); info = notes.joined(separator: "；"); clearScreen(); return }
+                if i == 0 { busy = false; retryAt = Date().addingTimeInterval(30); retryPending = true; info = notes.joined(separator: "；"); clearScreen(); return }
             }
         }
         guard generation == id else { return }
         busy = false
         do { try build(results, place: place, notes: notes) }
-        catch { info = "天气数据无效"; retryAt = Date().addingTimeInterval(30); clearScreen() }
+        catch { info = "天气数据无效"; retryAt = Date().addingTimeInterval(30); retryPending = true; clearScreen() }
     }
     private func build(_ r: [[String: Any]?], place: String, notes: [String]) throws {
         func dict(_ v: Any?) -> [String: Any] { v as? [String: Any] ?? [:] }
@@ -138,7 +167,7 @@ final class Weather: ObservableObject {
         detailParts.append("预警可能延迟，请以官方最新发布为准。更新：\(f.string(from: Date()))")
         detail = detailParts.joined(separator:"\n\n")
         info = "\(place) \(text) \(Int(temp.rounded()))°；逐小时 \(hours.count) 个" + (allNotes.isEmpty ? "" : "；" + allNotes.joined(separator: "；"))
-        lastAt = Date(); push()
+        lastAt = Date(); lastAutoPushAt = Date(); retryAt = .distantPast; retryPending = false; push()   // PLAN-074：成功清重试状态（否则定位回调每帧狂拉）+ 记推送锚点开 30min 窗口
     }
     private func push() {
         for (slot, im) in images { BleLink.shared.sendImage(slot: slot, w: im?.w ?? 0, h: im?.h ?? 0, data: im?.data ?? Data()) }

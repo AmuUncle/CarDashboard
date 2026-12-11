@@ -629,9 +629,8 @@ void musicTick() {
 // 天气列共享请求和数据；保持用户手动选中的页面。
 void weatherTick() {
   if (page != 1 || callOn || pairOn || sliding) return;
-  unsigned long now = millis();
-  // 还没数据或数据旧了：30 秒再要一次
-  if (bleConnected && (!wxHave || now - wxAt > 15UL * 60 * 1000) && now - wxAskAt > 30000) { pendingEvt = "T,W"; wxAskAt = now; }
+  // PLAN-074/T-097：天气请求全部改由 App 侧主动推送，固件不再轮询 T,W；此处只保留数据到达后的绘制。
+  // 用户主动滑到天气页的即时请求在 slideFinish 处保留（见 PLAN-074 §5）。
   if (wxDirty) { wxDirty = false; drawWeather(); }
 }
 

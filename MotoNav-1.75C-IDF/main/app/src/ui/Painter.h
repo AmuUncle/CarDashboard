@@ -21,6 +21,9 @@
 //   - 每帧全清重绘架构：本类不提供任何「局部擦除」接口，clear() 是全屏填充；
 //   - 无堆分配（不用 String）：文字接口收 const char*；
 //   - 选择性抗锯齿：圆/扇形/文字走 aaDisc 与 4bit 掩码混合，其余图元用 GFX 原生。
+//   - 半透明填充（PLAN-073/T-096）：5 个 fill* 图元带 int alpha=255 尾参数；
+//     <=0 不画、0~255 逐像素 blend565（越大越不透明）、>=255 走 GFX 原生快路径。
+//     老调用不传 alpha 时行为/性能与此前完全一致。
 // ============================================================================
 #include <Arduino.h>
 #include <math.h>
@@ -167,11 +170,29 @@ class Painter {
 
   // ---------------- 圆 / 椭圆（选择性抗锯齿）----------------
   void circle(int cx, int cy, int r, uint16_t c) { g_->drawCircle(cx, cy, r, c); }
-  void disc(int cx, int cy, int r, uint16_t c) { g_->fillCircle(cx, cy, r, c); }
+  // 半透明填充：alpha<=0 不画；0<alpha<255 逐像素混合；>=255 走 GFX 原生（同下）。
+  void disc(int cx, int cy, int r, uint16_t c, int alpha = 255) {
+    if (alpha <= 0) return;
+    if (alpha < 255 && blendFill_(cx - r, cy - r, cx + r, cy + r, c, alpha,
+        [cx, cy, r](int x, int y) {
+          const int dx = x - cx, dy = y - cy;
+          return dx * dx + dy * dy <= r * r;
+        })) return;
+    g_->fillCircle(cx, cy, r, c);
+  }
   // 抗锯齿实心圆：复用 ProgressRings.h 的 aaDisc（逐像素覆盖率混合）
   void aaCircle(float cx, float cy, float rad, uint16_t c) { ::aaDisc(cx, cy, rad, c); }
   void ellipse(int cx, int cy, int rx, int ry, uint16_t c) { g_->drawEllipse(cx, cy, rx, ry, c); }
-  void fillEllipse(int cx, int cy, int rx, int ry, uint16_t c) { g_->fillEllipse(cx, cy, rx, ry, c); }
+  void fillEllipse(int cx, int cy, int rx, int ry, uint16_t c, int alpha = 255) {
+    if (alpha <= 0) return;
+    if (alpha < 255 && blendFill_(cx - rx, cy - ry, cx + rx, cy + ry, c, alpha,
+        [cx, cy, rx, ry](int x, int y) {
+          if (rx <= 0 || ry <= 0) return false;
+          const float dx = (float)(x - cx) / rx, dy = (float)(y - cy) / ry;
+          return dx * dx + dy * dy <= 1.f;
+        })) return;
+    g_->fillEllipse(cx, cy, rx, ry, c);
+  }
   // 抗锯齿圆环带：p0~p1 为 0~1 一圈位置，复用 fillRingBand（LUT + 覆盖率）
   void ringBand(float p0, float p1, float rIn, float rOut, uint16_t c) {
     ::fillRingBand(p0, p1, rIn, rOut, c);
@@ -187,19 +208,41 @@ class Painter {
 
   // ---------------- 矩形 / 圆角矩形 ----------------
   void rect(int x, int y, int w, int h, uint16_t c) { g_->drawRect(x, y, w, h, c); }
-  void fillRect(int x, int y, int w, int h, uint16_t c) { g_->fillRect(x, y, w, h, c); }
+  void fillRect(int x, int y, int w, int h, uint16_t c, int alpha = 255) {
+    if (alpha <= 0) return;
+    if (alpha < 255 && blendFill_(x, y, x + w - 1, y + h - 1, c, alpha,
+        [](int, int) { return true; })) return;
+    g_->fillRect(x, y, w, h, c);
+  }
   void roundRect(int x, int y, int w, int h, int r, uint16_t c) {
     g_->drawRoundRect(x, y, w, h, r, c);
   }
-  void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+  void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c, int alpha = 255) {
+    if (alpha <= 0) return;
+    if (alpha < 255 && blendFill_(x, y, x + w - 1, y + h - 1, c, alpha,
+        [x, y, w, h, r](int px, int py) {
+          const int nx = px < x + r ? x + r : (px > x + w - 1 - r ? x + w - 1 - r : px);
+          const int ny = py < y + r ? y + r : (py > y + h - 1 - r ? y + h - 1 - r : py);
+          const int dx = px - nx, dy = py - ny;
+          return dx * dx + dy * dy <= r * r;
+        })) return;
     g_->fillRoundRect(x, y, w, h, r, c);
   }
   void roundRectCenter(int cx, int cy, int w, int h, int r, uint16_t c) {
       g_->drawRoundRect(cx - w / 2, cy - h / 2, w, h, r, c);
   }
 
-  void fillRoundRectCenter(int cx, int cy, int w, int h, int r, uint16_t c) {
-      g_->fillRoundRect(cx - w / 2, cy - h / 2, w, h, r, c);
+  void fillRoundRectCenter(int cx, int cy, int w, int h, int r, uint16_t c, int alpha = 255) {
+    const int x = cx - w / 2, y = cy - h / 2;
+    if (alpha <= 0) return;
+    if (alpha < 255 && blendFill_(x, y, x + w - 1, y + h - 1, c, alpha,
+        [x, y, w, h, r](int px, int py) {
+          const int nx = px < x + r ? x + r : (px > x + w - 1 - r ? x + w - 1 - r : px);
+          const int ny = py < y + r ? y + r : (py > y + h - 1 - r ? y + h - 1 - r : py);
+          const int dx = px - nx, dy = py - ny;
+          return dx * dx + dy * dy <= r * r;
+        })) return;
+    g_->fillRoundRect(x, y, w, h, r, c);
   }
 
   // ---------------- 扇形（GFX 无现成接口，自补）----------------
@@ -272,6 +315,28 @@ class Painter {
   }
 
  private:
+  // 半透明填充统一辅助（PLAN-073/T-096）：遍历 [x0,x1]×[y0,y1]，对满足 inside(x,y) 的像素
+  // 做 blend565(px,c,alpha)。返回 true=已完成混合；false=无 framebuffer，调用方须降级原生填充。
+  // 注意：与 needle/aaNeedle 一样固定走全局 gfx 的 fb（Arduino_Canvas 成员，基类无 getFramebuffer）。
+  template <typename Inside>
+  bool blendFill_(int x0, int y0, int x1, int y1, uint16_t c, int alpha, Inside inside) {
+    uint16_t *fb = gfx->getFramebuffer();
+    if (!fb) return false;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > LCD_WIDTH - 1) x1 = LCD_WIDTH - 1;
+    if (y1 > LCD_HEIGHT - 1) y1 = LCD_HEIGHT - 1;
+    for (int y = y0; y <= y1; ++y) {
+      for (int x = x0; x <= x1; ++x) {
+        if (inside(x, y)) {
+          uint16_t &px = fb[y * LCD_WIDTH + x];
+          px = ::blend565(px, c, alpha);
+        }
+      }
+    }
+    return true;
+  }
+
   Arduino_GFX *g_;
 };
 
