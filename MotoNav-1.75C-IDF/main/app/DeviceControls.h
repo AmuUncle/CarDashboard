@@ -43,7 +43,8 @@ struct DeviceControls {
   }
   void physicalChange() { ++revision; pending=true; dirty=true; }
   // 1=tunnel, 2=lock, 3=wake. A wake consumes the entire press through release.
-  int bootPoll(bool held,uint32_t now) {
+  // PLAN-070/T-093: allowTunnel=false 用于巡航页短按改弹确认框，跳过夜景翻转（其余调用默认 true 不变）。
+  int bootPoll(bool held,uint32_t now,bool allowTunnel=true) {
     if(held!=rawBoot) { rawBoot=held;rawAt=now; }
     if(rawBoot!=stableBoot && uint32_t(now-rawAt)>=30) {
       stableBoot=rawBoot;
@@ -52,7 +53,7 @@ struct DeviceControls {
         if(asleep) { asleep=false;bootConsumed=true;dirty=true;return 3; }
       } else {
         if(startupHeld) {startupHeld=false;bootConsumed=false;return 0;}
-        if(!bootConsumed) { tunnel=!tunnel;physicalChange(); return 1; }
+        if(!bootConsumed) { if(allowTunnel){ tunnel=!tunnel;physicalChange(); } return 1; }
         bootConsumed=false;
       }
     }

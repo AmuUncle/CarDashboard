@@ -156,6 +156,19 @@ int laneN = 0;                // 车道数，0 表示不显示
 // v3.1 小地图底部的行程信息（"#e,剩余米,到达时间HHMM,红绿灯数"）和前方红绿灯（"#g,距离"）
 bool tripOn = false;
 bool cruiseOn = false;        // v4.8 巡航模式（没有目的地，只显示地图、车速、电子眼、安全提示）
+// PLAN-070/T-093 板端退出巡航：BOOT 短按确认弹层状态 + 打开时刻（10s 超时自动取消）
+bool cruiseExitConfirm = false;
+unsigned long cruiseExitConfirmAt = 0;
+#define CE_CONFIRM_TIMEOUT 10000
+// 确认弹层几何：绘制(NavigationPage)与命中(IncomingCall)共用，调位置只改这里，避免两处不同步。
+#define CE_CARD_X0 (CX - 128)
+#define CE_CARD_Y0 (CY - 96)
+#define CE_CARD_W  256
+#define CE_CARD_H  232                     // 卡片底 y=CY-96+232=CY+136
+#define CE_BTN_W   210
+#define CE_BTN_H   56
+#define CE_BTN_X0  (CX - 105)
+#define CE_BTN_Y0  (CY + 54)               // 按钮顶 y=CY+54，底 y=CY+110（原 CY+34 下调 20px）
 // PLAN-034 巡航精简仪表：由 App 文本命令下发，固件用 cnText 直接画中文
 int cruiseDistM = 0, cruiseDurS = 0;      // 本次巡航已走里程(米)/时长(秒)，"#JL,distM,durS"
 #define CRUISE_ROAD_MAX 196               // PLAN-041：63 汉字(189B) + 省略号(3B) + 结尾，匹配 cnText 64 字形上限

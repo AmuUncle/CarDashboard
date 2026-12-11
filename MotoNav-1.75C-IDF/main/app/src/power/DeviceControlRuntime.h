@@ -5,6 +5,7 @@ uint32_t controlFeedbackUntil=0;
 void controlCancelGestures() {
   dragAbort(); sliding=false; dragging=false;
   touchDown=false;touchHold=0;touchHoldAt=0;touchEat=false;
+  cruiseExitConfirm=false;                                // PLAN-070/T-093：来电/唤醒/休眠/触屏锁打断，确认弹层直接消失
   musicPressed=-1;musicDirty=true;
   if(pendingEvt.startsWith("T,"))pendingEvt="";
   deviceControls.consumeTouch(millis());
@@ -29,9 +30,17 @@ bool controlTouchGate(bool down,uint32_t now) {
 
 void controlBootTick() {
   if(controlFeedbackUntil && int32_t(controlFeedbackUntil-millis())<=0) {controlFeedbackUntil=0;controlWakeFrame=true;}
-  const int event=deviceControls.bootPoll(digitalRead(0)==LOW,millis());
-  if(event)idlePowerOffReset(&idlePowerOffTimer,millis());
-  if(event==2){controlCancelGestures();controlWakeFrame=true;controlFeedbackUntil=millis()+1000;}
+  // PLAN-070/T-093：巡航页短按 BOOT 改为弹出退出确认框，跳过夜景翻转；其余页面短按仍是夜景切换。
+  const bool onCruise = cruiseOn && page == 0 && !deviceControls.asleep && !deviceControls.locked;
+  const uint32_t bootNow = millis();
+  const int event=deviceControls.bootPoll(digitalRead(0)==LOW,bootNow,/*allowTunnel=*/!onCruise);
+  if(event)idlePowerOffReset(&idlePowerOffTimer,bootNow);
+  if(event==1 && onCruise){                      // 短按：toggle 确认弹层；再按一次即取消
+    cruiseExitConfirm = !cruiseExitConfirm;
+    if(cruiseExitConfirm)cruiseExitConfirmAt = bootNow;   // 每次打开重新计时 10s
+    controlWakeFrame = true;
+  }
+  if(event==2){controlCancelGestures();controlWakeFrame=true;controlFeedbackUntil=millis()+1000;}  // 长按锁屏，含清弹层
   if(event==3){controlWake();}
 }
 void controlSleep() {

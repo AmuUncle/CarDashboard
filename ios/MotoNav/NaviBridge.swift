@@ -1016,6 +1016,15 @@ final class NaviBridge: NSObject, ObservableObject {
         info = "巡航已结束"
     }
 
+    /// PLAN-069/T-092：圆屏板端长按主动退出巡航后收到 "T,CE"，App 侧同步收尾。
+    /// 与 stopCruise() 等价的完整清理，但不回发 "C"（板子已自行 resetNavState + drawWaiting，回发多余）。
+    func cruiseEndedByDevice() {
+        if !cruising { return }
+        endCruiseQuietly()          // 停模拟/高德引擎/定时器/定位，cruising=false，并发 "#z,0"（板子此时已非巡航态，幂等无害）
+        resetState()
+        info = "巡航已由圆屏结束"
+    }
+
     private func endCruiseQuietly() {
         if !cruising { return }
         arrival.cancel(arrival.generation)

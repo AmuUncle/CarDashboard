@@ -89,7 +89,7 @@ void touchPoll() {
           pickerSwipeHandled = true;
         }
       }
-    } else if (callOn || pairOn || touchEat || fxOn) dragAbort();
+    } else if (callOn || pairOn || touchEat || fxOn || cruiseExitConfirm) dragAbort();
     else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
   } else if (touchDown && now - touchLastSeen > 80) {
     // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
@@ -99,7 +99,34 @@ void touchPoll() {
          (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;
     touchHoldAt = 0;
-    if (dialPickerActive) {
+    // PLAN-070/T-093：巡航退出确认弹层的触摸命中（松手时判定，短按/点击）。
+    if (cruiseExitConfirm) {
+      const bool still = abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
+      if (still) {
+        // T-093 修复：触摸芯片原始坐标 → 画布坐标。屏幕 X/Y 双向翻转(TOUCH_FLIP_X/Y=1)
+        // + 可选旋转，必须与 musicButtonAt/gInstrumentTap 用同一转换；否则原始 y 与画布 y
+        // 相反，点确认按钮永远落不进命中区（点了没反应）。
+        // 命中区用 DeviceContext.h 的 CE_BTN_*/CE_CARD_* 宏，与绘制共用同一组坐标。
+        int hx = touchX0, hy = touchY0;
+        antiBurnTouchCompensate(hx, hy);
+        float cdx = hx - CX, cdy = hy - CX;
+        touchVectorToCanvas(cdx, cdy);
+        hx = lroundf(CX + cdx); hy = lroundf(CX + cdy);
+        const bool inConf = hx >= CE_BTN_X0 && hx <= CE_BTN_X0 + CE_BTN_W &&
+                            hy >= CE_BTN_Y0 && hy <= CE_BTN_Y0 + CE_BTN_H;
+        const bool inCard = hx >= CE_CARD_X0 && hx <= CE_CARD_X0 + CE_CARD_W &&
+                            hy >= CE_CARD_Y0 && hy <= CE_CARD_Y0 + CE_CARD_H;
+        if (inConf) {
+          cruiseExitConfirm = false;
+          cruiseExit();                                   // 唯一确认按钮：完整退出 + T,CE 同步
+        } else if (!inCard) {
+          cruiseExitConfirm = false;                      // 点卡片外遮罩区域 → 取消
+          needFlush = true;
+        }
+        // 点卡片内非按钮区（标题/说明/图标）不响应，防误关
+      }
+      dragAbort();                                        // 弹层期间禁止换页
+    } else if (dialPickerActive) {
       if (!pickerOpenedThisTouch && !pickerSwipeHandled &&
           abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) {
         dialPickerClose(true);

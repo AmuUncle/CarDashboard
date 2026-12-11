@@ -127,10 +127,51 @@ static void drawCruiseWarnIsland(const char *text) {
   }
 }
 
+// PLAN-072/T-095：巡航天气小卡片（图标+温度），两套布局共用、位置统一在右侧中部。
+// 数据来自 WeatherPage.h 的全局 wxHave/wxIcon/wxTemp（iOS #W 命令，约10分钟一更），零协议改动。
+// 卡片中心 (380,233) 100×56，四角距圆心 max≈199<233；与两布局车速/限速/路名/里程区间均不重叠。
+// 每帧全清重绘，wxHave=false 时不画（无数据不留空框），符合禁局部擦除铁律。
+static void drawCruiseWeather() {
+  if (!wxHave) return;
+  const int sx = 380, sy = 293, w = 100, h = 56;
+  ui::Painter painter(gfx);
+  // 半透明深色背景：逐像素把近黑色按 bgAlpha 混合进当前画面（每帧全清后叠加，非局部擦除）。
+  // 圆角用「最近点 clamp 到内矩形」判断，四角自然裁出 r=6 圆角；调透明度只改 bgAlpha。
+  const int r = 6, bgAlpha = 140;                 // bgAlpha 0..255，越大越不透明（140≈55% 深色）
+  const int x0 = sx - w / 2, x1 = sx + w / 2 - 1;
+  const int y0 = sy - h / 2, y1 = sy + h / 2 - 1;
+  uint16_t *fb = gfx->getFramebuffer();
+  if (fb) {
+    for (int y = y0; y <= y1; ++y) {
+      for (int x = x0; x <= x1; ++x) {
+        const int nx = x < x0 + r ? x0 + r : (x > x1 - r ? x1 - r : x);
+        const int ny = y < y0 + r ? y0 + r : (y > y1 - r ? y1 - r : y);
+        const int dx = x - nx, dy = y - ny;
+        if (dx * dx + dy * dy > r * r) continue;
+        uint16_t &px = fb[y * LCD_WIDTH + x];
+        px = blend565(px, RGB565(16, 17, 19), bgAlpha);
+      }
+    }
+  }
+  painter.roundRectCenter(sx, sy, w, h, r, RGB565(60, 60, 60));   // 边框保留实色勾勒轮廓
+  // 图标偏左（s≈16 即半宽），垂直居中；drawWxIcon 内部按 id 画 12 种天气图形。
+  drawWxIcon(wxIcon, sx - 22, sy, 16);
+  // 温度偏右：小字号整数 + 手绘度数小圈（不用 drawTemp(size=8)，那是天气页大字号）。
+  // printCentered 的 y 是字顶；size=2 字高≈14，ty 取 sy-7 令文字垂直居中；度数圈贴右上角（oy=ty+3，同天气页）。
+  const String t = String(wxTemp);
+  const int tx = sx + 18, ty = sy - 7;
+  printCentered(t, tx, ty, 2, C_WHITE);
+  const float ox = tx - 2 + t.length() * 6 + 3, oy = ty + 3;
+  for (int a = 0; a < 360; a += 30)
+    aaDisc(ox + cosf(a * PI / 180) * 2.6f, oy + sinf(a * PI / 180) * 2.6f, 0.9f, C_WHITE);
+}
+
 // PLAN-042 layout 0：现有布局，行为保持不变。
 // 车速 + 顶部居中的限速牌；底部胶囊 warn 优先、否则路名。
 static void drawCruiseLayout0(bool over) {
   drawSpeedBlockCruiseDashboard(over);
+
+
   char roadFit[CRUISE_ROAD_MAX] = {0};
   const bool showWarn = cruiseWarnTxt[0] != 0;
   const uint16_t colorText = showWarn ? RGB565(0, 0, 0) : C_WHITE;
@@ -139,6 +180,34 @@ static void drawCruiseLayout0(bool over) {
   else if (cruiseRoadTxt[0]) cnTextCap(cn24, cruiseRoadTxt, roadFit, sizeof(roadFit));
   const uint16_t fill = showWarn ? RGB565(232, 192, 24) : RGB565(36, 78, 153);
   drawCruisePillText(roadFit, colorText, fill, CX - 85, 390, 170, 34);
+
+
+    // 底部巡航里程 · 时长（纯 ASCII 数字 + cnText 中文标签）
+  if (cruiseDistM > 0 || cruiseDurS > 0) {
+    const float scale = 0.82f;
+
+    ui::Painter painter(gfx);
+
+    const int lineH = (int)(cn24.line * scale + 0.5f);
+
+    const int w = 100;
+    const int h = 60;
+    
+    // 中点
+    const int sx = 80;
+    const int sy = CY;
+    painter.fillRoundRectCenter(sx, sy, w, h, 6, RGB565(22, 99, 254));
+    painter.roundRectCenter(sx, sy, w - 10, h - 10, 6, RGB565(251, 251, 251));
+
+    char buf[48];
+    const int km = cruiseDistM / 1000, mins = cruiseDurS / 60;
+    snprintf(buf, sizeof(buf), "%d.%dkm", km, (cruiseDistM % 1000) / 100);
+    painter.cnTextVisualCenter(cn24, buf, sx, sy - h / 4.0f + 5, RGB565(255, 255, 255), scale);
+
+    snprintf(buf, sizeof(buf), "%dmin", mins);
+    painter.cnTextVisualCenter(cn24, buf, sx, sy + h / 4.0f - 5, RGB565(255, 255, 255), scale);
+  }
+  drawCruiseWeather();                                 // PLAN-072/T-095：右侧中部天气卡片
 }
 
 // PLAN-042 layout 1：示意图布局。
@@ -158,7 +227,7 @@ static void drawCruiseLayout1(bool over) {
 
     const int lineH = (int)(cn24.line * scale + 0.5f);
     const int sx = CX;
-    const int sy = 400 + (36 - lineH) / 2 + 1;
+    const int sy = 420 + (36 - lineH) / 2 + 1;
     painter.fillRoundRectCenter(sx, sy, 180, 36, 6, RGB565(16, 17, 19));
     painter.roundRectCenter(sx, sy, 180, 36, 6, RGB565(60, 60, 60));
     painter.cnTextVisualCenter(cn24, buf, sx, sy, RGB565(255, 255, 255), scale);
@@ -178,12 +247,40 @@ static void drawCruiseLayout1(bool over) {
     cnTextCap(cn24, cruiseWarnTxt, warnFit, sizeof(warnFit));
     drawCruiseWarnIsland(warnFit);
   }
+  drawCruiseWeather();                                 // PLAN-072/T-095：右侧中部天气卡片
+}
+
+// PLAN-070/T-093：板端退出巡航的确认弹层（BOOT 短按触发，单个大确认按钮）。
+// 全屏半透明遮罩 + 居中卡片 + 警示图标 + 标题/说明 + 一个大号「确认退出」按钮。
+// 绘制与命中(IncomingCall.h)共用 DeviceContext.h 的 CE_CARD_*/CE_BTN_* 宏，调位置只改宏一处。
+void drawCruiseExitDialog() {
+  // 全屏压暗：直接逐像素 blend（dimRect 的 r=0 无法画实心矩形），非擦除、每帧全清后叠加。
+  uint16_t *fb = gfx->getFramebuffer();
+  if (fb) {
+    for (int i = 0; i < LCD_WIDTH * LCD_HEIGHT; i++)
+      fb[i] = blend565(C_BLACK, fb[i], 96);              // keep=96 → 约 62% 黑罩
+  }
+  // 卡片（几何宏见 DeviceContext.h：CE_CARD_*）
+  gfx->fillRoundRect(CE_CARD_X0, CE_CARD_Y0, CE_CARD_W, CE_CARD_H, 12, RGB565(24, 26, 30));
+  gfx->drawRoundRect(CE_CARD_X0, CE_CARD_Y0, CE_CARD_W, CE_CARD_H, 12, RGB565(90, 96, 104));
+  // 警示图标：琥珀圆 + 感叹号
+  aaDisc(CX, CY - 62, 19, RGB565(255, 170, 40));
+  printCentered("!", CX, CY - 42, 3, C_BLACK);
+  // 标题与说明
+  cnTextCentered(cn24, "结束巡航？", CX, CY - 20, C_WHITE);
+  cnTextCentered(cn24, "结束后返回表盘主页", CX, CY + 8, C_GREY, 0.72f);
+  cnTextCentered(cn24, "并同步手机停止导航", CX, CY + 28, C_GREY, 0.72f);
+  // 唯一确认按钮（大）：几何宏见 DeviceContext.h（CE_BTN_*）
+  gfx->fillRoundRect(CE_BTN_X0, CE_BTN_Y0, CE_BTN_W, CE_BTN_H, 10, RGB565(200, 52, 48));
+  cnTextVisualCenter(cn24, "确认退出", CX, CE_BTN_Y0 + CE_BTN_H / 2, C_WHITE, 1.0f);
 }
 
 // PLAN-034 巡航精简仪表 + PLAN-035 背景图：只显示锁屏后稳定可得的信息，不进地图渲染路径。
 // 背景为整幅 RGB565 实拍夜景（车身/车道已含在图中），叠加层只保留数据；不再画几何车模/车道/弧光带。
 // PLAN-052：全真数据——公共帧头（背景/状态栏）之后按 cruiseLayout 分流到两个布局。
 void drawCruiseDashboard() {
+  // PLAN-070/T-093：弹层 10s 超时自动取消（巡航页每帧全清重绘，无需额外 tick）。
+  if (cruiseExitConfirm && millis() - cruiseExitConfirmAt >= CE_CONFIRM_TIMEOUT) cruiseExitConfirm = false;
   bool over = hasCam && camLimit > 0 && speedKmh > camLimit;
   // PLAN-045：背景走多套索引层。第0套静态；第1套4帧动图，帧索引按 millis() 与
   // 33ms 置脏解耦（3fps 换帧），无局部擦除、无副作用。
@@ -203,6 +300,9 @@ void drawCruiseDashboard() {
 
   if (cruiseLayout == 0) drawCruiseLayout0(over);
   else                   drawCruiseLayout1(over);
+
+  // PLAN-070/T-093：确认弹层叠在两套布局之上；关闭后下一帧全清自动消失。
+  if (cruiseExitConfirm) drawCruiseExitDialog();
 
   needFlush = true;
 }

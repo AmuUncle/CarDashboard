@@ -19,7 +19,20 @@ void resetNavState() {
   hasCam = false;
   laneN = 0;
   ringActive = false; ringDir = "";
+  cruiseExitConfirm = false;                             // PLAN-070/T-093：导航重置时清确认弹层（App 发 C 与板端确认两条路径共用）
   for (int i = 0; i < 3; i++) { imgs[i].showW = 0; imgs[i].showH = 0; imgs[i].recvId = -1; }   // v5.3 天气栏 3、4 留着
+}
+
+// PLAN-069/T-092：板端主动退出巡航。走与 App 发 "C" 等价的完整清理，不能只用 "#z,0"
+// （后者不清 inNav、不回首页，会让板子卡在半巡航态）。与 "C" 路径的唯一差别是额外发 T,CE 通知 App。
+void cruiseExit() {
+  if (!cruiseOn && !inNav) return;
+  stopArriveFx(); progReset();
+  resetNavState();                                       // 清 inNav/cruiseOn + 释放地图/栅格资源 + 重置导航计时（含清确认弹层）
+  cruiseRoadResetScroll();                               // 复位巡航路名滚动（幂等）
+  pendingEvt = "T,CE";                                   // 通知 App 结束本次巡航会话（BLE 未连时 sendPendingAck 自然不发）
+  drawWaiting(bleConnected && bleAuthed ? WAIT_READY : WAIT_NOLINK);
+  needFlush = true;
 }
 
 int hexVal(char c) {

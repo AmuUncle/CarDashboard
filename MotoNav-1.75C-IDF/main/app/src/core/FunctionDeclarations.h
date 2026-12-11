@@ -225,6 +225,8 @@ void updateStats();
 void updateRingTarget();
 void animateRing();
 void resetNavState();
+void cruiseExit();                                       // PLAN-069/T-092：板端主动退出巡航（完整清理 + 通知 App）
+void drawCruiseExitDialog();                             // PLAN-070/T-093：巡航退出确认弹层叠加层
 int hexVal(char c);
 void handleText(const String &m);
 void handleMessage(const uint8_t *d, int n);

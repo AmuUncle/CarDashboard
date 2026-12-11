@@ -68,6 +68,7 @@ struct MotoNavApp: App {
                 switch p[1] {
                 case "W": Weather.shared.request()                    // 滑到了天气页
                 case "A": break                                       // 按住接电话：iOS 不允许 App 接电话
+                case "CE": NaviBridge.shared.cruiseEndedByDevice()    // PLAN-069：板端长按主动退出巡航，App 同步收尾
                 default: break
                 }
             }
