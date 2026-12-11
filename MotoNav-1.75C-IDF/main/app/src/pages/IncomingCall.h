@@ -73,7 +73,7 @@ void touchPoll() {
     }
     touchX1 = x[0]; touchY1 = y[0];
     touchLastSeen = now;
-    if (!dialPickerActive && page == 0 && !inNav && !callOn && !pairOn && !touchEat && !fxOn &&
+    if (!dialPickerActive && !sysMenuOn && page == 0 && !inNav && !callOn && !pairOn && !touchEat && !fxOn &&
         !sliding && uint32_t(now - touchHoldAt) >= 650 &&
         abs(touchX1 - touchX0) < 12 && abs(touchY1 - touchY0) < 12) {
       dialPickerOpen();
@@ -89,7 +89,7 @@ void touchPoll() {
           pickerSwipeHandled = true;
         }
       }
-    } else if (callOn || pairOn || touchEat || fxOn || cruiseExitConfirm) dragAbort();
+    } else if (callOn || pairOn || touchEat || fxOn || cruiseExitConfirm || sysMenuOn) dragAbort();
     else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
   } else if (touchDown && now - touchLastSeen > 80) {
     // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
@@ -99,8 +99,20 @@ void touchPoll() {
          (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;
     touchHoldAt = 0;
-    // PLAN-070/T-093：巡航退出确认弹层的触摸命中（松手时判定，短按/点击）。
-    if (cruiseExitConfirm) {
+    // PLAN-076/T-099：电源键长按系统菜单的触摸命中（松手时判定，优先级高于其它弹层）。
+    if (sysMenuOn) {
+      const bool still = abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
+      if (still) {
+        // 屏幕 X/Y 双向翻转 + 可选旋转：原始触摸坐标 → 画布坐标（同 cruiseExitConfirm/musicButtonAt）。
+        int hx = touchX0, hy = touchY0;
+        antiBurnTouchCompensate(hx, hy);
+        float cdx = hx - CX, cdy = hy - CX;
+        touchVectorToCanvas(cdx, cdy);
+        hx = lroundf(CX + cdx); hy = lroundf(CX + cdy);
+        sysMenuTap(hx, hy);
+      }
+      dragAbort();                                      // 菜单期间禁止换页
+    } else if (cruiseExitConfirm) {
       const bool still = abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
       if (still) {
         // T-093 修复：触摸芯片原始坐标 → 画布坐标。屏幕 X/Y 双向翻转(TOUCH_FLIP_X/Y=1)

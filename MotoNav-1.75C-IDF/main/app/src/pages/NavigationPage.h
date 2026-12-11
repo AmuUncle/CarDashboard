@@ -260,6 +260,77 @@ void drawCruiseExitDialog() {
   cnTextVisualCenter(cn24, "确认退出", CX, CE_BTN_Y0 + CE_BTN_H / 2, C_WHITE, 1.0f);
 }
 
+// PLAN-076/T-099 电源键长按系统菜单：全局弹层，一级「重启/关机」，二级「确认/取消」。
+// 全屏黑罩逐像素 blend（每帧全清后叠加，非擦除），几何宏与命中(IncomingCall)共用。
+void drawSysMenu() {
+  if (!sysMenuOn) return;
+  if (millis() - sysMenuAt >= SM_TIMEOUT) { sysMenuCancel(); return; }  // 15s 无操作自动关闭
+  uint16_t *fb = gfx->getFramebuffer();
+  if (fb) {
+    for (int i = 0; i < LCD_WIDTH * LCD_HEIGHT; i++)
+      fb[i] = blend565(C_BLACK, fb[i], 96);
+  }
+  gfx->fillRoundRect(SM_CARD_X0, SM_CARD_Y0, SM_CARD_W, SM_CARD_H, 12, RGB565(24, 26, 30));
+  gfx->drawRoundRect(SM_CARD_X0, SM_CARD_Y0, SM_CARD_W, SM_CARD_H, 12, RGB565(90, 96, 104));
+  if (sysMenuConfirm == 0) {
+    // 一级：标题 + 副标题 + 重启(琥珀) / 关机(红) 两按钮 + 底部提示
+    cnTextCentered(cn24, "系统菜单", CX, CY - 92, C_WHITE);
+    cnTextCentered(cn24, "长按电源键唤出", CX, CY - 68, C_GREY, 0.7f);
+    gfx->fillRoundRect(SM_BTN_X0, SM_REBOOT_Y0, SM_BTN_W, SM_BTN_H, 10, RGB565(200, 150, 40));
+    cnTextVisualCenter(cn24, "重启", CX, SM_REBOOT_Y0 + SM_BTN_H / 2, C_BLACK, 1.0f);
+    gfx->fillRoundRect(SM_BTN_X0, SM_SHUTDOWN_Y0, SM_BTN_W, SM_BTN_H, 10, RGB565(200, 52, 48));
+    cnTextVisualCenter(cn24, "关机", CX, SM_SHUTDOWN_Y0 + SM_BTN_H / 2, C_WHITE, 1.0f);
+    cnTextCentered(cn24, "点按钮执行 · 点外围取消", CX, CY + 92, C_GREY, 0.62f);
+  } else {
+    // 二级：警示图标 + 文案 + 确认(危险色) / 取消(灰) 两按钮
+    const bool reboot = sysMenuConfirm == 1;
+    aaDisc(CX, CY - 78, 16, reboot ? RGB565(200, 150, 40) : RGB565(200, 52, 48));
+    printCentered("!", CX, CY - 58, 3, C_BLACK);
+    cnTextCentered(cn24, reboot ? "确定重启？" : "确定关机？", CX, CY - 30, C_WHITE);
+    cnTextCentered(cn24, reboot ? "设备将重新启动" : "设备将断电关机", CX, CY - 6, C_GREY, 0.7f);
+    gfx->fillRoundRect(SM_BTN_X0, SM_YES_Y0, SM_BTN_W, SM_BTN_H, 10,
+                       reboot ? RGB565(200, 150, 40) : RGB565(200, 52, 48));
+    cnTextVisualCenter(cn24, "确认", CX, SM_YES_Y0 + SM_BTN_H / 2, C_WHITE, 1.0f);
+    gfx->fillRoundRect(SM_BTN_X0, SM_NO_Y0, SM_BTN_W, SM_BTN_H, 10, RGB565(70, 74, 80));
+    cnTextVisualCenter(cn24, "取消", CX, SM_NO_Y0 + SM_BTN_H / 2, C_WHITE, 1.0f);
+  }
+  needFlush = true;
+}
+
+// 命中：hx/hy 为已转换的画布坐标；按钮区与绘制共用 DeviceContext.h 的 SM_* 宏。
+void sysMenuTap(int hx, int hy) {
+  const bool inCard = hx >= SM_CARD_X0 && hx <= SM_CARD_X0 + SM_CARD_W &&
+                      hy >= SM_CARD_Y0 && hy <= SM_CARD_Y0 + SM_CARD_H;
+  const bool inReboot   = hx >= SM_BTN_X0 && hx <= SM_BTN_X0 + SM_BTN_W &&
+                          hy >= SM_REBOOT_Y0 && hy <= SM_REBOOT_Y0 + SM_BTN_H;
+  const bool inShutdown = hx >= SM_BTN_X0 && hx <= SM_BTN_X0 + SM_BTN_W &&
+                          hy >= SM_SHUTDOWN_Y0 && hy <= SM_SHUTDOWN_Y0 + SM_BTN_H;
+  const bool inYes = hx >= SM_BTN_X0 && hx <= SM_BTN_X0 + SM_BTN_W &&
+                     hy >= SM_YES_Y0 && hy <= SM_YES_Y0 + SM_BTN_H;
+  const bool inNo  = hx >= SM_BTN_X0 && hx <= SM_BTN_X0 + SM_BTN_W &&
+                     hy >= SM_NO_Y0 && hy <= SM_NO_Y0 + SM_BTN_H;
+  if (sysMenuConfirm == 0) {
+    if (inReboot)        { sysMenuConfirm = 1; return; }
+    else if (inShutdown) { sysMenuConfirm = 2; return; }
+    else if (!inCard)    { sysMenuCancel(); }           // 点卡片外 → 关闭菜单
+    // 点卡片内非按钮区不响应，防误关
+  } else {
+    if (inNo) { sysMenuConfirm = 0; return; }           // 取消 → 返回一级（便于改选）
+    else if (inYes) {
+      const int action = sysMenuConfirm;
+      sysMenuCancel();
+      if (action == 1) { delay(100); ESP.restart(); }
+      else             { delay(100); idlePowerOffShutdown(); }
+    } else if (!inCard)  { sysMenuCancel(); }           // 点卡片外 → 关闭整个菜单
+  }
+}
+
+void sysMenuCancel() {
+  sysMenuOn = false; sysMenuConfirm = 0;
+  sysMenuSwallowUntil = millis() + 300;                 // 关菜单后短时间吞掉短按，防误熄屏
+  needFlush = true;
+}
+
 // PLAN-034 巡航精简仪表 + PLAN-035 背景图：只显示锁屏后稳定可得的信息，不进地图渲染路径。
 // 背景为整幅 RGB565 实拍夜景（车身/车道已含在图中），叠加层只保留数据；不再画几何车模/车道/弧光带。
 // PLAN-052：全真数据——公共帧头（背景/状态栏）之后按 cruiseLayout 分流到两个布局。

@@ -6,6 +6,7 @@ void controlCancelGestures() {
   dragAbort(); sliding=false; dragging=false;
   touchDown=false;touchHold=0;touchHoldAt=0;touchEat=false;
   cruiseExitConfirm=false;                                // PLAN-070/T-093：来电/唤醒/休眠/触屏锁打断，确认弹层直接消失
+  sysMenuOn=false;sysMenuConfirm=0;sysMenuSwallowUntil=0;  // PLAN-076/T-099：系统菜单同样被打断即消失
   musicPressed=-1;musicDirty=true;
   if(pendingEvt.startsWith("T,"))pendingEvt="";
   deviceControls.consumeTouch(millis());
@@ -67,7 +68,26 @@ void controlPowerKeyTick() {
   const uint32_t now=millis();
   if(uint32_t(now-lastPoll)<40)return;
   lastPoll=now;
-  if(!controlPowerKey.poll(pmuRead,controlPmuWrite))return;
+  const int pwrEvt=controlPowerKey.poll(pmuRead,controlPmuWrite);
+  if(pwrEvt==2){                                       // PLAN-076/T-099 长按达 IRQLEVEL(2.5s)：toggle 系统菜单
+    if(deviceControls.asleep)controlWake();            // 熄屏态先点亮（controlWake 内部会清菜单，故菜单在其后设置）
+    sysMenuOn=!sysMenuOn;
+    if(sysMenuOn){
+      sysMenuConfirm=0;sysMenuAt=now;
+      // PLAN-076/T-099 变更：锁定态弹菜单时自动解锁。touchGate 在 locked 时吞掉全部触摸，
+      // 而菜单按钮命中 sysMenuTap 在该门控之后——不解锁则按钮永远点不到。
+      // 用户决策：保持解锁，取消/超时菜单均不恢复；需重新锁定仍走 BOOT 长按 1.2s。
+      if(deviceControls.locked){deviceControls.locked=false;deviceControls.physicalChange();}
+    }
+    sysMenuSwallowUntil=now+800;                      // 吞掉松手可能尾随的 ShortPress，避免弹菜单瞬间又熄屏
+    controlWakeFrame=true;
+    idlePowerOffReset(&idlePowerOffTimer,now);
+    LOGI("PWR long-press: system menu %s",sysMenuOn?"on":"off");
+    return;
+  }
+  if(pwrEvt!=1)return;                                 // 无事件
+  if(sysMenuOn){sysMenuSwallowUntil=now+400;return;}   // 菜单期间短按忽略（不熄屏/不换页）
+  if(now<sysMenuSwallowUntil)return;                   // 长按松手的尾随短按：吞掉
   deviceControls.powerShortPress();
   idlePowerOffReset(&idlePowerOffTimer,now);
   if(deviceControls.asleep)controlSleep();else controlWake();

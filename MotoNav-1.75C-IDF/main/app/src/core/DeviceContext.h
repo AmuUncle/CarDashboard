@@ -171,6 +171,24 @@ unsigned long cruiseExitConfirmAt = 0;
 #define CE_BTN_H   56
 #define CE_BTN_X0  (CX - 105)
 #define CE_BTN_Y0  (CY + 54)               // 按钮顶 y=CY+54，底 y=CY+110（原 CY+34 下调 20px）
+// PLAN-076/T-099 电源键长按系统菜单：PWR 长按达 IRQLEVEL(2.5s) 弹出，全局任意页，重启/关机二次确认。
+bool sysMenuOn = false;
+int sysMenuConfirm = 0;                    // 0=一级菜单 1=重启确认 2=关机确认
+unsigned long sysMenuAt = 0;               // 弹出时刻（菜单 15s 无操作自动关闭）
+unsigned long sysMenuSwallowUntil = 0;     // 吞掉长按后松开可能到来的短按，避免误熄屏
+#define SM_TIMEOUT 15000
+// 系统菜单几何：绘制(NavigationPage)与命中(IncomingCall)共用，四角距圆心 max≈178<233。
+#define SM_CARD_W 260
+#define SM_CARD_H 240
+#define SM_CARD_X0 (CX - SM_CARD_W / 2)    // CX-130=103
+#define SM_CARD_Y0 (CY - SM_CARD_H / 2)    // CY-120=113
+#define SM_BTN_W 200
+#define SM_BTN_H 52
+#define SM_BTN_X0 (CX - SM_BTN_W / 2)      // CX-100=133
+#define SM_REBOOT_Y0   (CY - 40 - SM_BTN_H / 2)   // 一级-重启按钮顶 CY-66
+#define SM_SHUTDOWN_Y0 (CY + 40 - SM_BTN_H / 2)   // 一级-关机按钮顶 CY+14
+#define SM_YES_Y0      (CY + 30 - SM_BTN_H / 2)   // 二级-确认按钮顶 CY+4
+#define SM_NO_Y0       (CY + 90 - SM_BTN_H / 2)   // 二级-取消按钮顶 CY+64
 // PLAN-034 巡航精简仪表：由 App 文本命令下发，固件用 cnText 直接画中文
 int cruiseDistM = 0, cruiseDurS = 0;      // 本次巡航已走里程(米)/时长(秒)，"#JL,distM,durS"
 #define CRUISE_ROAD_MAX 196               // PLAN-041：63 汉字(189B) + 省略号(3B) + 结尾，匹配 cnText 64 字形上限

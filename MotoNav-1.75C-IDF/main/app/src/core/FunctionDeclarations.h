@@ -227,6 +227,10 @@ void animateRing();
 void resetNavState();
 void cruiseExit();                                       // PLAN-069/T-092：板端主动退出巡航（完整清理 + 通知 App）
 void drawCruiseExitDialog();                             // PLAN-070/T-093：巡航退出确认弹层叠加层
+// PLAN-076/T-099 电源键长按系统菜单
+void drawSysMenu();                                      // 菜单/确认层帧尾叠加绘制
+void sysMenuTap(int hx,int hy);                          // 菜单触摸命中（画布坐标），执行重启/关机在松手判定里
+void sysMenuCancel();                                    // 关闭菜单并复位状态
 int hexVal(char c);
 void handleText(const String &m);
 void handleMessage(const uint8_t *d, int n);

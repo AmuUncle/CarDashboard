@@ -531,6 +531,7 @@ void loop() {
   controlDrawLock();
   drawAncsBanner();                                    // PLAN-054：ANCS 横幅叠加在推屏前（不替换当前页面）
   screenSaverDraw(millis());                           // PLAN-066：屏保最后落笔，覆盖横幅/状态栏，纯黑底+表情
+  drawSysMenu();                                       // PLAN-076/T-099：系统菜单最高优先级，覆盖屏保/横幅/锁标
   // 6. 有变化才把画布推到屏幕（小地图帧异步推送，其他画面同步推送）
   if (needFlush && !sliding) {
     if (frameIsMap) flushAsync();
