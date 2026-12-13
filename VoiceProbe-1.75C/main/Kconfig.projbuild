@@ -1,0 +1,55 @@
+menu "VoiceProbe Configuration"
+
+    config VP_AFE_INPUT_FORMAT
+        string "AFE input format (M=mic, R=echo reference, N=unused)"
+        default "MN"
+        help
+            Channel layout fed to afe_config_init(). Must match the number of
+            interleaved channels produced by the ES7210.
+            "M"    = 1 channel, single mic, no AEC
+            "MN"   = 2 channels, mic + unused, no AEC (this board: both ES7210
+                     inputs are microphones, so treating ch1 as a playback
+                     reference makes AEC cancel the wake word itself)
+            "MR"   = 2 channels, mic + playback reference (xiaozhi default for this board)
+            "RMNM" = 4 channels, reference + mic + unused + mic (Waveshare brookesia example)
+            "MMNR" = 4 channels, 2 mics + unused + reference
+            The I2S channel count is derived automatically from the string length.
+
+    config VP_CMD_WINDOW_MS
+        int "Command listening window after wake (ms)"
+        default 6000
+        range 1000 30000
+
+    config VP_MN_THRESHOLD
+        int "MultiNet detection threshold in percent"
+        default 30
+        range 0 99
+        help
+            Passed to set_det_threshold() as value/100.0. Lower = more sensitive,
+            higher false-trigger rate.
+
+    config VP_AFE_HIGH_PERF
+        bool "AFE high-performance mode (more CPU/PSRAM, better accuracy)"
+        default y
+        help
+            Disable to use AFE_MODE_LOW_COST if CPU or PSRAM is tight.
+
+    config VP_MN_LOADER_MODE
+        int "MultiNet7 loader mode (0=PSRAM, 1=PSRAM+FLASH, 2=FLASH)"
+        default 1
+        range 0 2
+        help
+            0 = fastest / most PSRAM, 2 = slowest / least PSRAM.
+
+    config VP_SELFTEST_DURATION_MS
+        int "P2 microphone RMS self-test duration (ms), 0 = skip"
+        default 3000
+        help
+            At startup, reads raw I2S frames and prints per-channel RMS so the
+            mic / reference channel mapping can be confirmed in the log.
+
+    config VP_STAT_PERIOD_MS
+        int "Resource monitor period (ms)"
+        default 1000
+
+endmenu

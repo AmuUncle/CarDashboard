@@ -1,0 +1,9 @@
+﻿# Name,   Type, SubType, Offset,  Size, Flags
+# ESP32-S3-Touch-AMOLED-1.75C — 32 MB flash
+# NOTE: the partition label MUST be "model"; esp-sr's CMakeLists.txt looks it up
+# by name and packs srmodels.bin into it automatically on every `idf.py flash`.
+nvs,      data, nvs,     0x9000,  0x6000,
+phy_init, data, phy,     0xf000,  0x1000,
+factory,  app,  factory, ,        6M,
+model,    data, spiffs,  ,        8M,
+storage,  data, spiffs,  ,        2M,

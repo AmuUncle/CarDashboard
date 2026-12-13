@@ -1,0 +1,26 @@
+## IDF Component Manager manifest — VoiceProbe-1.75C
+## All versions below are already present in the local Component Manager cache,
+## so the project resolves fully offline (no registry download needed).
+dependencies:
+  idf: ">=5.5.0"
+
+  # Board support: display (CO5300 QSPI), touch (CST9217), audio (ES7210/ES8311)
+  waveshare/esp32_s3_touch_amoled_1_75c:
+    version: "^3.0.0"
+  lvgl/lvgl:
+    version: "9.5.0"
+    public: true
+  espressif/esp_lvgl_adapter:
+    version: "~0.6"
+  espressif/esp_codec_dev:
+    version: "~1.5"
+
+  # Speech recognition: WakeNet9 + MultiNet7 + AFE
+  espressif/esp-sr:
+    version: "2.4.7"
+  espressif/esp-dsp:
+    version: "1.8.0"
+  espressif/dl_fft:
+    version: ">=0.6.0"
+  espressif/cjson:
+    version: "^1.7.19"
