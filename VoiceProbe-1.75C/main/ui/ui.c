@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -34,6 +35,14 @@ static lv_obj_t *s_hint;
 static uint32_t s_hits[VP_WORD_COUNT];
 static uint32_t s_last_sec[VP_WORD_COUNT];
 
+/* Cache the three 1 Hz stats rows so lv_label_set_text() is only called when
+ * the rendered string actually changes. LVGL invalidates a label even when
+ * the new text is identical, which caused a needless partial redraw every
+ * second (anti-aliased glyphs blending over the previous frame). */
+static char s_last_r1[96];
+static char s_last_r2[96];
+static char s_last_r3[96];
+
 static void fmt_uptime(char *buf, size_t n, uint32_t sec)
 {
     snprintf(buf, n, "T+%02u:%02u:%02u",
@@ -63,6 +72,16 @@ static lv_obj_t *make_label(int y_offset, int width, const lv_font_t *font,
 static void set_ring_color(uint32_t color)
 {
     lv_obj_set_style_border_color(s_ring, lv_color_hex(color), 0);
+}
+
+static void set_label_if_changed(lv_obj_t *label, const char *text,
+                                 char *cache, size_t cache_size)
+{
+    if (cache_size == 0 || strcmp(text, cache) == 0) {
+        return;
+    }
+    snprintf(cache, cache_size, "%s", text);
+    lv_label_set_text(label, cache);
 }
 
 void ui_init(void)
@@ -109,7 +128,7 @@ void ui_init(void)
     /* bring the ring behind the labels (created first, so already behind) */
     lv_label_set_text(s_state, "待机");
     lv_label_set_text(s_word, "语音验证");
-    lv_label_set_text(s_sub, "说 Hi,乐鑫 唤醒");
+    lv_label_set_text(s_sub, "说 你好小鑫 唤醒");
     lv_label_set_text(s_row1, "内存 -- · PSRAM --");
     lv_label_set_text(s_row2, "CPU -- · FPS -- · AFE --");
     lv_label_set_text(s_row3, "唤醒 0 · 命令 0 · 超时 0");
@@ -128,7 +147,7 @@ void ui_set_state(vp_ui_state_t st)
     switch (st) {
         case VP_UI_IDLE:
             lv_label_set_text(s_state, "待机");
-            lv_label_set_text(s_sub, "说 Hi,乐鑫 唤醒");
+            lv_label_set_text(s_sub, "说 你好小鑫 唤醒");
             set_ring_color(RING_IDLE);
             break;
         case VP_UI_WAKE:
@@ -205,8 +224,8 @@ void ui_set_stats(const vp_stat_t *s)
              (unsigned)s->timeout_count);
 
     if (bsp_display_lock(pdMS_TO_TICKS(200)) != ESP_OK) return;
-    lv_label_set_text(s_row1, r1);
-    lv_label_set_text(s_row2, r2);
-    lv_label_set_text(s_row3, r3);
+    set_label_if_changed(s_row1, r1, s_last_r1, sizeof(s_last_r1));
+    set_label_if_changed(s_row2, r2, s_last_r2, sizeof(s_last_r2));
+    set_label_if_changed(s_row3, r3, s_last_r3, sizeof(s_last_r3));
     bsp_display_unlock();
 }

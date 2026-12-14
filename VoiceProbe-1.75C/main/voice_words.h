@@ -16,7 +16,10 @@ extern "C" {
 #define VP_ID_TEST_START 5
 #define VP_ID_TEST_STOP  6
 #define VP_ID_STANDBY    7
-#define VP_WORD_COUNT    8
+#define VP_ID_CRUISE_ON  8
+#define VP_ID_CRUISE_OFF 9
+#define VP_ID_DIAL_NEXT  10
+#define VP_WORD_COUNT    11
 
 typedef struct {
     int         id;

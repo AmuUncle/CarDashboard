@@ -8,8 +8,8 @@
 const vp_word_t g_vp_words[VP_WORD_COUNT] = {
     [VP_ID_WAKE] = {
         .id      = VP_ID_WAKE,
-        .display = "Hi,乐鑫",
-        .pinyin  = "",             /* WakeNet model wn9_hilexin, not MultiNet */
+        .display = "你好小鑫",
+        .pinyin  = "",             /* WakeNet model wn9_nihaoxiaoxin_tts, not MultiNet */
         .color   = 0xA78BFA,       /* purple */
     },
     [VP_ID_LIGHT_ON] = {
@@ -53,6 +53,24 @@ const vp_word_t g_vp_words[VP_WORD_COUNT] = {
         .display = "回到待机",
         .pinyin  = "hui dao dai ji",
         .color   = 0x94A3B8,       /* grey */
+    },
+    [VP_ID_CRUISE_ON] = {
+        .id      = VP_ID_CRUISE_ON,
+        .display = "开启巡航",
+        .pinyin  = "kai xun hang;kai shi xun hang",
+        .color   = 0x2DD4BF,       /* teal */
+    },
+    [VP_ID_CRUISE_OFF] = {
+        .id      = VP_ID_CRUISE_OFF,
+        .display = "关闭巡航",
+        .pinyin  = "guan bi xun hang;guan xun hang",
+        .color   = 0xF472B6,       /* pink */
+    },
+    [VP_ID_DIAL_NEXT] = {
+        .id      = VP_ID_DIAL_NEXT,
+        .display = "切换表盘",
+        .pinyin  = "qie huan biao pan",
+        .color   = 0xFDBA74,       /* orange */
     },
 };
 

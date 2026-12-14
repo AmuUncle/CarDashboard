@@ -14,7 +14,7 @@
 | 芯片 | ESP32-S3R8，240 MHz，8 MB OPI PSRAM，32 MB Flash |
 | 屏幕 | CO5300 QSPI AMOLED 466×466 圆屏；触摸 CST9217 |
 | 音频 | ES7210（麦克风 ADC）+ ES8311（播放）+ 回声参考，16 kHz / 16 bit / `"MR"` 2 通道 |
-| esp-sr | 2.4.7（`wn9_hilexin` + `mn7_cn` + `fst`） |
+| esp-sr | 2.4.7（`wn9_nihaoxiaoxin_tts` + `mn7_cn` + `fst`） |
 | BSP | `waveshare/esp32_s3_touch_amoled_1_75c` 3.0.0 |
 | LVGL | 9.5.0 + `esp_lvgl_adapter` 0.6.4 |
 
@@ -43,11 +43,11 @@ monitor.cmd COM9          :: 串口日志
 
 ## 3. 词表
 
-唤醒词由 WakeNet9 常驻检测；唤醒后打开 6 秒命令窗口，MultiNet7 只在此窗口内运行（省 CPU/PSRAM）。7 个命令词在 `main/voice_words.c` 中定义，同义词共用一个 ID。
+唤醒词由 WakeNet9 常驻检测；唤醒后打开 6 秒命令窗口，MultiNet7 只在此窗口内运行（省 CPU/PSRAM）。10 个命令词（ID 1~10）在 `main/voice_words.c` 中定义，同义词共用一个 ID；含同义词共 14 条注册短语。
 
 | ID | 屏幕显示 | 注册拼音 | 颜色 | 动作日志 |
 | --- | --- | --- | --- | --- |
-| 0 | Hi,乐鑫 | `wn9_hilexin` 模型（不进 MultiNet） | 紫 `#A78BFA` | `[WAKE]` |
+| 0 | 你好小鑫 | `wn9_nihaoxiaoxin_tts` 模型（不进 MultiNet） | 紫 `#A78BFA` | `[WAKE]` |
 | 1 | 打开灯光 | `da kai deng guang` / `kai deng` | 青 `#22D3EE` | `[ACT] light_on` |
 | 2 | 关闭灯光 | `guan bi deng guang` / `guan deng` | 蓝 `#60A5FA` | `[ACT] light_off` |
 | 3 | 切换颜色 | `qie huan yan se` | 琥珀 `#FBBF24` | `[ACT] color` |
@@ -55,8 +55,13 @@ monitor.cmd COM9          :: 串口日志
 | 5 | 开始测试 | `kai shi ce shi` | 珊瑚 `#FB7185` | `[ACT] test_start` |
 | 6 | 停止测试 | `ting zhi ce shi` | 红 `#EF4444` | `[ACT] test_stop` |
 | 7 | 回到待机 | `hui dao dai ji` | 灰 `#94A3B8` | `[ACT] standby` |
+| 8 | 开启巡航 | `kai xun hang` / `kai shi xun hang` | 青绿 `#2DD4BF` | `[ACT] cruise_on`（仅测试，无 BLE） |
+| 9 | 关闭巡航 | `guan bi xun hang` / `guan xun hang` | 粉 `#F472B6` | `[ACT] cruise_off`（仅测试，无 BLE） |
+| 10 | 切换表盘 | `qie huan biao pan` | 橙 `#FDBA74` | `[ACT] dial_next`（仅测试，无 BLE） |
 
-拼音规则：全小写、空格分隔音节、不带声调/数字/标点。全部 21 个音节已核对存在于 `mn7_cn/vocab`（408 音节）中。启动时 `esp_mn_commands_update()` 会拒绝非法词条并打印，若出现 `invalid pinyin` 请修正 `voice_words.c`。
+> ID 8~10 是语音**识别测试指令**：命中后只打日志 + 分色显示，不会真的开关巡航/切表盘。VoiceProbe 是独立验证工程，不含主仪表盘的 BLE 链路。
+
+拼音规则：全小写、空格分隔音节、不带声调/数字/标点。全部 25 个唯一音节已核对存在于 `mn7_cn/vocab`（408 音节）中。启动时 `esp_mn_commands_update()` 会拒绝非法词条并打印，若出现 `invalid pinyin` 请修正 `voice_words.c`。
 
 改词表后若引入新汉字，需重新生成精简字库：
 
@@ -125,7 +130,9 @@ USB-Serial-JTAG 输出（`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`），可直接�
 | `VP_SELFTEST_DURATION_MS` | 3000 | 0 = 跳过 P2 自检 |
 | `VP_STAT_PERIOD_MS` | 1000 | 监控周期 |
 
-模型选择（`sdkconfig.defaults`）：`CONFIG_SR_WN_WN9_HILEXIN=y`、`CONFIG_SR_MN_CN_MULTINET7_QUANT=y`。本地 esp-sr 2.4.7 预置 50+ 个 WakeNet9 模型，换唤醒词只需改这个 symbol 并全量 `flash`。
+模型选择（`sdkconfig.defaults` **和** `sdkconfig` 两处都要改）：`CONFIG_SR_WN_WN9_NIHAOXIAOXIN_TTS=y`、`CONFIG_SR_MN_CN_MULTINET7_QUANT=y`。本地 esp-sr 2.4.7 预置 50+ 个 WakeNet9 模型，换唤醒词只需改这个 symbol 并全量 `flash`。
+
+> 坑：ESP-IDF 只在 `sdkconfig` 不存在时才读 `sdkconfig.defaults`。工程里已有 `sdkconfig`，**只改 defaults 不生效**——必须同步改 `sdkconfig` 里对应的 `CONFIG_SR_WN_*` 行（旧值改为 `is not set`，新值改为 `=y`），否则 configure 时会被覆盖回旧模型。
 
 ## 7. P2 音频通道实测
 

@@ -72,8 +72,8 @@ monitor.cmd COM9
 看屏幕与日志：
 1. 圆屏显示深色背景 + 圆形状态环 + 「待机 / 语音验证」，中文无方框、四角无裁切；
 2. 日志出现 `[STAT]` 表头，随后每 1 s 一行 21 字段 CSV；
-3. 日志出现 `SR engine ready. Wake word: Hi,乐鑫 | command window: 6000 ms`；
-4. 日志出现 `9 active speech commands`，无 `rejected` / `invalid`；
+3. 日志出现 `SR engine ready. Wake word: 你好小鑫 | command window: 6000 ms`；
+4. 日志出现 `14 active speech commands`（10 词含 4 组同义词展开），无 `rejected` / `invalid`；标记的 10 个 `command id=1..10` 全部出现；
 5. 记录基线：`cpu_pct`、`heap_int`、`heap_psram`、`fps`、`*_hw`。
 
 ### 步骤 2 — 麦克风通道映射（已实测，结论见下）
@@ -93,14 +93,14 @@ WakeNet 收不到唤醒词 —— 这就是「说话没反应」的根因。
 
 ### 步骤 3 — 唤醒词（做 10 次）
 
-每次清楚地说 **「Hi,乐鑫」**（即"嗨，乐鑫"，约 0.6 s）：
+每次清楚地说 **「你好小鑫」**（约 0.8 s，4 音节）：
 - 期望 500 ms 内 `[WAKE] t_ms=... wn_index=... volume=...dB`；
-- 屏幕状态环变紫、中央显示「Hi,乐鑫」、随后变「监听中 / 请说命令词」、环变青；
+- 屏幕状态环变紫、中央显示「你好小鑫」、随后变「监听中 / 请说命令词」、环变青；
 - 记录 10 次中成功次数；再静默 3 min，确认无自发 `[WAKE]`（误触发）。
 
-### 步骤 4 — 7 个命令词（每词 3 次，每次都要先唤醒）
+### 步骤 4 — 10 个命令词（每词 3 次，每次都要先唤醒）
 
-顺序建议：打开灯光 → 关闭灯光 → 切换颜色 → 显示内存 → 开始测试 → 停止测试 → 回到待机。
+顺序建议：打开灯光 → 关闭灯光 → 切换颜色 → 显示内存 → 开始测试 → 停止测试 → 回到待机 → 开启巡航 → 关闭巡航 → 切换表盘。
 
 | 词 | 同义词 | 期望 `[CMD]` id | 屏幕 / 附加日志 |
 | --- | --- | --- | --- |
@@ -111,16 +111,22 @@ WakeNet 收不到唤醒词 —— 这就是「说话没反应」的根因。
 | 开始测试 | — | 5 | 珊瑚色；`[ACT] test_start` |
 | 停止测试 | — | 6 | 红色；`[ACT] test_stop` |
 | 回到待机 | — | 7 | 灰色；`[ACT] standby` |
+| 开启巡航 | 开始巡航 | 8 | 青绿；`[ACT] cruise_on -> test only` |
+| 关闭巡航 | 关巡航 | 9 | 粉色；`[ACT] cruise_off -> test only` |
+| 切换表盘 | — | 10 | 橙色；`[ACT] dial_next -> test only` |
 
 每次检查：`[CMD]` 的 `id` / `prob`、颜色是否与词对应、命中次数 `×N` 递增、
 最近时间 `T+HH:MM:SS` 更新、识别后自动回到待机（可再次直接唤醒）。
-同义词「开灯」「关灯」各测 2 次，确认分别落到 id=1 / id=2。
+同义词「开灯」「关灯」「开始巡航」「关巡航」各测 2 次，确认分别落到 id=1 / 2 / 8 / 9。
+**重点观察**：id=3「切换颜色」(`qie huan yan se`) 与 id=10「切换表盘」(`qie huan biao pan`) 共享前缀 `qie huan`，确认两者可被正确区分、无互相误命中。
+
+> id=8/9/10 命中后只打 `[ACT]` 测试日志，不会真的控制主仪表盘（VoiceProbe 无 BLE 链路）。
 
 ### 步骤 5 — 超时与状态机复位
 
 唤醒后**不说话**等 6 s：
 - 期望 `[TIMEOUT] t_ms=... reason=window` （或 `reason=multinet`），屏幕显示「未识别」并回待机；
-- 之后再说一次「Hi,乐鑫」，确认能正常唤醒（无卡死）。
+- 之后再说一次「你好小鑫」，确认能正常唤醒（无卡死）。
 
 ### 步骤 6 — 资源与稳定性（30 min）
 
@@ -147,8 +153,8 @@ grep -E "\[WAKE\]|\[CMD\]|\[TIMEOUT\]" voiceprobe-run.log > events.log
 | 0.1 | `idf.py reconfigure` | 无报错，`managed_components/` 生成 esp-sr / BSP / LVGL 等全部组件 | [已验证] |
 | 0.2 | `idf.py build` | 编译+链接通过，生成 `build/VoiceProbe_175C.bin` | [已验证] |
 | 0.3 | 分区表 | `model` 分区 8 MB 存在；flash 命令含 `0x610000 srmodels.bin` | [已实机验证] |
-| 0.4 | 模型打包 | `build/srmodels/srmodels.bin` 2.9 MB，含 `wn9_hilexin/`、`mn7_cn/`、`fst/` | [已实机验证] |
-| 0.5 | sdkconfig | `CONFIG_SR_WN_WN9_HILEXIN`、`CONFIG_SR_MN_CN_MULTINET7_QUANT`、运行时统计、USB-SJ console 均为 y | [已验证] |
+| 0.4 | 模型打包 | `build/srmodels/srmodels.bin` 含 `wn9_nihaoxiaoxin_tts/`、`mn7_cn/`、`fst/`（换模型后需全量 `flash` 重打包） | [待实机 换模型后重验] |
+| 0.5 | sdkconfig | `CONFIG_SR_WN_WN9_NIHAOXIAOXIN_TTS`、`CONFIG_SR_MN_CN_MULTINET7_QUANT`、运行时统计、USB-SJ console 均为 y（defaults 与 sdkconfig 两处一致） | [已验证 静态核对] |
 | 0.6 | 固件体积 | 1.2 MB < 6 MB app 分区（80% 空闲） | [已验证] |
 
 ## P1 点屏 + 中文 UI + 静态资源日志
@@ -175,21 +181,22 @@ grep -E "\[WAKE\]|\[CMD\]|\[TIMEOUT\]" voiceprobe-run.log > events.log
 
 | # | 检查项 | 通过标准 | 状态 |
 | --- | --- | --- | --- |
-| 3.1 | 模型列表 | 日志打印 `wn9_hilexin`、`mn7_cn`、`fst` | [已实机验证] |
-| 3.2 | 流水线 | `AFE Pipeline` 含 `WakeNet(wn9_hilexin)`，且 `[input] -> ... -> [output]` | [已实机验证] |
-| 3.3 | 唤醒 | 说「Hi,乐鑫」→ `[WAKE]` 日志 + 状态环变紫 + 中央显示「Hi,乐鑫」 | [待实机] |
-| 3.4 | 延迟 | 唤醒响应 < 500 ms（主观），`[WAKE]` 带 `volume` dB 值 | [待实机] |
+| 3.1 | 模型列表 | 日志打印 `wn9_nihaoxiaoxin_tts`、`mn7_cn`、`fst`，不再出现 `wn9_hilexin` | [待实机 换模型后重验] |
+| 3.2 | 流水线 | `AFE Pipeline` 含 `WakeNet(wn9_nihaoxiaoxin_tts)`，且 `[input] -> ... -> [output]` | [待实机 换模型后重验] |
+| 3.3 | 唤醒 | 说「你好小鑫」→ `[WAKE]` 日志 + 状态环变紫 + 中央显示「你好小鑫」 | [待实机] |
+| 3.4 | 延迟 | 唤醒响应 < 500 ms（主观），`[WAKE]` 带 `volume` dB 值；记录置信度与延迟，对比旧模型 1.84~3.09 s | [待实机] |
 | 3.5 | 误触发 | 静默 3 min 无自发 `[WAKE]` | [待实机] |
 
 ## P4 MultiNet7 词表 + 状态机 + 多词显示
 
 | # | 检查项 | 通过标准 | 状态 |
 | --- | --- | --- | --- |
-| 4.1 | 命令注册 | 启动打印 9 条 `command id=... pinyin=...`，`esp_mn_commands_update()` 无 `rejected` | [已实机验证] |
-| 4.2 | 激活词表 | `esp_mn_active_commands_print()` 列出全部激活命令 | [已实机验证] |
+| 4.1 | 命令注册 | 启动打印 14 条 `command id=... pinyin=...`（id 1~10，含 4 组同义词），`esp_mn_commands_update()` 无 `rejected` | [待实机 加词后重验] |
+| 4.2 | 激活词表 | `esp_mn_active_commands_print()` 列出全部 14 条激活短语 | [待实机 加词后重验] |
 | 4.3 | 窗口开启 | 唤醒后状态变「监听中 / 请说命令词」，环变青色 | [待实机] |
-| 4.4 | 逐词命中 | 7 个命令词各说 3 次，均出现 `[CMD]` 且 `id` 正确 | [待实机] |
-| 4.5 | 同义词 | 「开灯」「关灯」分别命中 id=1 / id=2 | [待实机] |
+| 4.4 | 逐词命中 | 10 个命令词各说 3 次，均出现 `[CMD]` 且 `id` 正确 | [待实机] |
+| 4.5 | 同义词 | 「开灯」「关灯」「开始巡航」「关巡航」分别命中 id=1 / 2 / 8 / 9 | [待实机] |
+| 4.11 | 相似前缀区分 | 「切换颜色」(id=3) 与「切换表盘」(id=10) 不互相误命中 | [待实机] |
 | 4.6 | 分色显示 | 每个词显示各自颜色，环同步变色 | [待实机] |
 | 4.7 | 计数/时间 | 底部显示「最近 <词> ×N T+HH:MM:SS」，命中次数递增 | [待实机] |
 | 4.8 | 控制动作 | `[ACT]` / `[MEM]` 日志与词对应 | [待实机] |

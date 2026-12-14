@@ -49,6 +49,15 @@ static void apply_command(int word_id)
             ESP_LOGI(TAG, "[ACT] standby -> force idle state");
             ui_set_state(VP_UI_IDLE);
             break;
+        case VP_ID_CRUISE_ON:
+            ESP_LOGI(TAG, "[ACT] cruise_on -> test only (no BLE link in VoiceProbe)");
+            break;
+        case VP_ID_CRUISE_OFF:
+            ESP_LOGI(TAG, "[ACT] cruise_off -> test only (no BLE link in VoiceProbe)");
+            break;
+        case VP_ID_DIAL_NEXT:
+            ESP_LOGI(TAG, "[ACT] dial_next -> test only (no BLE link in VoiceProbe)");
+            break;
         default:
             break;
     }
@@ -114,6 +123,6 @@ void app_main(void)
         return;
     }
 
-    ESP_LOGI(TAG, "All stages up. Say \"%s\" to wake, then one of the 7 commands.",
+    ESP_LOGI(TAG, "All stages up. Say \"%s\" to wake, then one of the 10 commands.",
              g_vp_words[VP_ID_WAKE].display);
 }

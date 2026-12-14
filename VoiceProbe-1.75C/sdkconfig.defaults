@@ -55,10 +55,10 @@ CONFIG_LV_USE_PERF_MONITOR=n
 CONFIG_LV_USE_MEM_MONITOR=n
 
 # ---- esp-sr 2.4.7 model selection -----------------------------------------
-# WakeNet9 "Hi,lexin" + MultiNet7 Chinese. movemodel.py packs these into
-# srmodels.bin (target partition: "model") based on these symbols.
+# WakeNet9 "你好小鑫" (wn9_nihaoxiaoxin_tts) + MultiNet7 Chinese. movemodel.py
+# packs these into srmodels.bin (target partition: "model") based on symbols.
 CONFIG_MODEL_IN_FLASH=y
-CONFIG_SR_WN_WN9_HILEXIN=y
+CONFIG_SR_WN_WN9_NIHAOXIAOXIN_TTS=y
 CONFIG_SR_MN_CN_MULTINET7_QUANT=y
 CONFIG_SR_NSN_WEBRTC=y
 CONFIG_SR_VADN_WEBRTC=y
