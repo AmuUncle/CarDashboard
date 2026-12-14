@@ -357,6 +357,7 @@ void handleText(const String &m) {
   if (m.startsWith("#q,")) {                             // v2.3 屏幕数据线速度：保存并重启
     int q = m.substring(3).toInt();
     if ((q == 40 || q == 60 || q == 80) && q != qspiMHz) {
+      LOGI("cmd #q, qspi %d -> %d, restart", qspiMHz, q);
       Preferences pr;
       pr.begin("motonav", false);
       pr.putInt("qspi", q);
@@ -369,6 +370,7 @@ void handleText(const String &m) {
   if (m.startsWith("#f,")) {                             // v2.6 快速刷屏开关：保存并重启
     bool on = m.substring(3).toInt() != 0;
     if (on != fastFlushOn) {
+      LOGI("cmd #f, fastFlush %d -> %d, restart", (int)fastFlushOn, (int)on);
       Preferences pr;
       pr.begin("motonav", false);
       pr.putBool("fastf", on);

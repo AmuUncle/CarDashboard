@@ -43,6 +43,13 @@ idf_component_register(
         # 第0套 cruise_bg.cpp 保持不变（已验收字节不动）。
         "app/resources/cruise_bg2.cpp"
         "app/resources/cruise_bg_sets.cpp"
+        # PLAN-077 / T-103：离线语音（esp-sr 2.4.7 vendor 组件）。纯 C TU，不碰业务 .h。
+        # audio_hw.c 不依赖 Waveshare BSP：复用主工程 I2C0 + 自建 I2S 直驱 ES7210。
+        # voice_i2c_bridge.cpp 把 Wire.busHandle() 暴露给 C（C++ 单文件，仅桥接）。
+        "app/src/voice/audio_hw.c"
+        "app/src/voice/sr_engine.c"
+        "app/src/voice/voice_words.c"
+        "app/src/voice/voice_i2c_bridge.cpp"
         # PLAN-062：robot-face v0.3.1 表情动画库 7 个 core .c（独立 TU，纯 C99，无 malloc/全局状态）。
         # 不取 face_ssd1306.c（I2C 适配器，会引入 esp_lcd/i2c 依赖）；只依赖 math.h/string.h。
         "app/libraries/robot_face/src/face.c"
@@ -58,6 +65,7 @@ idf_component_register(
         "app"
         "app/src"
         "app/src/audio"
+        "app/src/voice"
         "app/libraries/GFX_Library_for_Arduino/src"
         "app/libraries/SensorLib/src"
         "app/libraries/MotoNavIpcStackGuard"
@@ -76,4 +84,10 @@ idf_component_register(
         heap
         esp_hw_support
         soc
+        esp-sr
+        esp_codec_dev
+        esp-dsp
+        dl_fft
+        cjson
+        spiffs
 )

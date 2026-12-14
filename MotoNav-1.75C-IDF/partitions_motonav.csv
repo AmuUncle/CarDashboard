@@ -7,13 +7,18 @@
 #   - app0 用 factory subtype → 无 otadata 时 bootloader 无条件启动（官方单 app 约定）
 #   - 小财犬 RLE 放独立 dogres data 分区，不进入 app .rodata/PSRAM 映射窗口
 #   - PLAN-048 / T-068：app0 尾部切 1MiB 给 userbg（用户上传的巡航背景，subtype 0x41）
+#   - PLAN-077 / T-103：插入 model 分区 0x380000 装 srmodels.bin；
+#   - PLAN-078 / T-104（勘误）：model 必须在 24bit mmap 窗口内（<0x1000000），否则 esp-sr
+#     srmodel_mmap_init 的 esp_partition_mmap 返回 ESP_ERR_INVALID_ARG 并 abort。
+#     app0 缩至 0xBF0000，model 固定 0xC00000~0xF80000；userbg/coredump/dogres 显式写回原偏移
 #   - dogres 与 coredump 与 app0 一起收尾到 32 MiB Flash 边界
 #   - 改分区表后必须 idf.py fullclean 重建（CMake configure 缓存了分区信息）
 #   - 16MB XIP 边界说明见 docs/plans/PLAN-019-single-app-partition.md §4
 # Name,   Type, SubType, Offset,    Size,      Flags
 # userbg (subtype 0x41) = PLAN-048/T-068 用户上传巡航背景；nvs 0x9000 永不移动
 nvs,      data, nvs,      0x9000,   0x5000,
-app0,     app,  factory,  0x10000,  0x1E60000,
+app0,     app,  factory,  0x10000,  0xBF0000,
+model,    data, spiffs,   0xC00000, 0x380000,
 userbg,   data, 0x41,     0x1E70000, 0x100000,
-coredump, data, coredump,  0x1F70000, 0x10000,
-dogres,   data, 0x40,       0x1F80000, 0x80000,
+coredump, data, coredump, 0x1F70000, 0x10000,
+dogres,   data, 0x40,     0x1F80000, 0x80000,

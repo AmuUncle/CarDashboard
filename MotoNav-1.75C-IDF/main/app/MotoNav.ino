@@ -17,6 +17,8 @@
 // 不恢复 FontGallery 展示页 / ui 三件套。CnText.h 的 gfx 依赖由上面的 DeviceContext.h 满足。
 #include "resources/cn_assets.h"
 #include "src/core/CnText.h"
+// PLAN-077/T-103：离线语音 UI 层（队列消费 + 顶部胶囊；引擎在独立 TU，回调经队列回主循环）
+#include "src/voice/voice_ui.h"
 // PLAN-035：巡航仪表背景图（纯声明，无 gfx 依赖）。
 #include "resources/cruise_bg.h"
 // PLAN-045：多套巡航背景索引层（第0套静态 / 第1套 bg4-2 静态 / 第2套用户上传）
@@ -272,6 +274,9 @@ void setup() {
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
   LOGI("MotoNav ready, firmware %s", FW_VERSION);
+  // PLAN-077/T-103：语音引擎在开机动画之后初始化，绝不阻塞 BLE 校时链路。
+  // feed/fetch 任务钉 core1，不抢 core0 的 UI 绘制。
+  voiceUiInit();
   // PLAN-052：开机停首页，连上手机后由 App 决定是否进巡航（不再有固件 DEMO 自启）。
 }
 
@@ -281,6 +286,7 @@ void setup() {
 
 // 主循环：接收消息、处理输入、调度页面、绘图和推屏。
 void loop() {
+  voiceUiTick();                                       // PLAN-077：帧首非阻塞消费语音队列（core1→core0）
   bootSoundTick();
   controlSessionTick();
   gStreamSessionTick();
@@ -531,6 +537,8 @@ void loop() {
   controlDrawLock();
   drawAncsBanner();                                    // PLAN-054：ANCS 横幅叠加在推屏前（不替换当前页面）
   screenSaverDraw(millis());                           // PLAN-066：屏保最后落笔，覆盖横幅/状态栏，纯黑底+表情
+  // PLAN-077：语音识别结果胶囊（3 秒自动消失）。屏保/锁屏/菜单期间不显示，系统菜单仍为最高优先级。
+  if (!screenSaverOn && !deviceControls.locked && !sysMenuOn) drawVoiceCapsule();
   drawSysMenu();                                       // PLAN-076/T-099：系统菜单最高优先级，覆盖屏保/横幅/锁标
   // 6. 有变化才把画布推到屏幕（小地图帧异步推送，其他画面同步推送）
   if (needFlush && !sliding) {

@@ -1,0 +1,27 @@
+#pragma once
+
+#include <stdint.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Init I2S + ES7210 mic at 16 kHz / 16 bit / 2ch (PLAN-077, no BSP).
+ * @param channels interleaved channel count (must match AFE input format length, e.g. "MN" -> 2).
+ */
+esp_err_t audio_hw_init(int channels);
+
+/** @brief Interleaved channel count configured at init. */
+int audio_hw_channels(void);
+
+/** @brief Read `frames` interleaved frames into dst (frames * channels int16_t). */
+esp_err_t audio_hw_read(int16_t *dst, int frames);
+
+/** @brief Optional RMS self-test: read raw I2S for duration_ms, print per-channel RMS. */
+esp_err_t audio_hw_selftest(int duration_ms);
+
+#ifdef __cplusplus
+}
+#endif

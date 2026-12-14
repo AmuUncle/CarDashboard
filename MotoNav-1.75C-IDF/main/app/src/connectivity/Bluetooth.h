@@ -141,6 +141,7 @@ class ServerCB : public BLEServerCallbacks {
 
 // v2.6 保险：屏幕相关设置在蓝牙线程里直接处理（即使主循环被卡住也能改回来）
 void saveAndRestart(const char *key, int val, bool isBool) {
+  LOGI("saveAndRestart key=%s val=%d isBool=%d", key ? key : "?", val, (int)isBool);
   Preferences pr;
   pr.begin("motonav", false);
   if (isBool) pr.putBool(key, val != 0); else pr.putInt(key, val);

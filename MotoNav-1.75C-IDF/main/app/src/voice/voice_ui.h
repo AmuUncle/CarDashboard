@@ -1,0 +1,103 @@
+#pragma once
+// PLAN-077 / T-103 语音 UI 层 —— 主编译单元内实现（include 顺序：DeviceContext.h + CnText.h 之后）。
+// core1 语音回调只 xQueueSend；core0 loop 帧首非阻塞消费 + 顶部胶囊显示（3 秒自动消失）。
+// 命令不驱动业务：收到 id 只写显示状态，不碰 cruiseOn/dialStyle，不发 BLE。
+//
+// 依赖（由 MotoNav.ino 的 include 顺序保证）：
+//   - DeviceContext.h  → gfx / millis() / RGB565 / 画布
+//   - CnText.h         → cnTextCentered / cn24
+//   - voice_words.h    → g_vp_words / VP_ID_*（独立 TU 定义）
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "voice_words.h"
+#include "audio_hw.h"
+#include "sr_engine.h"
+
+#define VOICE_UI_CAPSULE_MS   3000UL
+#define VOICE_UI_Q_LEN        4
+
+// 显示状态（core0 独占写；core1 只通过队列传 id）
+struct VoiceUiState {
+    int  resultId;               // -1=无显示；0..10 = VP_ID_*
+    uint32_t shownAt;            // millis() 命中时刻
+};
+
+static QueueHandle_t s_voiceCmdQ = nullptr;
+VoiceUiState voiceCmd = { -1, 0 };
+
+// core1 回调（extern "C"，匹配 vp_sr_cb_t）：只投递 id，不写 core0 全局量。
+extern "C" void voice_on_sr_event(const vp_sr_evt_t *ev, void *ctx)
+{
+    (void)ctx;
+    if (s_voiceCmdQ == nullptr || ev == nullptr) return;
+    // 只显示唤醒与命令事件；超时不显示。
+    if (ev->type != VP_SR_WAKE && ev->type != VP_SR_CMD) return;
+    int id = (ev->type == VP_SR_WAKE) ? VP_ID_WAKE : ev->word_id;
+    if (id < 0 || id >= VP_WORD_COUNT) return;
+    xQueueSend(s_voiceCmdQ, &id, 0);   // 任务上下文（非 ISR），队列满则丢弃最新
+}
+
+// setup 末尾：建队列 + 启动语音引擎（回调绑定 core1 → 队列）。
+inline void voiceUiInit()
+{
+    LOGI("voice UI: init begin");
+    s_voiceCmdQ = xQueueCreate(VOICE_UI_Q_LEN, sizeof(int));
+    if (s_voiceCmdQ == nullptr) {
+        LOGE("voice UI queue create failed");
+        return;
+    }
+    // PLAN-077 实施遗漏补救：原工程在 sr_engine_init 之前先做 I2S/ES7210 初始化 + 3s RMS 自检。
+    // 不做这一步时 feed_task 的 audio_hw_read() 永远返回 INVALID_STATE，语音链路等于没有麦克风。
+    const int channels = (int)strlen(CONFIG_VP_AFE_INPUT_FORMAT);
+    LOGI("voice UI: audio_hw_init channels=%d", channels);
+    esp_err_t ae = audio_hw_init(channels);
+    if (ae != ESP_OK) {
+        LOGE("audio_hw_init failed: %d", (int)ae);
+        return;
+    }
+    audio_hw_selftest(3000);
+    LOGI("voice UI: sr_engine_init begin");
+    esp_err_t e = sr_engine_init(voice_on_sr_event, nullptr);
+    if (e != ESP_OK) LOGE("sr_engine_init failed: %d", (int)e);
+    else LOGI("voice UI ready: wake=%s, %d words", g_vp_words[VP_ID_WAKE].display, VP_WORD_COUNT);
+}
+
+// loop 帧首（core0）：非阻塞消费队列 + 3 秒到期清显。
+inline void voiceUiTick()
+{
+    if (s_voiceCmdQ == nullptr) return;
+    int id;
+    while (xQueueReceive(s_voiceCmdQ, &id, 0) == pdTRUE) {
+        voiceCmd.resultId = id;
+        voiceCmd.shownAt  = millis();
+        needFlush = true;                 // 让静止页面也推一帧，把胶囊画出来
+    }
+    if (voiceCmd.resultId >= 0 && (uint32_t)(millis() - voiceCmd.shownAt) >= VOICE_UI_CAPSULE_MS) {
+        voiceCmd.resultId = -1;
+        needFlush = true;                 // 3 秒到期清显后也要推一帧擦掉
+    }
+}
+
+// 24-bit 0xRRGGBB → RGB565（语音词表颜色是 24 位，主工程铁律用 565）
+static inline uint16_t voiceWordColor565(uint32_t rgb)
+{
+    return RGB565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+// loop 绘制段（drawSysMenu 之后、flush 之前）：画顶部结果胶囊。
+inline void drawVoiceCapsule()
+{
+    if (voiceCmd.resultId < 0 || voiceCmd.resultId >= VP_WORD_COUNT) return;
+    const vp_word_t *w = &g_vp_words[voiceCmd.resultId];
+    if (w == nullptr || w->display == nullptr) return;
+
+    const int pillW = 200, pillH = 40;
+    const int x = (LCD_WIDTH - pillW) / 2;
+    const int y = 44;                       // 顶部、避开 drawStatus 状态栏（角上蓝牙/电量）
+    const uint16_t fill = 0x0000;           // 黑底
+    const uint16_t edge = voiceWordColor565(w->color);
+    gfx->fillRoundRect(x, y, pillW, pillH, 12, fill);
+    gfx->drawRoundRect(x, y, pillW, pillH, 12, edge);
+    cnTextCentered(cn24, w->display, LCD_WIDTH / 2, y + pillH / 2 + 6, edge, 0.72f);
+}
