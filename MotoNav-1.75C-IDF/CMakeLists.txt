@@ -8,6 +8,8 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # 必须在 project() 之前设置：IDF 在 project.cmake 内部的 idf_build_executable() 就读取
 # LINK_OPTIONS 并固化到 ELF 的 LINK_FLAGS，project() 之后再设不会出现在实际链接命令里。
 idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=xTaskCreatePinnedToCore" APPEND)
+# T-116 临时诊断：拦截 esp-sr 库内部 assert，ROM 直写 file/line 后交给原 handler。
+idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=__assert_func" APPEND)
 
 project(motonav_175c)
 

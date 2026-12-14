@@ -12,6 +12,7 @@ idf_component_register(
         ${SENSORLIB_SRCS}
         "compat/SerialCompat.cpp"
         "compat/WireCompat.cpp"
+        "compat/AssertDiag.c"
         # P2-B：源工程 app/src/audio/es8311.c 原样接入（开机音 DAC）。它 include 的
         # esp32-hal-i2c.h 由 compat 提供，底层复用 WireCompat 的 I2C0 总线。
         "app/src/audio/es8311.c"
