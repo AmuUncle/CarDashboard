@@ -194,10 +194,6 @@ void setup() {
   gfx->flush();
   initRotSpan();                                                    // v6.4 任意角度用
   initDoubleBuffer();                                               // v2.2 双缓冲 + 核心 0 刷屏
-  // PLAN-078-diag-D1：helperInit() 从 语音 之前搬到 语音 之后。
-  // 原假设：helperInit 会在 core 1 上开一个画底图的任务，mn->create 内部
-  // 如果调 esp_ipc_call_blocking(core 1, fn) → core 1 忙 → 双核死锁。
-  // 验证完确认可以恢复原顺序（回到上一行下方）。
   resourceMarkStage(RESOURCE_STAGE_READY, "ready");
 
   helperInit();                                                     // v5.7 另一个核心帮忙画底图
@@ -289,8 +285,7 @@ void setup() {
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
   LOGI("MotoNav ready, firmware %s", FW_VERSION);
-  // PLAN-077/T-103 已调整：voiceUiInit() 已搬到 setup() 靠前的位置，
-  // 在 BLE 启动之前先申请 MultiNet7 需要的内部 RAM 连续块（详见上方注释）。
+  // PLAN-077/T-103 已调整：voiceUiInit() 已搬到 setup() 靠前的位置（T-117）。
   // PLAN-052：开机停首页，连上手机后由 App 决定是否进巡航（不再有固件 DEMO 自启）。
 }
 
