@@ -47,7 +47,7 @@ static const char *TAG = "sr_engine";
  * core 0 主任务只用 semaphore 等。日志会出现 [mnworker] start/done。
  * =1 且 =0 (A 不跳) 时生效；验证完删除。 */
 #ifndef PLAN078_MN_ON_CORE1
-#define PLAN078_MN_ON_CORE1 1
+#define PLAN078_MN_ON_CORE1 0
 #endif
 #ifndef PLAN078_MN_WORKER_TIMEOUT_MS
 #define PLAN078_MN_WORKER_TIMEOUT_MS 10000

@@ -106,6 +106,14 @@ void setup() {
   touchInit();                                         // v5.2 触摸屏
   batInit();                                           // v6.8 电源芯片（电量）
 
+  // T-117（方案 B'）：语音初始化提到所有 PSRAM 大客户之前。
+  // 当前 setup 顺序里 gfx->begin / iconBuf / imgs[i].show+recv / initDoubleBuffer
+  // 会先吃掉数 MB PSRAM，等 mn7_cn 的 model_create 再把权重搬进 PSRAM 时只剩 ~3 MB，
+  // 极可能在 dl_matrixq*_copy_to_psram_* 里拿到 NULL 后触发库内部 assert。
+  // VoiceProbe 没有这些显示缓冲，PSRAM 余量大得多，所以同一份库/模型不挂。
+  // 这里只依赖已经初始化的 Wire（ES7210 走 I2C0）和 Serial，故可安全前置。
+  voiceUiInit();
+
   // v2.3 读取保存的屏幕数据线速度（默认 40MHz，和官方示例一样）
   {
     Preferences pr;
@@ -192,21 +200,7 @@ void setup() {
   // 验证完确认可以恢复原顺序（回到上一行下方）。
   resourceMarkStage(RESOURCE_STAGE_READY, "ready");
 
-  // PLAN-078-diag：把语音引擎初始化提前到 BLE 之前。
-  // 原因：mn7_cn 的 esp_mn_iface_t::create() 需要 >22 KB 内部 RAM 连续块，
-  // 而 NimBLE host + msys/ACL 缓冲 + boot 动画相关分配会把内部 RAM 打到
-  // intLargest≈ 22 KB，mn->create 失败 → esp_restart_noos。
-  // 此时内部 RAM free≈100 KB / largest≈47 KB，给 sr_engine 预留足够碎片余量。
-  // 副作用：开机到 BLE 广播启动多 ≈ 3.5 s（audio selftest + sr model load）。
-  LOGI("voice: bringup before BLE, internal free=%u largest=%u",
-       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  voiceUiInit();
-  LOGI("voice: bringup done, internal free=%u largest=%u",
-       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-
-  helperInit();                                                     // v5.7 另一个核心帮忙画底图（PLAN-078-diag-D1 往后搬）
+  helperInit();                                                     // v5.7 另一个核心帮忙画底图
 
   const bool animateBoot=bootBrand != BootAnimation::Off && gfx->getFramebuffer();
 

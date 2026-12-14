@@ -468,3 +468,50 @@ create 有 core 0 上下文依赖（可能是 main task 的 DROM 视图 / 栈位
 | 2026-12-14 早 | §一~§九：PLAN-077 实施、T-101 单编译单元 cc1plus OOM、T-102 partition 崩溃（PLAN-078 修 mmap 越界） |
 | 2026-12-14 中 | §十~§十四：T-105 [SRINIT] ROM 直写、T-106 SPIRAM malloc 对齐失败回滚、T-107 MN 前置到 AFE 之前（PLAN-080）+ 5 处 ESP.restart [RST] 标记 |
 | 2026-12-14 晚 | §十五~§廿六：现象从 esp_restart 翻转为完全挂死；PANIC 改 HALT、SR_DIAG 全面替换 ESP_LOGI、HB 心跳证双核全冻；方案 A 锁定 mn->create 是唯一凶手；D1 helperInit 后移证伪；方案 B worker 派 core 1 也挂死；sdkconfig 全维度对齐 VoiceProbe；当前领先假设是 DROM 2.4 MB 触发 mmap 页表冲突，等待用户回验 VoiceProbe DROM 大小 + 60 s 静默确认。备选方案池：B' / A' / Z / D / E。 |
+
+## 廿七、T-116：库内部 assert 拦截（编译通过，未烧成）
+
+### 27.1 静态证据
+`readelf/nm/objdump` 反汇编 `libmultinet.a:multinet7_quantized.c.obj`：
+- `model_create$constprop$0` 调用序列含 `calloc → malloc → get_model_base_path → get_static_srmodels → read_model_params → cJSON_Parse → dl_lib_calloc_psram / dl_matrixq8_copy_to_psram_spiffs … → dl_nn_assert`；
+- `libdl_lib.a:dl_nn_args_t.c.obj:dl_nn_assert` 失败时直接调 `__assert_func(file="dl_nn_args_t.c", line=138)`；
+- `libfst.a:symbol.c.obj:_esp_mn_malloc_` 只是 `heap_caps_malloc(size, 0x400)`，不会死循环。
+→ 库内部失败路径最终走 `__assert_func`，此前看不到文本只是因为本项目 app 阶段 `ESP_LOG` 被吞。
+
+### 27.2 改动
+- 新增 `main/compat/AssertDiag.c`：`__wrap___assert_func()` 用 `esp_rom_printf` 同步打印 file/line/func/表达式 + `esp_backtrace_print(24)`，再转真实 handler。
+- 顶层 `CMakeLists.txt` 追加 `-Wl,--wrap=__assert_func`。
+- `main/CMakeLists.txt` 把 `compat/AssertDiag.c` 编进 main。
+- `idf.py build` 成功（2026-12-14，见 `docs/build-T116.log`）。
+
+### 27.3 烧录受阻（硬件侧）
+多轮 `idf.py -p COM3 flash` / 直接 esptool 均在 `Connecting...` 阶段 `SerialTimeoutException: Write timeout`。
+诊断事实：
+1. COM3（USB\VID_303A&PID_1001&MI_00）PnP 状态 OK、无错误码；MI_02 是 WinUSB JTAG 口。
+2. 设备禁用/重新枚举后**只有第一次写成功**，之后任何写都超时（含最简 `write(b'X')`）。
+3. 按 esptool `USBJTAGSerialReset` 时序手动拉 DTR/RTS、延长到 1s 长按，均无法让芯片回到下载模式；打开只读 monitor 4~5 s 得到 0 字节，说明芯片确实没有在跑（不是日志被吞）。
+4. OpenOCD `esp32s3-builtin.cfg` 报 `libusb_open() LIBUSB_ERROR_NOT_FOUND`；MI_02 是微软 inbox WinUSB 驱动，OpenOCD 需要 Zadig 版驱动，本会话未改动系统驱动。
+**结论：板端需要一次物理断电/按 EN 复位，远程通路已无法自行恢复。**
+
+## 廿八、T-117：方案 B'（语音初始化提到全部 PSRAM 大客户之前）
+
+### 28.1 新证据：srmodels 与配置完全同款
+- MotoNav / VoiceProbe 的 `build/srmodels/srmodels.bin` 均 2,973,293 B，MD5 均 `458A9C9C7850C4FCDDE96CEE20A1CD91`。
+- `libmultinet.a` / 关键 sdkconfig（wn9/mn7/AFE 格式/窗口/阈值/XIP/RODATA/HZ/优化/assert）全一致。
+- `CONFIG_VP_MN_LOADER_MODE=1` 只在 VoiceProbe 存在，但全仓源码无引用，是死配置，不是差异根因。
+- 全 sdkconfig 对比 712 项差异，绝大多数来自 LVGL(316)、BT/NimBLE(256) 这些 MotoNav 独有组件；内存/调度相关仅 `SPIRAM_MALLOC_ALWAYSINTERNAL`(1024 vs 4096)、`SPIRAM_MALLOC_RESERVE_INTERNAL`(49152 vs 4096)、`PANIC_PRINT_HALT`（诊断用）三项，A/B 两轮实验已证伪内部 RAM 假设。
+
+### 28.2 改动
+- `main/app/MotoNav.ino`：`voiceUiInit()` 从 `initDoubleBuffer()` 之后搬到 `batInit()` 之后、所有 PSRAM 大客户之前（gfx->begin、iconBuf、imgs[].show/recv、initDoubleBuffer、BLE、boot 动画）。`helperInit()` 恢复原始位置（GFX 之后、voice 之后已是历史遗留，现 voice 在更前面，helperInit 仍在 GFX 之后）。
+- `main/app/src/voice/sr_engine.c`：`PLAN078_MN_ON_CORE1` 1→0，mn->create 回到主任务，与 VoiceProbe 调用上下文一致（T-114 已证换核无效）。
+- 保留 `[SRINIT]` / `[ASSERT]` 诊断直到真机复验通过。
+
+### 28.3 假设与验收
+`mn->create` 会把 mn7 权重逐块 `dl_matrixq8_copy_to_psram_spiffs()` 搬进 PSRAM。原顺序下 gfx 双缓冲 + 图标缓存 + 图片收发缓冲先吃掉数 MB，create 时 PSRAM 仅剩约 3.08 MB，极可能在某次 PSRAM 分配失败后触发 `dl_nn_assert` → `__assert_func`（以前日志被吞，表现为静默挂死/重启）。VoiceProbe 无这些显示缓冲，余量充足，因此同库同模型不挂。
+T-117 让 create 拿到开机瞬间最大 PSRAM 后再分配显示资源。
+**待硬件恢复后一次性验收**：
+1. 物理断电或按 EN 复位开发板；
+2. `idf.py -p COM3 -b 115200 flash monitor` 全量烧录（build 已完成，无需 fullclean）；
+3. 看 `[SRINIT] stage=3.2 mn->create -> 0x...` 是否出现、`[ASSERT]` 是否打印；
+4. 若仍挂且出现 `[ASSERT] ... dl_nn_args_t.c:138`，按打印的调用栈定位具体模型参数；
+5. 若仍静默挂且无 assert，则转 A'（把大 bitmap 拆独立 TU / 走 userbg 分区）或 D（换 mn5 模型）。
