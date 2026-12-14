@@ -363,6 +363,7 @@ void handleText(const String &m) {
       pr.putInt("qspi", q);
       pr.end();
       delay(100);
+      esp_rom_printf("[RST] CommandReceiver.h:366 #q qspi\r\n");
       ESP.restart();
     }
     return;
@@ -376,6 +377,7 @@ void handleText(const String &m) {
       pr.putBool("fastf", on);
       pr.end();
       delay(100);
+      esp_rom_printf("[RST] CommandReceiver.h:379 #f fastflush\r\n");
       ESP.restart();
     }
     return;

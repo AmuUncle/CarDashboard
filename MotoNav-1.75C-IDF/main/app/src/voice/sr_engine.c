@@ -10,6 +10,7 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "sdkconfig.h"
 
 #include "model_path.h"
@@ -33,6 +34,24 @@ static const char *TAG = "sr_engine";
 /* T-105 临时诊断：ROM 直写串口，绕过 esp_log 过滤/缓冲，重启前一定能刷出。
  * 定位完成后必须全局搜索 "[SRINIT]" 删除（项目铁律：临时诊断代码不留）。 */
 #define SR_DIAG(...) esp_rom_printf("[SRINIT] " __VA_ARGS__)
+
+/* PLAN-078-diag-A：跳过 mn->create 以及后续所有需要 s_mn_data 的步骤，
+ * 仅验证“卡死是不是 mn->create 本身引起”。=1 时 sr_engine_init 会提前
+ * 返回 ESP_OK，不创建 AFE / feed / fetch，不注册命令；日志会打
+ * "stage=3.2 SKIPPED (A)"。验证完确认 =0 恢复。 */
+#ifndef PLAN078_SKIP_MN_CREATE
+#define PLAN078_SKIP_MN_CREATE 0
+#endif
+
+/* PLAN-078-diag-B：把 s_mn->create() 搬到 core 1 上临时任务里跑，
+ * core 0 主任务只用 semaphore 等。日志会出现 [mnworker] start/done。
+ * =1 且 =0 (A 不跳) 时生效；验证完删除。 */
+#ifndef PLAN078_MN_ON_CORE1
+#define PLAN078_MN_ON_CORE1 1
+#endif
+#ifndef PLAN078_MN_WORKER_TIMEOUT_MS
+#define PLAN078_MN_WORKER_TIMEOUT_MS 10000
+#endif
 
 #define FEED_TASK_STACK   4096
 #define FETCH_TASK_STACK  6144
@@ -293,10 +312,59 @@ static esp_err_t register_commands(void)
     return ESP_OK;
 }
 
+/* PLAN-078-diag: 心跳任务，只用来判定 mn->create 挂死时 CPU 是否还在跑。
+ * 若 sr_engine_init 里死循环前 UART 沉默，但 HB 还在打 → 只有 loopTask 卡住；
+ * HB 也停 → 整颗 CPU 冻住（cache 关 / PSRAM 总线死锁）。
+ * 定位结束必须删除。 */
+static TaskHandle_t s_hb_task = NULL;
+static void hb_task(void *arg)
+{
+    (void)arg;
+    unsigned n = 0;
+    while (1) {
+        SR_DIAG("[SRINIT][HB] n=%u t=%lld ms\r\n", n, (long long)(esp_timer_get_time() / 1000));
+        n++;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+static void hb_stop(void)
+{
+    if (s_hb_task != NULL) {
+        SR_DIAG("[SRINIT][HB] stop\r\n");
+        vTaskDelete(s_hb_task);
+        s_hb_task = NULL;
+    }
+}
+
+#if PLAN078_MN_ON_CORE1
+/* PLAN-078-diag-B: mn->create worker，钉在 core 1 上，避免 core 0 主任务上下文的影响。 */
+struct mn_create_job {
+    const char         *model_name;
+    int                 timeout_ms;
+    model_iface_data_t *result;
+    SemaphoreHandle_t   done;
+};
+static void mn_create_worker(void *arg)
+{
+    struct mn_create_job *job = (struct mn_create_job *)arg;
+    SR_DIAG("[SRINIT][mnworker] start core=%d model=%s\r\n",
+            (int)xPortGetCoreID(), job->model_name ? job->model_name : "?");
+    log_heap("mnworker before create");
+    job->result = s_mn->create(job->model_name, job->timeout_ms);
+    SR_DIAG("[SRINIT][mnworker] done result=%p\r\n", (void *)job->result);
+    log_heap("mnworker after create");
+    xSemaphoreGive(job->done);
+    vTaskDelete(NULL);
+}
+#endif
+
 esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
 {
     LOG_STAGE("enter");
     log_heap("enter");
+    /* PLAN-078-diag: 心跳放 core 0（sr_engine 相关任务全部在 core 1），栈 1.5 KB 就够。 */
+    xTaskCreatePinnedToCore(hb_task, "vp_hb", 1536, NULL, 1, &s_hb_task, 0);
     s_cb = cb;
     s_cb_ctx = ctx;
     s_cmd_window_ms = CONFIG_VP_CMD_WINDOW_MS;
@@ -314,6 +382,98 @@ esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
     }
     for (int i = 0; i < s_models->num; i++) {
         ESP_LOGI(TAG, "model[%d]: %s", i, s_models->model_name[i]);
+    }
+
+    /* PLAN-080: MultiNet create + command registration moved BEFORE AFE.
+     * MN only needs s_models + cmd window; AFE (below) allocates mostly from
+     * PSRAM and tolerates the smaller internal heap after MN. Building MN
+     * first uses the freshest internal RAM (largest contiguous block ~23 KB
+     * on entry vs ~7 KB right after AFE create). */
+
+    /* 3. MultiNet7 Chinese command word model. */
+    LOG_STAGE("stage=3.0 esp_srmodel_filter(mn) pre");
+    char *mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, ESP_MN_CHINESE);
+    if (mn_name == NULL) {
+        ESP_LOGW(TAG, "cn multinet not found, trying any multinet model");
+        mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, NULL);
+    }
+    if (mn_name == NULL) {
+        ESP_LOGE(TAG, "no MultiNet model packed (check CONFIG_SR_MN_CN_*)");
+        return ESP_FAIL;
+    }
+    LOG_STAGE("stage=3.0 esp_srmodel_filter(mn) -> %s", mn_name);
+    s_mn = esp_mn_handle_from_name(mn_name);
+    LOG_STAGE("stage=3.1 esp_mn_handle_from_name -> %p", (void *)s_mn);
+    if (s_mn == NULL) {
+        ESP_LOGE(TAG, "esp_mn_handle_from_name(%s) failed", mn_name);
+        return ESP_FAIL;
+    }
+    LOG_STAGE("stage=3.2 mn->create pre (timeout=%d ms)", s_cmd_window_ms);
+    log_heap("before mn create (EARLY, before AFE)");
+#if PLAN078_SKIP_MN_CREATE
+    LOG_STAGE("stage=3.2 SKIPPED (PLAN-078-diag-A): mn->create not called");
+    log_heap("end of sr_engine_init (A: skipped)");
+    hb_stop();
+    return ESP_OK;
+#elif PLAN078_MN_ON_CORE1
+    /* PLAN-078-diag-B: 把 create 丢到 core 1 上的临时任务里，主任务等 semaphore。 */
+    {
+        struct mn_create_job *job = (struct mn_create_job *)calloc(1, sizeof(*job));
+        job->model_name = mn_name;
+        job->timeout_ms = s_cmd_window_ms;
+        job->done = xSemaphoreCreateBinary();
+        LOG_STAGE("stage=3.2 dispatch mn worker to core %d", SR_CORE);
+        BaseType_t ok = xTaskCreatePinnedToCore(mn_create_worker, "mn_init", 8192,
+                                                job, 6, NULL, SR_CORE);
+        LOG_STAGE("stage=3.2 worker create rc=%d", (int)ok);
+        if (ok != pdPASS) {
+            vSemaphoreDelete(job->done);
+            free(job);
+            return ESP_FAIL;
+        }
+        BaseType_t got = xSemaphoreTake(job->done,
+                                        pdMS_TO_TICKS(PLAN078_MN_WORKER_TIMEOUT_MS));
+        SR_DIAG("[SRINIT] mn worker wait=%s\r\n",
+                got == pdTRUE ? "OK" : "TIMEOUT");
+        if (got == pdTRUE) {
+            s_mn_data = job->result;
+            vSemaphoreDelete(job->done);
+            free(job);
+        } else {
+            /* 不删 worker / 不 free job：worker 还在 core 1 上跑，
+             * 它完成后会自己写 job->result 并 give semaphore。
+             * 此时故意在 core 0 上轮询，方便观察 HB 是否恢复。 */
+            SR_DIAG("[SRINIT] mn worker TIMEOUT, spin on core 0 to observe HB\r\n");
+            for (int i = 0; i < 5; i++) {
+                SR_DIAG("[SRINIT][spin] i=%d t=%lld ms\r\n",
+                        i, (long long)(esp_timer_get_time() / 1000));
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+            SR_DIAG("[SRINIT][spin] result=%p\r\n", (void *)job->result);
+            s_mn_data = job->result;
+            /* job / done 泄漏：诊断代码，重启就清。 */
+        }
+    }
+    LOG_STAGE("stage=3.2 mn->create -> %p", (void *)s_mn_data);
+    log_heap("after mn create");
+#else
+    s_mn_data = s_mn->create(mn_name, s_cmd_window_ms);
+    LOG_STAGE("stage=3.2 mn->create -> %p", (void *)s_mn_data);
+    log_heap("after mn create");
+#endif
+    if (s_mn_data == NULL) {
+        ESP_LOGE(TAG, "MultiNet create failed");
+        return ESP_FAIL;
+    }
+    s_mn->set_det_threshold(s_mn_data,
+                            (float)CONFIG_VP_MN_THRESHOLD / 100.0f);
+    s_mn_chunksize = s_mn->get_samp_chunksize(s_mn_data);
+    ESP_LOGI(TAG, "MultiNet %s: %d Hz, chunk=%d samples, threshold=%.2f",
+             mn_name, s_mn->get_samp_rate(s_mn_data), s_mn_chunksize,
+             (double)((float)CONFIG_VP_MN_THRESHOLD / 100.0f));
+
+    if (register_commands() != ESP_OK) {
+        return ESP_FAIL;
     }
 
     /* 2. AFE (AFE_TYPE_SR runs WakeNet internally). */
@@ -370,45 +530,8 @@ esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
         return ESP_FAIL;
     }
 
-    /* 3. MultiNet7 Chinese command word model. */
-    LOG_STAGE("stage=3.0 esp_srmodel_filter(mn) pre");
-    char *mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, ESP_MN_CHINESE);
-    if (mn_name == NULL) {
-        ESP_LOGW(TAG, "cn multinet not found, trying any multinet model");
-        mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, NULL);
-    }
-    if (mn_name == NULL) {
-        ESP_LOGE(TAG, "no MultiNet model packed (check CONFIG_SR_MN_CN_*)");
-        return ESP_FAIL;
-    }
-    LOG_STAGE("stage=3.0 esp_srmodel_filter(mn) -> %s", mn_name);
-    s_mn = esp_mn_handle_from_name(mn_name);
-    LOG_STAGE("stage=3.1 esp_mn_handle_from_name -> %p", (void *)s_mn);
-    if (s_mn == NULL) {
-        ESP_LOGE(TAG, "esp_mn_handle_from_name(%s) failed", mn_name);
-        return ESP_FAIL;
-    }
-    LOG_STAGE("stage=3.2 mn->create pre (timeout=%d ms)", s_cmd_window_ms);
-    log_heap("before mn create");
-    s_mn_data = s_mn->create(mn_name, s_cmd_window_ms);
-    LOG_STAGE("stage=3.2 mn->create -> %p", (void *)s_mn_data);
-    log_heap("after mn create");
-    if (s_mn_data == NULL) {
-        ESP_LOGE(TAG, "MultiNet create failed");
-        return ESP_FAIL;
-    }
-    s_mn->set_det_threshold(s_mn_data,
-                            (float)CONFIG_VP_MN_THRESHOLD / 100.0f);
-    s_mn_chunksize = s_mn->get_samp_chunksize(s_mn_data);
-    ESP_LOGI(TAG, "MultiNet %s: %d Hz, chunk=%d samples, threshold=%.2f",
-             mn_name, s_mn->get_samp_rate(s_mn_data), s_mn_chunksize,
-             (double)((float)CONFIG_VP_MN_THRESHOLD / 100.0f));
-
-    if (register_commands() != ESP_OK) {
-        return ESP_FAIL;
-    }
-
-    /* 4. Buffers. Feed buffer stays in internal RAM for AFE throughput. */
+    /* 4. Buffers. Feed buffer stays in internal RAM for AFE throughput.
+     * MN (stage 3) and commands (stage 4) now run before AFE — see top of init. */
     LOG_STAGE("stage=5.0 buffers pre");
     s_feed_buf = (int16_t *)heap_caps_malloc(
         (size_t)s_feed_chunksize * s_channels * sizeof(int16_t),
@@ -439,6 +562,7 @@ esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
     stats_set_sr_tasks(s_feed_task, s_fetch_task);
 
     LOG_STAGE("stage=7 done");
+    hb_stop();
     ESP_LOGI(TAG, "SR engine ready. Wake word: %s | command window: %d ms",
              g_vp_words[VP_ID_WAKE].display, s_cmd_window_ms);
     return ESP_OK;

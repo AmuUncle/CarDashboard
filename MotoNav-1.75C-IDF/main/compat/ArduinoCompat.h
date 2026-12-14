@@ -21,6 +21,8 @@
 #include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
+#include "esp_rom_sys.h"
+#include "esp_debug_helpers.h"
 #include "driver/gpio.h"
 #include "hal/gpio_ll.h"
 
@@ -112,7 +114,13 @@ esp_err_t esp_bt_controller_disable(void);
 // esp_restart() 由上方已 include 的 esp_system.h 提供
 class ESPClass {
 public:
-    void restart() { esp_restart(); }
+    void restart() {
+        // PLAN-078-diag：任何 Arduino 层 ESP.restart() 都同步刷 ROM 日志 + backtrace，
+        // 方便事后定位到底是哪个 UI / 命令路径触发。验证完可删。
+        esp_rom_printf("[ESP.restart] backtrace:\r\n");
+        esp_backtrace_print(20);
+        esp_restart();
+    }
 };
 extern ESPClass ESP;   // 定义在 ArduinoCompat.cpp
 

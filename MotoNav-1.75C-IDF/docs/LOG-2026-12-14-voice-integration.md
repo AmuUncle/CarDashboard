@@ -214,3 +214,257 @@ ESP-ROM ... rst:0xc (RTC_SW_CPU_RST) / Saved PC: esp_restart_noos
 - 保留 `[SRINIT]` ROM 诊断至验收通过再全局删除（铁律）。
 - 助手未编译未烧录。方案文档 PLAN-079 落地。
 - 待用户 `idf.py -p COM3 flash monitor`：看 stage=3.2 后是否出现 `mn->create -> 0x...` 及 stage=4~7、`SR engine ready`；若仍崩则贴 `[SRINIT]` 行转 A2。
+
+## 十二、方案 A 实测失败并回滚；compile time 疑问澄清（T-106）
+
+### 12.1 用户疑问：compile time 为何仍是 15:37:25
+- 该行 `I (24) boot: compile time Dec 14 2026 15:37:25` 是 **bootloader** 编译时间，重启后 bootloader 重新打印；改 SPIRAM malloc 参数不影响 bootloader（其 elf mtime 15:37:34 未变），属正常。
+- app 实际已重编：`build/motonav_175c.elf` mtime 16:02:28；`build/config/sdkconfig.h` 内 `ALWAYSINTERNAL 4096`/`RESERVE 4096` 证明配置进了固件。app 的编译时间要看日志更下方 `app_init: Compile time:`（本次未贴到）。
+
+### 12.2 方案 A 实测结果：失败且更糟
+- 崩点仍在 `stage=3.2 mn->create pre`，无 `-> 0x`。内存对比：
+  - 原始 1024/49152：进入 int=31303/23552，AFE 后 int=15523/7680
+  - A 4096/4096：进入 int=27687/15360，AFE 后 int=10095/3072
+- `ALWAYSINTERNAL` 提高让 LVGL/BLE 小分配滞留内部 RAM，挤掉 MN create 可用连续块（7680→3072）。VoiceProbe 内部 RAM 充裕才扛得住 4096，主项目不成立。**结论：靠对齐 malloc 配置无解。**
+
+### 12.3 已回滚
+`sdkconfig`+`sdkconfig.defaults` 双改回 `ALWAYSINTERNAL=1024`/`RESERVE=49152`；未编译未烧录，`git diff --check` 干净。build/config/sdkconfig.h 仍是旧值属正常（下次 build 更新）。
+
+### 12.4 本轮静态排查新增结论
+- mn loader mode（`CONFIG_VP_MN_LOADER_MODE=1`）仅 VoiceProbe 有，但其 sr_engine.c 未调用 `switch_loader_mode`，是死配置，**非根因**（曾误判，已纠正）。
+- esp-sr 自身 MN 内存配置两边一致；panic 配置两边一致（PRINT_REBOOT）。
+- 主项目有 5 处 `ESP.restart()`（BLE/SerialConsole/NavigationPage/CommandReceiver #q/#f），VoiceProbe 0 处；但均需 App 写特定命令或 UI 操作触发，开机自检时段无对应命令，主动重启**基本排除**。
+- libmultinet.a 无 `esp_restart`/`abort` 符号，但有 12 处 `__assert_func`、22 处 `assert` → MN create 内部内存分配失败触发 assert→abort 的静默路径最可能（assert 文本或被本项目 app 阶段日志过滤吞掉，与 ESP_LOGI 被吞现象一致）。
+
+### 12.5 下一步方向（待用户确认，未实施）
+- **B（推荐）**：把 stage3 MN create + stage4 register_commands 挪到 stage2 AFE create 之前——MN 只依赖 s_models，进入时内部连续块 23552（AFE 后仅 7680），在内存最充裕时创建；buffers 仍在两者之后。
+- **C**：`CONFIG_VP_AFE_HIGH_PERF` y→n 降 LOW_COST，省 AFE 内部 RAM。
+- B+C 组合最保险。待用户选方向后再改，仍保留 `[SRINIT]` 至验收通过。
+
+## 十三、方案 B：MN create 提前到 AFE 之前（T-107）
+
+### 13.1 用户决策
+16:05 用户看了方案 A 失败分析后，从 B/B+C/C/加诊断四选项中选 **B：MN 提前创建**。
+
+### 13.2 改动（唯一改动 sr_engine.c，PLAN-080）
+把原 stage3（MultiNet filter/create/threshold/chunksize）+ stage4（register_commands）整块前移到 stage2（AFE create）之前。新顺序：`srmodel → MN create → commands → AFE create → buffers → tasks → done`。
+- 依据：MN create 只依赖 s_models + cmd window，不依赖 AFE；s_mn_chunksize 在 MN 段赋值、缓冲段才用；s_feed/s_fetch_chunksize 在 AFE 段赋值、缓冲段才用；register_commands 只操作 MN 命令表。
+- 收益：MN create 在内部 RAM 最充裕时（连续块 ~23552B）执行，而非 AFE 之后（~7680B）。
+- 静态自检：mn_name 定义 1 处、mn->create 调用 1 处、括号平衡、git diff --check 干净。未改配置/分区/Kconfig/组件/字库/iOS/BLE。
+
+### 13.3 待用户验证
+重新编译烧录（`idf.py -p COM3 flash monitor`，改 C 代码后需 build，非 fullclean）。看 [SRINIT] 顺序应变为 stage=3.x(MN) 在前、stage=2.x(AFE) 在后，且 `mn->create -> 0x...` 出现。若新崩点变 stage=2.2 AFE，转 C（AFE 降 LOW_COST）；若仍崩 stage=3.2，转 vendor loader mode。保留 [SRINIT] 至验收后全局删除。助手未编译未烧录（铁律）。
+
+## 十四、方案 B 实测失败 → 内存假设证伪；5 处 ESP.restart() 加 ROM 标记（T-107 续）
+
+### 14.1 方案 B 生效但失败，内存假设被证伪（决定性）
+用户烧录方案 B 后日志：`before mn create (EARLY, before AFE) int=30711/22528 psram=3055520/3014656`，stage 顺序 3.x 在 2.x 前、AFE 未创建 → 方案 B 确实生效。但**仍崩在 stage=3.2 mn->create**，且连续块 22528B（三次最大）、PSRAM 3MB 全空。
+三轮崩点对比：原始(7680) / 方案A(3072) / 方案B(22528) —— 内存最宽裕时照样崩。**结论：内部 RAM 连续块不足不是根因**，此前 §十~§十三「碎片化致 MN create assert」的推断被实验证伪；方案 A/B 均基于错误前提，白烧三轮。MN 只需约 10KB，22528 远超。
+
+### 14.2 崩点性质重新界定
+- 停 `stage=3.2 mn->create pre` 后无 `-> 0x` → 崩在库函数 `s_mn->create()` 内部。
+- `rst:0xc` + `Saved PC: esp_restart_noos`：esp_restart_noos 也是 panic handler 打印后的最终重启地址，**不能区分"显式 esp_restart"与"assert 后重启"**；本项目 app 阶段日志不显示，assert 文本可能被吞。
+- 库/模型/参数/栈/panic 配置与 VoiceProbe 全一致，均已排除。剩两方向：库内部 assert（内容未知）vs 主项目 5 处显式 esp_restart() 被间接触发。
+
+### 14.3 本轮改动：5 处 ESP.restart() 加 ROM 直写标记（C 级诊断）
+- `MotoNav.ino` 顶层加 `#include "esp_rom_sys.h"`（单编译单元全局提供 esp_rom_printf）。
+- 5 处调用点 `ESP.restart()` 前加唯一 `[RST]` 标记：CommandReceiver.h:366(#q)/:379(#f)、Bluetooth.h:150(saveAndRestart)、NavigationPage.h:322(系统菜单 reboot)、SerialConsole.h:199($REBOOT)。
+- 静态自检：5 标记齐全、5 重启点全覆盖、括号平衡、git diff --check 干净。未改配置/分区/语音逻辑；助手未编译未烧录。
+
+### 14.4 待用户验证（一次定性）
+重新 build + flash。看重启前最后一条 `[RST]`：
+- 出现任一 `[RST] xxx` → 业务主动重启，锁定具体调用点（重点 CommandReceiver/Bluetooth，开机 BLE 会推命令流）。
+- 无任何 `[RST]` → 库内部 assert，转反汇编 libmultinet.a create 或换 esp-sr 源码版。
+定位后按铁律全局搜索 `[RST]` / `[SRINIT]` 删除临时诊断。
+
+## 十五、断 BLE 后现象翻转：从「主动重启」变成「完全挂死」（T-108）
+
+### 15.1 用户环境变化
+- 用户主动断开手机 BLE，排除 CommandReceiver `#q/#f`、Bluetooth saveAndRestart、NavigationPage 菜单重启、SerialConsole `$REBOOT` 这 4 个已埋日志的业务触发路径。
+- 上一轮日志：`rst:0xc (RTC_SW_CPU_RST) + Saved PC: esp_restart_noos`，属正常 panic → 重启。
+- 本轮日志：`voice UI: sr_engine_init begin` → `[SRINIT] [INIT] stage=3.2 mn->create pre` → 然后**直接断片**，既无 panic、也无 `ESP-ROM:` 重启头、也无 `rst:0x` 行，更无第二次开机日志。
+
+### 15.2 现象分类
+这不是「esp_restart 把 UART 冲掉」，而是「CPU 停在 mn->create 里出不来」。T-107 §14.2 判定的「assert → abort → esp_restart_noos」路径已不适用。
+
+### 15.3 结论
+**mn->create 是凶手，且崩溃方式已从「显式重启」翻转为「静默挂死」**。之前 memory 记录「voiceUiInit 前移后 mn->create 不再复位」= **不准确**：前移只是把「复位」变成了「挂死」，问题本身没解决。
+
+## 十六、T-109：PANIC_PRINT_HALT + SR_DIAG ROM 直写（诊断基础设施）
+
+### 16.1 假设
+「日志静默」可能有两个非硬件原因：
+1. `CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT` 让 panic 打一半就重启，UART 冲掉后续行；
+2. app 阶段 `ESP_LOGI` 被本项目日志过滤器吞（VoiceProbe 无此问题，MotoNav 有）。
+
+### 16.2 改动（三处 sdkconfig + sr_engine.c）
+- `sdkconfig` L1814 + `sdkconfig.defaults` L49：`CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y`（崩后 halt，不冲 UART）。
+- `sr_engine.c`：`LOG_STAGE` / `log_heap` 宏底层从 `ESP_LOGI` 改为 `SR_DIAG(...)` = `esp_rom_printf`（同步无缓冲，绕过 VFS/日志过滤器）。
+
+### 16.3 实测结果
+日志仍然**一个字都没多**：`before mn create (EARLY, before AFE) int=86503/47104 psram=...` 之后完全静默。既没有 Guru Meditation，也没有 panic 表头。**PANIC 路径未启动 = 不是 CPU 异常**。
+
+### 16.4 结论
+- 排除「panic 打印被重启冲掉」；
+- 排除「ESP_LOGI 被过滤」；
+- 剩下：CPU 真的停在 mn->create 里没返回，且没进 panic。
+
+## 十七、T-110：HB 心跳任务判定冻结范围
+
+### 17.1 假设
+「CPU 停在 mn->create」有两种粒度：
+- **只 main task 卡住** → core 0 上其它任务仍能跑；
+- **整颗 CPU 冻** → core 0 上任何任务都跑不动，多半是 cache / 总线级死锁。
+
+### 17.2 改动（sr_engine.c）
+`sr_engine_init` 入口起一个独立任务 `vp_hb`，**钉 core 0**、优先级 1（与主任务同级）、栈 1536 B，每 200 ms 用 `esp_rom_printf` 打一条 `[SRINIT][HB] n=X t=Y ms`。`stage=7 done` 和 `stage=3.2 SKIPPED` 分支里都调 `hb_stop()` 自杀以免刷屏。
+
+### 17.3 实测结果（首轮，voiceUiInit 在 BLE 之前）
+```
+[SRINIT][HB] n=0 t=4211 ms
+[SRINIT] ... stage=3.2 mn->create pre
+[SRINIT][mem] before mn create (EARLY, before AFE) int=86503/47104 ...
+[SRINIT][HB] n=1 t=4417 ms
+[SRINIT][HB] n=2 t=4617 ms
+（此后 UART 完全静默，用户拔插 USB 复现相同）
+```
+
+### 17.4 结论
+**mn->create 前 ~400 ms 内 core 0 调度器还活着**（HB 抢到 2 次时间片），之后 HB 完全停摆 → **不是简单死循环**，而是**双核全冻**（否则 core 0 idle 会喂 Task WDT 打警告）。Task WDT 5 s 应打印、INT WDT 800 ms 应触发 panic —— **两者均无**，说明中断也不响应了，只剩 cache 关死 / PSRAM 总线锁死 / MMU 页表错乱这类硬件级挂死。
+
+## 十八、T-111：ESPClass::restart 加 backtrace（未来 trip-wire）
+
+### 18.1 与本次问题的关系
+本次挂死不走 `ESP.restart()` 路径，加日志对**当前**没诊断价值。但作为全局 trip-wire，未来任何 Arduino 门面层的 `ESP.restart()`（Bluetooth / CommandReceiver / NavigationPage / SerialConsole）都能被 backtrace 定位。
+
+### 18.2 改动
+[main/compat/ArduinoCompat.h](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/compat/ArduinoCompat.h) L23-L25 加 `esp_rom_sys.h` + `esp_debug_helpers.h` include；L115-L124 `ESPClass::restart()` 体改为：
+```cpp
+void restart() {
+    esp_rom_printf("[ESP.restart] backtrace:\r\n");
+    esp_backtrace_print(20);
+    esp_restart();
+}
+```
+
+## 十九、T-112（方案 A）：跳过 mn->create 定位凶手
+
+### 19.1 假设
+`sr_engine_init` 里 mn->create 是唯一凶手，其它 stage（srmodel_init / filter / handle_from_name / AFE create）清白。
+
+### 19.2 改动（sr_engine.c）
+新增 `PLAN078_SKIP_MN_CREATE` 宏（默认 1）。为 1 时 stage=3.2 打 `SKIPPED (A)` 后立即 `hb_stop(); return ESP_OK;`。register_commands / AFE create / buffer malloc / feed / fetch task 全部不走。
+
+### 19.3 实测结果
+**启动完全正常，无重启、无挂死，BLE / gfx / boot animation 都跑起来。**
+
+### 19.4 结论
+- **mn->create 是唯一挂死触发点**（其它 stage 全清白）；
+- 排除「srmodel_init mmap 已经破坏了系统状态」→ 排除 MMU 页表在 srmodel_init 阶段就错乱；
+- 排除「BLE / gfx / helperInit / boot animation 的分配把 create 需要的资源抢走」→ 因为 create 一被跳过，一切照常。
+
+## 二十、T-113（方案 D1）：helperInit 后移，排除 core 1 gfx 干扰
+
+### 20.1 假设
+`helperInit()`（v5.7 起另一个 core 1 任务画底图）会让 mn->create 内部 `esp_ipc_call_blocking(core 1, fn)` 等不到 core 1 空闲 → 双核死锁。
+
+### 20.2 改动（两处）
+- [MotoNav.ino](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app/MotoNav.ino) L189：`helperInit()` 从 `voiceUiInit()` 之前搬到之后（`const bool animateBoot` 之前）。
+- [sr_engine.c](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app/src/voice/sr_engine.c) L44：`PLAN078_SKIP_MN_CREATE` 从 1 改回 0，让 create 重新执行。
+
+### 20.3 实测结果
+日志仍然：`before mn create (EARLY, before AFE) int=89219/47104 ...` → HB n=1 t=4417、n=2 t=4617 → 静默。**跟 D1 前完全一致**。
+
+### 20.4 结论
+**D1 假设证伪**：helperInit 不是元凶。core 1 上此时几乎肯定是空的（BLE 未起、helper 未起、sr task 未起）。
+
+## 廿一、T-114（方案 B）：mn->create 派 core 1 worker，排除核亲和
+
+### 21.1 假设
+create 有 core 0 上下文依赖（可能是 main task 的 DROM 视图 / 栈位置 / 全局状态），换到 core 1 就能过；若换核仍挂 → 是 create 本身跟核无关的硬件死锁。
+
+### 21.2 改动（sr_engine.c）
+- 新增 `PLAN078_MN_ON_CORE1=1` 和 `PLAN078_MN_WORKER_TIMEOUT_MS=10000`。
+- 新增 `struct mn_create_job` + `mn_create_worker()`：core 1、优先级 6、栈 8192；`SR_DIAG` 打 start/done + 前后 heap。
+- stage=3.2 三分支：`#if SKIP` 早退 / `#elif MN_ON_CORE1` 派 worker（job 堆分配，10 s 超时保护） / `#else` 原调用。
+- 主任务 `xSemaphoreTake(done, 10 s)`；超时故意 spin 5 秒让 HB 可观测。
+
+### 21.3 实测结果
+```
+[SRINIT] [INIT] stage=3.2 dispatch mn worker to core 1
+[SRINIT] [INIT] stage=3.2 worker create rc=1
+[SRINIT] [mnworker] start core=1 model=mn7_cn
+[SRINIT] [INIT][mem] mnworker before create int=80559/47104 psram=3085512/3080192
+[SRINIT][HB] n=1 t=4417 ms
+[SRINIT][HB] n=2 t=4617 ms
+（此后 UART 完全静默，等 60 s 仍无 mn worker wait=TIMEOUT、无 task_wdt 警告、无 Guru Meditation）
+```
+
+### 21.4 结论
+- worker **确实起在 core 1** 并跑到 `mnworker before create`；
+- create 内部约 400 ms 之后 → **双核全冻**：HB（core 0）停、worker（core 1）不打 done、主任务 10 s 超时不打、Task WDT 5 s 不打、INT WDT 800 ms 不打；
+- **核亲和不是原因**，跟哪个核执行 create 无关。
+
+## 廿二、T-115：sdkconfig 全面对比（排除配置差异）
+
+| 域 | 关键项 | MotoNav | VoiceProbe | 一致？ |
+|---|---|---|---|---|
+| Flash | FLASHMODE_QIO / FREQ 80M / SIZE 32MB / AUTO_DETECT | 同 | 同 | ✅ |
+| PSRAM | MODE_OCT / XIP_FROM_PSRAM / FETCH_INSTRUCTIONS / RODATA / SPEED 80M / MEMTEST / PRE_CONFIGURE_MEMORY_PROTECTION | 全一致 | 全一致 | ✅ |
+| Compiler | OPTIMIZATION_PERF / ASSERTION_LEVEL 2 / STACK_CHECK_NONE | 同 | 同 | ✅ |
+| Bootloader | OFFSET 0 / SIZE_OPT / LOG_LEVEL 3 / FLASH_32BIT_ADDR / XMC_SUPPORT | 同 | 同 | ✅ |
+| Panic / WDT | 之前均 PRINT_REBOOT，MotoNav 本轮改 PRINT_HALT | 略不同 | 略不同 | 影响打印，不影响挂死 |
+| MAIN_TASK_STACK | 8192 | 3584 | MotoNav 更大仍挂 → 排除栈溢出 |
+
+**结论**：esp-idf / esp-sr / 编译参数 / 硬件初始化配置层面找不到差异。问题一定在**运行时环境**上，而运行时环境差异里，T-113/T-114 已排除 BLE / gfx / helperInit / 核亲和，剩下的唯一显著差异是**镜像本身的大小和内存布局**（见 §廿四）。
+
+## 廿三、当前领先假设：DROM 大小触发 mmap 页表冲突
+
+### 23.1 观察到的关键差异
+- MotoNav 启动日志：`esp_image: segment 0: paddr=00010020 vaddr=3c120020 size=26248ch (2499724) map` → **DROM ≈ 2.4 MB**；
+- 单编译单元 [main/app_main.cpp](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app_main.cpp) L25 直接 `#include "app/MotoNav.ino"`，把 [BrandLogos.h](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app/src/resources/BrandLogos.h) 648 KB + [CameraIconPixels.h](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app/src/resources/CameraIconPixels.h) 250 KB + [CarBootLogo.h](file:///f:/develop/workbench/esp32/S3/CarDashboard/MotoNav-1.75C-IDF/main/app/src/resources/CarBootLogo.h) 130 KB 等大 const 数组全塞进 DROM；
+- VoiceProbe 是原生 IDF 分文件工程，DROM 应该 < 500 KB（未直接测量，需用户提供 boot log 里 segment 0 那行确认）。
+
+### 23.2 可能的挂死机制
+`CONFIG_SPIRAM_RODATA=y + CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y` → app 的 .rodata 从 flash 拷到 PSRAM 再 MMU 映射；`.text` 同理。mn->create 内部调 `esp_partition_mmap("model", ...)` 修改 DROM MMU 表项 → 需要 cache invalidate 到另一核 → invalidate 用 `esp_ipc_call_blocking` → IPC 通知中断在双核 `CONFIG_SPIRAM_XIP_FROM_PSRAM` 场景下的时序如果撞车，取指路径挂死 → 双核全停。
+
+### 23.3 待验证项
+1. **VoiceProbe 的 DROM 实际多大**：请用户从 VoiceProbe 工程 `build/*.map` 里 grep `espressif__esp-sr` + `esp_image segment 0`，或直接把 VoiceProbe 启动日志的 `esp_image: segment 0: ... size=...` 那一行贴出来；
+2. **是否 60 s 内真的完全无输出**：T-114 已确认；再复现一次以防 monitor 截断。
+
+## 廿四、备选方案池（尚未实施）
+
+| 方案 | 内容 | 成本 | 若成立的价值 |
+|---|---|---|---|
+| **B'** | 把 `voiceUiInit()` 挪到 `setup()` 最开头，gfx->begin / initDoubleBuffer 都往后放 | 3 行 | 若通过 → 锁定「gfx/双缓冲的 PSRAM 分配把 mn 需要的 cache 状态搞坏」 |
+| **A'** | 把三大 bitmap 资源从 app_main.cpp 拆到独立 TU 或走 userbg 分区 `esp_partition_read` | 中 | 直接减 DROM 大小，从根上避开 MMU 冲突（同时解决 §cc1plus 编译期内存溢出的老问题） |
+| **Z** | 临时禁用语音：`voiceUiInit()` 首行 return | 1 行 | 承认当前不修，先把 MotoNav 主线发出去 |
+| **D** | 换 mn5 / mn1 模型（不同库版本） | 改 sdkconfig + 重打包 model 分区 | 若 mn5 能过 → 定位到 mn7_cn 库本身；若 mn5 也挂 → 是 esp_partition_mmap 层面问题 |
+| **E** | 打开 `CONFIG_ESP32S3_DATA_CACHE_LINE_64B` 或反切换到 32B | 一行 | 若 mn7 create 有 cache line 假设，可能翻转现象 |
+
+## 廿五、当前代码里的临时诊断残留（定位结束后按铁律全局删）
+
+| 文件 | 位置 | 用途 |
+|---|---|---|
+| `main/app/MotoNav.ino` | L194-L204 | `voiceUiInit()` 前移到 BLE 之前 + `heap_caps_get_*` 打印 |
+| `main/app/MotoNav.ino` | L208 | `helperInit()` 后移到 voiceUiInit 之后（D1） |
+| `main/app/src/voice/sr_engine.c` | L35 | `SR_DIAG` 宏（esp_rom_printf） |
+| `main/app/src/voice/sr_engine.c` | L37-L54 | `PLAN078_SKIP_MN_CREATE` / `PLAN078_MN_ON_CORE1` / `PLAN078_MN_WORKER_TIMEOUT_MS` 三宏 |
+| `main/app/src/voice/sr_engine.c` | L52-L62 | `LOG_STAGE` / `log_heap` 辅助 |
+| `main/app/src/voice/sr_engine.c` | L328-L361 | `hb_task` + `hb_stop` |
+| `main/app/src/voice/sr_engine.c` | L340-L361 | `mn_create_job` + `mn_create_worker`（B） |
+| `main/app/src/voice/sr_engine.c` | L296-L488 | `sr_engine_init` 全流程 stage=1.0~7 前后打点 |
+| `main/app/src/connectivity/Bluetooth.h` | L144 | `saveAndRestart` 首行 LOGI |
+| `main/app/src/protocol/CommandReceiver.h` | L366 / L379 | `#q,` / `#f,` 分支 ESP.restart 前 LOGI |
+| `main/compat/ArduinoCompat.h` | L23-L25 / L115-L124 | `esp_rom_sys.h` / `esp_debug_helpers.h` include + `ESPClass::restart` 加 backtrace |
+| `sdkconfig` / `sdkconfig.defaults` | PANIC_PRINT_HALT | 崩后 halt 不 reboot |
+
+**回归条件**：mn->create 稳定通过后，全部 revert；只保留 `voiceUiInit` 前移到 BLE 之前（对**旧版 esp_restart 现象**有效，可避免 BLE 已消耗内部 RAM 时的 create 失败）和 `ESPClass::restart` backtrip-wire（对未来任何 Arduino 层重启有用）。
+
+## 廿六、变更记录追加
+
+| 日期 | 变更 |
+|---|---|
+| 2026-12-14 早 | §一~§九：PLAN-077 实施、T-101 单编译单元 cc1plus OOM、T-102 partition 崩溃（PLAN-078 修 mmap 越界） |
+| 2026-12-14 中 | §十~§十四：T-105 [SRINIT] ROM 直写、T-106 SPIRAM malloc 对齐失败回滚、T-107 MN 前置到 AFE 之前（PLAN-080）+ 5 处 ESP.restart [RST] 标记 |
+| 2026-12-14 晚 | §十五~§廿六：现象从 esp_restart 翻转为完全挂死；PANIC 改 HALT、SR_DIAG 全面替换 ESP_LOGI、HB 心跳证双核全冻；方案 A 锁定 mn->create 是唯一凶手；D1 helperInit 后移证伪；方案 B worker 派 core 1 也挂死；sdkconfig 全维度对齐 VoiceProbe；当前领先假设是 DROM 2.4 MB 触发 mmap 页表冲突，等待用户回验 VoiceProbe DROM 大小 + 60 s 静默确认。备选方案池：B' / A' / Z / D / E。 |

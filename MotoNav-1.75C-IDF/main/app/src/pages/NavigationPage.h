@@ -319,7 +319,7 @@ void sysMenuTap(int hx, int hy) {
     else if (inYes) {
       const int action = sysMenuConfirm;
       sysMenuCancel();
-      if (action == 1) { delay(100); ESP.restart(); }
+      if (action == 1) { delay(100); esp_rom_printf("[RST] NavigationPage.h:322 sysMenu reboot\r\n"); ESP.restart(); }
       else             { delay(100); idlePowerOffShutdown(); }
     } else if (!inCard)  { sysMenuCancel(); }           // 点卡片外 → 关闭整个菜单
   }

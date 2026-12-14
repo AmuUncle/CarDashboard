@@ -147,6 +147,7 @@ void saveAndRestart(const char *key, int val, bool isBool) {
   if (isBool) pr.putBool(key, val != 0); else pr.putInt(key, val);
   pr.end();
   delay(100);
+  esp_rom_printf("[RST] Bluetooth.h:150 saveAndRestart key=%s val=%d\r\n", key ? key : "?", val);
   ESP.restart();
 }
 

@@ -196,7 +196,7 @@ void serialConsoleExec(const char *cmd) {
     consoleOutf("QSPI active=%d MHz", qspiMHz);
     return;
   }
-  if (!strcmp(cmd, "$REBOOT")) { LOGI("reboot requested via serial"); delay(100); ESP.restart(); return; }
+  if (!strcmp(cmd, "$REBOOT")) { LOGI("reboot requested via serial"); delay(100); esp_rom_printf("[RST] SerialConsole.h:199 $REBOOT\r\n"); ESP.restart(); return; }
   if (!strcmp(cmd, "$OFF")) { LOGI("power off requested via serial"); idlePowerOffShutdown(); return; }
   if (!strcmp(cmd, "$BT")) {
     consoleOutf("BT connected=%d authed=%d name=%s handle=%u connAt=%lu uptimeMs=%lu mediaEpoch=%u",

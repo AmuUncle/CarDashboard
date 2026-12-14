@@ -4,6 +4,8 @@
 // 实现头文件只由此入口包含，保持原编译顺序和内联优化。
 #include "src/core/FirmwareConfig.h"
 #include <Arduino.h>
+// PLAN-080-diag：全局提供 esp_rom_printf（同步直写串口、重启前必刷出），供 5 处 ESP.restart() 打标定位静默重启源
+#include "esp_rom_sys.h"
 #include "src/core/DeviceContext.h"
 #include "src/core/Log.h"
 #include "src/diagnostics/ResourceDiagnostics.h"
@@ -184,8 +186,27 @@ void setup() {
   gfx->flush();
   initRotSpan();                                                    // v6.4 任意角度用
   initDoubleBuffer();                                               // v2.2 双缓冲 + 核心 0 刷屏
-  helperInit();                                                     // v5.7 另一个核心帮忙画底图
+  // PLAN-078-diag-D1：helperInit() 从 语音 之前搬到 语音 之后。
+  // 原假设：helperInit 会在 core 1 上开一个画底图的任务，mn->create 内部
+  // 如果调 esp_ipc_call_blocking(core 1, fn) → core 1 忙 → 双核死锁。
+  // 验证完确认可以恢复原顺序（回到上一行下方）。
   resourceMarkStage(RESOURCE_STAGE_READY, "ready");
+
+  // PLAN-078-diag：把语音引擎初始化提前到 BLE 之前。
+  // 原因：mn7_cn 的 esp_mn_iface_t::create() 需要 >22 KB 内部 RAM 连续块，
+  // 而 NimBLE host + msys/ACL 缓冲 + boot 动画相关分配会把内部 RAM 打到
+  // intLargest≈ 22 KB，mn->create 失败 → esp_restart_noos。
+  // 此时内部 RAM free≈100 KB / largest≈47 KB，给 sr_engine 预留足够碎片余量。
+  // 副作用：开机到 BLE 广播启动多 ≈ 3.5 s（audio selftest + sr model load）。
+  LOGI("voice: bringup before BLE, internal free=%u largest=%u",
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  voiceUiInit();
+  LOGI("voice: bringup done, internal free=%u largest=%u",
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+
+  helperInit();                                                     // v5.7 另一个核心帮忙画底图（PLAN-078-diag-D1 往后搬）
 
   const bool animateBoot=bootBrand != BootAnimation::Off && gfx->getFramebuffer();
 
@@ -274,9 +295,8 @@ void setup() {
   if(!animateBoot)bootSoundBegin();
   controlPowerKeyBegin();
   LOGI("MotoNav ready, firmware %s", FW_VERSION);
-  // PLAN-077/T-103：语音引擎在开机动画之后初始化，绝不阻塞 BLE 校时链路。
-  // feed/fetch 任务钉 core1，不抢 core0 的 UI 绘制。
-  voiceUiInit();
+  // PLAN-077/T-103 已调整：voiceUiInit() 已搬到 setup() 靠前的位置，
+  // 在 BLE 启动之前先申请 MultiNet7 需要的内部 RAM 连续块（详见上方注释）。
   // PLAN-052：开机停首页，连上手机后由 App 决定是否进巡航（不再有固件 DEMO 自启）。
 }
 
