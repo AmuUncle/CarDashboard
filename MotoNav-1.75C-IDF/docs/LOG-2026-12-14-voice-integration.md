@@ -515,3 +515,12 @@ T-117 让 create 拿到开机瞬间最大 PSRAM 后再分配显示资源。
 3. 看 `[SRINIT] stage=3.2 mn->create -> 0x...` 是否出现、`[ASSERT]` 是否打印；
 4. 若仍挂且出现 `[ASSERT] ... dl_nn_args_t.c:138`，按打印的调用栈定位具体模型参数；
 5. 若仍静默挂且无 assert，则转 A'（把大 bitmap 拆独立 TU / 走 userbg 分区）或 D（换 mn5 模型）。
+
+### 28.4 2026-12-14 18:55 用户决定：重启 PC 以恢复 USB 通路
+所有软件层面复位（esptool default_reset / usb_reset / custom 序列、DTR/RTS 长按、OpenOCD、WMI Reset、禁用重枚举 CDC 接口）均失败，COM3 写入从第 2 次起一律 timeout，只读 4~5 s 得 0 字节。工作区已全部 commit（`538162a` / `1786f86` / `c93c240`，两仓库 status 干净）。用户要求重启整机，尝试通过断电重枚举让板子回到下载模式。
+
+**重启后恢复步骤**（会话若中断，按此继续）：
+1. 确认 COM3 重新枚举、`Get-PnpDevice -Class Ports` 可见；
+2. `idf.py -C MotoNav-1.75C-IDF -p COM3 -b 115200 flash monitor`（build 已完成，`538162a` 之后的注释清理已重编进 `build-T117-final.log`，无需 fullclean）；
+3. 若仍 `Connecting ... Write timeout`，则问题在板载 USB-JTAG-Serial 固件而非 PC，需物理断电/按 EN；
+4. 烧录进去后按 §28.3 的 3~5 步判断，诊断代码 `[SRINIT]` / `[ASSERT]` 仍保留。
