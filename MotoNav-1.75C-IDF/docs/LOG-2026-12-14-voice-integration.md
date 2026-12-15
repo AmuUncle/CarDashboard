@@ -553,3 +553,85 @@ app 卡在 `mn->create` → USB-Serial-JTAG 端点停止服务 → 所有软件�
 若按 EN 后仍 `Write timeout`，则按住 **BOOT(IO0)** 再按 EN、松开 EN 后进下载模式，我再烧录。
 
 T-117 代码与固件保持就绪，未回退、未删除诊断。
+
+---
+
+### 28.6 2026-12-15 10:00 T-117 烧录成功：语音合入达成，暴露显示连锁降级
+
+**T-117 验证结果：核心目标达成。** 用户物理 EN 后烧录成功，日志证据：
+```
+[SRINIT] [INIT] stage=3.2 mn->create -> 0x3fcee7f0     ← 之前挂死点，这次返回有效句柄
+[SRINIT] [INIT] stage=4.2 mn_commands_update -> OK
+[SRINIT] [INIT] stage=2.2 afe->create_from_config -> 0x3fceec2c
+[SRINIT] [INIT] stage=6.0 feed rc=1 / stage=6.1 fetch rc=1
+[SRINIT] [INIT] stage=7 done
+[I][32413] MotoNav ready, firmware v7.12.10-pages.175c.9
+```
+- 7 个 stage 全部走完，feed/fetch 任务创建成功，语音链路 `voice_on_sr_event`→队列→`voiceUiTick`→胶囊显示完整。
+- 全程无 `rst:0xc`、无 `[RST]`、无 `[ASSERT]`——不重启不卡死。用户原始诉求「合入语音环境+语音指令到固件、平稳运行」**已满足**。
+- 结论：**T-117 根因判断成立**——把 `voiceUiInit()` 提前到所有 PSRAM 大客户之前，`mn->create` 就能拿到足够连续内存。此前 T-104~T-116 的挂死是「显示/图标缓冲先占了 PSRAM，mn7_cn 搬权重时拿不到连续块」。
+- 代价：显示 backbuffer 分配失败，退化单缓冲：
+  ```
+  [E][5687] ALLOC fail resource=display-backbuffer bytes=434312 arena=psram free=183132 largest=163840 stage=boot
+  [W][5687] DISPLAY using synchronous single-buffer mode
+  ```
+
+### 28.7 用户补充的两个功能异常（同源）
+
+用户 `$MEM` + 实测反馈：
+```
+MEM display=sync-single mapStorage=lazy/unavailable mapInitFailed=0
+MEM psram free=152308 total=4709188 largest=147456 minEver=13040
+MEM int   free=5663  total=216899  largest=4096  minEver=30
+```
+1. 主页无法左右滑到天气/音乐页，无任何反应。
+2. 长按主页能弹表盘选择器、也能滑动，但每张卡片显示的是矢量示意图（`drawDialMini`），不是之前改好的真实表盘缩略图。
+
+**两处代码根因（已定位到行）：**
+- `PageNavigation.h:205`：`bool slidePrepare(...) { if (!fbBuf[1]) return false; ... }` —— 单缓冲下 `fbBuf[1]==nullptr`，横向滑动在入口直接被拒，所以「完全无反应」。
+- `HomePage.h:367`：`dialPickerEnsureThumbs()` 用 `heap_caps_malloc(135200, MALLOC_CAP_SPIRAM)` 申请 2 张缩略图，`largest=147456` 只够一张或都失败 → `dialPickerReleaseThumbs()` 全部释放 → `drawDialPicker()` 的 `drawCard()` 走 `else drawDialMini()` 回退矢量示意图。
+
+### 28.8 真正根因：XIP-from-PSRAM 预占 3.51MB（不是碎片，是总量）
+
+关键数字对账：
+- 物理 PSRAM = 8MB = 8388608 B（`CONFIG_SPIRAM_MODE_OCT`）
+- `$MEM total` = 4709188 B = 4.49MB → **差额 3679420 B ≈ 3.51MB 去向成谜**
+- 查 `esp_psram.c:s_xip_psram_placement()`：`CONFIG_SPIRAM_RODATA` / `CONFIG_SPIRAM_FETCH_INSTRUCTIONS` 会在启动时把 flash 的 `.rodata`/`.text` **复制进 PSRAM**，并从 malloc heap 中扣除对应 MMU page。
+- map 文件实测：`.flash.text = 0x11f680`（1.17MB）+ `.flash.rodata = 0x26239c`（2.50MB，大头是 `cn24_bits=0xe4708≈935KB`/`cn24_ext`/巡航背景/字库）≈ 3.5MB —— 与差额精确吻合。
+
+**完整因果链：**
+```
+8MB 物理 PSRAM
+ → XIP 预映射 .text(1.17M)+.rodata(2.5M) = -3.51MB
+ → malloc heap 仅剩 4.49MB（$MEM 实测 4709188 ✓）
+ → 语音 mn7_cn 常驻 -3.18MB（日志 4700328→1363088）
+ → 剩 1.3MB：backbuffer(424K)+缩略图(2×135K)+slideOut(424K)+iconBuf(259K)+imgs(208K) 全要连续块
+ → backbuffer 拿不到 → 单缓冲 → 滑动被 :205 拒绝 + 缩略图回退示意图
+```
+- **`free=152308` 与 `largest=147456` 接近，证明不是碎片，是总量根本不够**（此前「内存碎片」假设第三次被证伪，这次是彻底证伪）。
+- **为什么 VoiceProbe 正常**：它同样开了 XIP 三项，但镜像极小（无 1.14MB 字库、无 1.8MB×3 巡航背景），XIP 只吃掉很小一块，heap 接近满额 8MB，mn7_cn + 显示缓冲都能满足。差异不在配置，在**镜像体积**。
+
+### 28.9 T-118 修复：关闭 XIP，把 3.51MB 还给 heap（已改配置，待用户 fullclean+编译烧录）
+
+改动（2 个文件）：
+- `sdkconfig.defaults`：`CONFIG_SPIRAM_FETCH_INSTRUCTIONS` / `CONFIG_SPIRAM_RODATA` / `CONFIG_SPIRAM_XIP_FROM_PSRAM` 三项改为 not set，附注释说明。
+- `sdkconfig`：同步三项改为 `# ... is not set`。
+
+预期效果：heap 从 4.49MB → 约 8MB，backbuffer/缩略图/slideOut 均拿到连续块，双缓冲恢复 → 主页滑动 + 真实缩略图同时恢复；语音因内存更宽裕仍稳定。代码/常量改为 flash XIP 执行（ESP-IDF 默认方式），速度略降但本项目瓶颈在刷屏不在取指。
+
+**注意：XIP 配置改变涉及链接布局，必须 `idf.py fullclean` 后重新编译 + 全量 flash（含 model 分区）。** 这是记忆里「改分区/链接布局必 fullclean」铁律的延伸。
+
+**验证清单（用户执行）：**
+```
+idf.py -C ... fullclean
+idf.py -C ... -p COM3 -b 115200 flash monitor
+```
+烧录后确认：
+1. `$MEM` → `psram total` 应从 4709188 升到约 8000000；`display=async-double`。
+2. 无 `ALLOC fail resource=display-backbuffer`。
+3. 主页左右滑 → 天气/音乐页正常切换。
+4. 长按主页 → 表盘选择器显示真实表盘缩略图、可滑动。
+5. 语音仍正常：`stage=7 done`、无重启。
+6. `[SRINIT]`/`[ASSERT]` 诊断仍在，本次验证通过后统一清理。
+
+**备选方案（若关 XIP 后语音/绘制性能不达标）**：只关 `SPIRAM_RODATA`（还 2.5MB）保留 `FETCH_INSTRUCTIONS`（指令仍在 PSRAM 执行），heap 约 7MB，兼顾性能；再不行则把字库/巡航背景从 `.rodata` 挪到独立分区 mmap（改动大，最后手段）。
