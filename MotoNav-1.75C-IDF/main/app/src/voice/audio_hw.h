@@ -30,6 +30,9 @@ void audio_hw_last_rms(double *out_rms);
  *  Returns ESP_OK on success. Change is RAM-only; reboot restores VP_ADC_GAIN_DB. */
 esp_err_t audio_hw_set_gain(float db);
 
+/** @brief Restore ES7210 input gain to VP_ADC_GAIN_DB (24 dB). */
+esp_err_t audio_hw_reset_gain(void);
+
 /** @brief Currently applied input gain in dB (default VP_ADC_GAIN_DB). */
 float audio_hw_get_gain(void);
 

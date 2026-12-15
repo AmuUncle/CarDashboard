@@ -662,6 +662,33 @@ int sr_engine_set_cmd_threshold(int percent)
     return ESP_OK;
 }
 
+int sr_engine_reset_thresholds(void)
+{
+    /* wake 恢复模型内置默认：AFE 提供 reset_wakenet_threshold(index)，index=1 对应 wakenet1。 */
+    if (s_afe == NULL || s_afe_data == NULL || s_afe->reset_wakenet_threshold == NULL)
+        return ESP_ERR_INVALID_STATE;
+    int rc = s_afe->reset_wakenet_threshold(s_afe_data, 1);
+    if (rc < 0) {
+        ESP_LOGW(TAG, "reset_wakenet_threshold rc=%d", rc);
+        return ESP_FAIL;
+    }
+    s_wake_threshold = 0.0f;
+
+    /* cmd 恢复编译默认 CONFIG_VP_MN_THRESHOLD（sdkconfig 当前 30%）。 */
+    if (s_mn == NULL || s_mn_data == NULL) return ESP_ERR_INVALID_STATE;
+    int percent = CONFIG_VP_MN_THRESHOLD;
+    float th = (float)percent / 100.0f;
+    rc = s_mn->set_det_threshold(s_mn_data, th);
+    if (rc < 0) {
+        ESP_LOGW(TAG, "reset cmd threshold %.2f rc=%d", (double)th, rc);
+        return ESP_FAIL;
+    }
+    s_cmd_threshold = percent;
+    ESP_LOGI(TAG, "voice thresholds reset: wake=model-default cmd=%d%% (%.2f)",
+             percent, (double)th);
+    return ESP_OK;
+}
+
 void sr_engine_get_thresholds(float *wake_threshold, int *cmd_percent)
 {
     if (wake_threshold) *wake_threshold = s_wake_threshold;

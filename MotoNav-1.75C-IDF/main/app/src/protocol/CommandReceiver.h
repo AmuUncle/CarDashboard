@@ -279,6 +279,21 @@ void handleText(const String &m) {
   }
   // T-126 语音灵敏度（iOS App 设置页）：#VP? 查询；#VP,wake,0.55 / cmd,20 / gain,30 设置。
   // 设置走 sr_engine/audio_hw 的运行时 API（立即生效）+ NVS 持久化（重启仍在），回 ACK 当前生效值。
+  // T-136 恢复默认：单命令避免 BLE 同 key(#VP) 连发被合并；清 NVS + 运行时恢复模型/编译默认。
+  if (m == "#VP,RST") {
+    Preferences pr;
+    const bool opened = pr.begin("motonav", false);
+    if (opened) {
+      pr.remove("vpwake");
+      pr.remove("vpcmd");
+      pr.remove("vpgain");
+      pr.end();
+    }
+    sr_engine_reset_thresholds();
+    audio_hw_reset_gain();
+    voiceSettingsAck();   // 回 VP,wake,0,cmd,30,gain,24.0（wake=0 表示模型默认）
+    return;
+  }
   if (m == "#VP?" || m.startsWith("#VP,")) {
     if (m != "#VP?") {
       Preferences pr;

@@ -261,4 +261,9 @@ esp_err_t audio_hw_set_gain(float db)
     return ESP_OK;
 }
 
+esp_err_t audio_hw_reset_gain(void)
+{
+    return audio_hw_set_gain(VP_ADC_GAIN_DB);
+}
+
 float audio_hw_get_gain(void) { return s_gain_db; }

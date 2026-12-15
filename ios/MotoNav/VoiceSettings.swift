@@ -7,6 +7,12 @@ import Combine
 final class VoiceSettings: ObservableObject {
     static let shared = VoiceSettings()
 
+    /// 恢复默认用的公开常量（wn9_nihaoxiaoxin_tts 的 90% 档阈值为 0.635；
+    /// 设备回包 wake=0 表示“模型默认”，因此 UI 上仍显示「模型默认」）。
+    static let defaultWake: Float = 0.635
+    static let defaultCmd: Int = 30
+    static let defaultGain: Float = 24
+
     @Published var wake: Float = 0            // 0 = 模型默认（未持久化过）
     @Published var cmd: Int = 30              // 1..99，越小越灵敏
     @Published var gain: Float = 24           // 0..48 dB，越大越灵敏
@@ -18,6 +24,17 @@ final class VoiceSettings: ObservableObject {
     func request() {
         guard connected else { return }
         BleLink.shared.send("#VP?")
+    }
+
+    /// T-136：恢复出厂默认。必须走单条 #VP,RST —— BLE 对同 key(#VP) 的连发会只保留最后一条，
+    /// 分三条 wake/cmd/gain 下发并不可靠。固件清 NVS 后回 ACK，UI 以 ACK 为准刷新。
+    func resetToDefaults() {
+        guard connected else { return }
+        wake = 0                              // 设备 ACK 会是 0=模型默认（wn9 90% 档=0.635）
+        cmd = Self.defaultCmd
+        gain = Self.defaultGain
+        lastError = ""
+        BleLink.shared.sendOnce("#VP,RST")   // 一次性动作：重连后不重放，避免再次清掉用户设置
     }
 
     /// 解析设备回包：VP,wake,0.5500,cmd,20,gain,30.0

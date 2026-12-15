@@ -136,9 +136,19 @@ struct ScreenVoiceSettings: View {
                 .font(.caption2).foregroundColor(AppTheme.sub)
         }
         CardView {
-            Button("读取圆屏当前值") { voice.request() }
-                .disabled(!connected)
-            Text("提示：调完可直接喊「你好小鑫 → 开启巡航」验证；调过头就往回退一档。")
+            HStack {
+                Button("读取圆屏当前值") { voice.request() }
+                    .disabled(!connected)
+                Spacer()
+                Button("恢复默认") { voice.resetToDefaults() }
+                    .disabled(!connected)
+                    .foregroundColor(AppTheme.orange)
+            }
+            Text(String(format: "默认：唤醒模型阈值 %.3f（95%% 档 %.3f）· 命令 %d%% · 增益 %.0f dB。恢复默认会清除圆屏已保存的调整，重启后仍为默认。",
+                        VoiceSettings.defaultWake, 0.639,
+                        VoiceSettings.defaultCmd, VoiceSettings.defaultGain))
+                .font(.caption2).foregroundColor(AppTheme.sub)
+            Text("提示：调完可直接喊「你好小鑫 → 开启巡航」验证；调过头就往回退一档，或点“恢复默认”。")
                 .font(.caption2).foregroundColor(AppTheme.sub)
         }
     }
