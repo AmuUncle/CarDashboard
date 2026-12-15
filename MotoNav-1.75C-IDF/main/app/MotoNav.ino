@@ -554,8 +554,16 @@ void loop() {
   static bool lightShown=false;
   static uint32_t lightDrawAt=0;
   // PLAN-066：屏保期间跳过常规表盘/猫动画；退出帧强制重画原表盘（防渐变速度盘去抖留黑）
+  // PLAN-083/T-131：语音胶囊 3s 到期靠"下一帧整帧重画"覆盖擦除（drawVoiceCapsule 到期不落笔）。
+  // Halo / GradientSpeed 属静止表盘，车速与分钟不变时不重画，胶囊像素会残留到下次刷新。
+  // 检测"胶囊刚消失"这一帧，强制表盘重画一次覆盖残留；持续重画的表盘收 force=true 无副作用。
+  static bool lastVoiceCapShown = false;
+  const bool voiceCapNow = voiceCmd.resultId >= 0 && voiceCmd.resultId < VP_WORD_COUNT &&
+                           !screenSaverOn && !deviceControls.locked && !sysMenuOn;
+  const bool voiceJustDismissed = lastVoiceCapShown && !voiceCapNow;
   if (screenSaverRedrawPending) { drawHomeClock(true); screenSaverRedrawPending = false; }
-  else if (!screenSaverOn) { animateCat(); drawHomeClock(); }
+  else if (!screenSaverOn) { animateCat(); drawHomeClock(voiceJustDismissed); }
+  lastVoiceCapShown = voiceCapNow;
   if(showLight) {
     if(!lightShown || needFlush || lightNow-lightDrawAt>=200) {
       drawTrafficLightLab(lightNow);lightDrawAt=lightNow;
