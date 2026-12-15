@@ -394,6 +394,7 @@ struct ContentView: View {
         case .boot: ScreenBootSettings()
         case .music: ScreenMusicSettings()
         case .gauge: ScreenGaugeSettings()
+        case .voice: ScreenVoiceSettings().onAppear { VoiceSettings.shared.request() }
         case .connection: connectionManagementCard
         }
     }

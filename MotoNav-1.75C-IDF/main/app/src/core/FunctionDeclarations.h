@@ -227,6 +227,7 @@ void updateStats();
 void updateRingTarget();
 void animateRing();
 void resetNavState();
+void cruiseStart();                                      // T-127：#z,1 的巡航开启逻辑抽成公共函数（BLE/语音共用）
 void cruiseExit();                                       // PLAN-069/T-092：板端主动退出巡航（完整清理 + 通知 App）
 void drawCruiseExitDialog();                             // PLAN-070/T-093：巡航退出确认弹层叠加层
 // PLAN-076/T-099 电源键长按系统菜单

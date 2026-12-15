@@ -3,7 +3,7 @@ import SwiftUI
 /// 「圆屏」标签的分类设置入口：六组，每项设置只在一处编辑。
 /// 显示与地图 / 按键与电源 / 开机设置 / 音乐控制 / G 仪表与校准 / 连接管理（连接管理入口由 ContentView 提供）。
 enum ScreenSettingGroup: String, Identifiable, CaseIterable {
-    case display, keysPower, boot, music, gauge, connection
+    case display, keysPower, boot, music, gauge, voice, connection
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .boot: return "开机设置"
         case .music: return "音乐控制"
         case .gauge: return "G 仪表与校准"
+        case .voice: return "语音灵敏度"
         case .connection: return "连接管理"
         }
     }
@@ -22,6 +23,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .boot: return "开机动画 · 提示音"
         case .music: return "授权 · 歌词"
         case .gauge: return "实时仪表 · 安装校准"
+        case .voice: return "唤醒 · 命令 · 麦克风"
         case .connection: return "换屏 · 配对 · 时间"
         }
     }
@@ -32,6 +34,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .boot: return "power"
         case .music: return "music.note"
         case .gauge: return "speedometer"
+        case .voice: return "waveform"
         case .connection: return "antenna.radiowaves.left.and.right"
         }
     }
@@ -77,6 +80,69 @@ struct ScreenSettingsList<Destination: View>: View {
 }
 
 // MARK: - 显示与地图（画面方向、亮度、昼夜配色、主题、小地图、建筑、路线效果、进度环、预判、隧道调暗）
+
+/// T-126 语音灵敏度：三个滑块，松手时才下发 BLE 命令（拖动中不狂发）。
+/// 权威值在设备 NVS，进入本页由 ContentView 调 VoiceSettings.request() 拉取。
+struct ScreenVoiceSettings: View {
+    @ObservedObject private var voice = VoiceSettings.shared
+    @ObservedObject private var ble = BleLink.shared
+    private var connected: Bool { ble.isReady && ble.verified }
+
+    var body: some View {
+        CardView {
+            Text("语音灵敏度").foregroundColor(AppTheme.text).bold()
+            if !connected {
+                Text("未连接圆屏：设置将在下次连接后可读取/下发。").font(.caption2).foregroundColor(AppTheme.sub)
+            }
+            Text("数值保存在圆屏本地，断电不丢；唤醒/命令阈值越小越灵敏，麦克风增益越大越灵敏。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        CardView {
+            HStack {
+                Text("唤醒阈值").foregroundColor(AppTheme.text)
+                Spacer()
+                Text(voice.wake > 0 ? String(format: "%.2f", voice.wake) : "模型默认")
+                    .font(.caption).foregroundColor(AppTheme.sub)
+            }
+            Slider(value: $voice.wake, in: 0.40...0.9999, step: 0.01,
+                   onEditingChanged: { editing in if !editing { voice.setWake(voice.wake) } })
+                .tint(AppTheme.accent).disabled(!connected)
+            Text("「你好小鑫」的识别门槛，越小越容易唤醒；过低会误唤醒。若从未调整，圆屏用模型内置默认阈值。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        CardView {
+            HStack {
+                Text("命令阈值").foregroundColor(AppTheme.text)
+                Spacer()
+                Text("\(voice.cmd)%").font(.caption).foregroundColor(AppTheme.sub)
+            }
+            Slider(value: Binding(get: { Float(voice.cmd) }, set: { voice.cmd = Int($0) }),
+                   in: 1...99, step: 1,
+                   onEditingChanged: { editing in if !editing { voice.setCmd(voice.cmd) } })
+                .tint(AppTheme.accent).disabled(!connected)
+            Text("唤醒后 6 秒内的命令识别门槛，越小越容易命中。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        CardView {
+            HStack {
+                Text("麦克风增益").foregroundColor(AppTheme.text)
+                Spacer()
+                Text(String(format: "%.0f dB", voice.gain)).font(.caption).foregroundColor(AppTheme.sub)
+            }
+            Slider(value: $voice.gain, in: 0...48, step: 1,
+                   onEditingChanged: { editing in if !editing { voice.setGain(voice.gain) } })
+                .tint(AppTheme.accent).disabled(!connected)
+            Text("ES7210 输入增益，越大拾音越响；过高会放大噪声、增加误唤醒。建议 24→28→32 逐级试。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+        CardView {
+            Button("读取圆屏当前值") { voice.request() }
+                .disabled(!connected)
+            Text("提示：调完可直接喊「你好小鑫 → 开启巡航」验证；调过头就往回退一档。")
+                .font(.caption2).foregroundColor(AppTheme.sub)
+        }
+    }
+}
 
 struct ScreenDisplaySettings: View {
     @ObservedObject private var settings = Settings.shared

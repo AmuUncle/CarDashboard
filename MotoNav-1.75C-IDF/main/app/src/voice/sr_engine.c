@@ -107,6 +107,10 @@ static volatile int s_listening;
 static int64_t      s_window_start_us;
 static int          s_cmd_window_ms;
 
+/* T-125: 运行时阈值的当前值缓存。初值来自 sdkconfig，动态修改只写 RAM，不落盘。 */
+static float s_wake_threshold = 0.0f;   /* 0 = 未动态改过，用模型默认（见 $VPSET 显示） */
+static int   s_cmd_threshold  = CONFIG_VP_MN_THRESHOLD;
+
 /* T-123: $VOICE 诊断计数。core1 写、core0 读，只读近似值，用 volatile 即可。 */
 static volatile int      s_init_done;
 static volatile uint32_t s_feed_frames;
@@ -610,4 +614,56 @@ void sr_engine_get_status(vp_sr_status_t *out)
     out->feed_chunk   = s_feed_chunksize;
     out->fetch_chunk  = s_fetch_chunksize;
     out->mn_chunk     = s_mn_chunksize;
+}
+
+/* T-125: 运行时阈值调节。底层 AFE/MN 的 set_* API 都是只写模型参数，
+ * 可在 fetch/feed 任务运行期间调用，无需停机。改动只写 RAM，重启恢复 sdkconfig 值。 */
+int sr_engine_set_wake_threshold(float threshold)
+{
+    /* esp-sr 文档：wakenet threshold 范围 0.4~0.9999，越小越灵敏。 */
+    if (threshold < 0.40f) threshold = 0.40f;
+    if (threshold > 0.9999f) threshold = 0.9999f;
+    if (s_afe == NULL || s_afe_data == NULL || s_afe->set_wakenet_threshold == NULL) {
+        ESP_LOGW(TAG, "wake threshold: AFE not ready");
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* index=1 对应 wakenet1（当前只有一个唤醒词模型）。返回 1=成功，-1=失败。 */
+    int rc = s_afe->set_wakenet_threshold(s_afe_data, 1, threshold);
+    if (rc < 0) {
+        ESP_LOGW(TAG, "set_wakenet_threshold(%.4f) rc=%d", threshold, rc);
+        return ESP_FAIL;
+    }
+    float old = s_wake_threshold;
+    s_wake_threshold = threshold;
+    ESP_LOGI(TAG, "wake threshold %.4f -> %.4f (lower=more sensitive)",
+             old, threshold);
+    return ESP_OK;
+}
+
+int sr_engine_set_cmd_threshold(int percent)
+{
+    /* CONFIG_VP_MN_THRESHOLD 语义：百分数/100 传给 set_det_threshold，越小越灵敏。 */
+    if (percent < 1) percent = 1;
+    if (percent > 99) percent = 99;
+    if (s_mn == NULL || s_mn_data == NULL || s_mn->set_det_threshold == NULL) {
+        ESP_LOGW(TAG, "cmd threshold: MultiNet not ready");
+        return ESP_ERR_INVALID_STATE;
+    }
+    float th = (float)percent / 100.0f;
+    int rc = s_mn->set_det_threshold(s_mn_data, th);
+    if (rc < 0) {
+        ESP_LOGW(TAG, "set_det_threshold(%.2f) rc=%d", th, rc);
+        return ESP_FAIL;
+    }
+    int old = s_cmd_threshold;
+    s_cmd_threshold = percent;
+    ESP_LOGI(TAG, "cmd threshold %d%% -> %d%% (%.2f, lower=more sensitive)",
+             old, percent, th);
+    return ESP_OK;
+}
+
+void sr_engine_get_thresholds(float *wake_threshold, int *cmd_percent)
+{
+    if (wake_threshold) *wake_threshold = s_wake_threshold;
+    if (cmd_percent)    *cmd_percent    = s_cmd_threshold;
 }

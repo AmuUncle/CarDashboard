@@ -56,6 +56,8 @@ String pendingTransitionAck;
 String pendingAutoPowerAck;
 // PLAN-075 屏保配置回包
 String pendingSsAck;
+// T-126 语音灵敏度回包：VP,wake,x,cmd,y,gain,z（x=0 表示模型默认）
+String pendingVoiceAck;
 #include <esp_mac.h>           // v7.0 读蓝牙地址，拼蓝牙名
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_gap.h"     // v4.5 蓝牙 2M 模式

@@ -23,6 +23,16 @@ void resetNavState() {
   for (int i = 0; i < 3; i++) { imgs[i].showW = 0; imgs[i].showH = 0; imgs[i].recvId = -1; }   // v5.3 天气栏 3、4 留着
 }
 
+// T-127 巡航开启公共入口：把原 #z,1 的内联逻辑原样搬出，供 BLE 与语音「开启巡航」共用。
+// 注意 cruiseOn=true 必须由本函数设置（原路径在 #z 分支先赋值再判断，抽取后不能丢）。
+void cruiseStart() {
+  cruiseOn = true;
+  dialDogRelease();
+  inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0;
+  cruiseDistM = 0; cruiseDurS = 0; cruiseRoadTxt[0] = 0; cruiseWarnTxt[0] = 0;  // PLAN-034 新一段巡航清空精简仪表文本
+  navDirty = true;
+}
+
 // PLAN-069/T-092：板端主动退出巡航。走与 App 发 "C" 等价的完整清理，不能只用 "#z,0"
 // （后者不清 inNav、不回首页，会让板子卡在半巡航态）。与 "C" 路径的唯一差别是额外发 T,CE 通知 App。
 void cruiseExit() {
@@ -258,6 +268,30 @@ void handleText(const String &m) {
   }
   if (m == "#LAYOUT?") {
     pendingLayoutAck = "LAYOUT," + String(cruiseLayout);
+    return;
+  }
+  // T-126 语音灵敏度（iOS App 设置页）：#VP? 查询；#VP,wake,0.55 / cmd,20 / gain,30 设置。
+  // 设置走 sr_engine/audio_hw 的运行时 API（立即生效）+ NVS 持久化（重启仍在），回 ACK 当前生效值。
+  if (m == "#VP?" || m.startsWith("#VP,")) {
+    if (m != "#VP?") {
+      Preferences pr;
+      const bool opened = pr.begin("motonav", false);
+      if (m.startsWith("#VP,wake,")) {
+        float v = m.substring(9).toFloat();
+        if (v >= 0.40f && v <= 0.9999f && sr_engine_set_wake_threshold(v) == ESP_OK)
+          if (opened) pr.putFloat("vpwake", v);
+      } else if (m.startsWith("#VP,cmd,")) {
+        int v = m.substring(8).toInt();
+        if (v >= 1 && v <= 99 && sr_engine_set_cmd_threshold(v) == ESP_OK)
+          if (opened) pr.putInt("vpcmd", v);
+      } else if (m.startsWith("#VP,gain,")) {
+        float v = m.substring(9).toFloat();
+        if (v >= 0.0f && v <= 48.0f && audio_hw_set_gain(v) == ESP_OK)
+          if (opened) pr.putFloat("vpgain", v);
+      }
+      if (opened) pr.end();
+    }
+    voiceSettingsAck();   // 无论设置成功与否都回当前权威值，App 据此刷新滑块
     return;
   }
   if (m == "#AMS?") { appleMedia.resend(); return; }
@@ -525,11 +559,9 @@ void handleText(const String &m) {
     navDirty = true; return;
   }
   if (m.startsWith("#w,")) { cleanOn = m.substring(3).toInt() != 0; navDirty = true; return; }   // v4.9 清爽模式
-  if (m.startsWith("#z,")) {                             // v4.8 巡航模式开关
-    cruiseOn = m.substring(3).toInt() != 0;
-    if (cruiseOn) { dialDogRelease(); inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0;
-      cruiseDistM = 0; cruiseDurS = 0; cruiseRoadTxt[0] = 0; cruiseWarnTxt[0] = 0; }  // PLAN-034 新一段巡航清空精简仪表文本
-    navDirty = true;
+  if (m.startsWith("#z,")) {                             // v4.8 巡航模式开关（T-127 开启走公共函数，语音共用）
+    if (m.substring(3).toInt() != 0) cruiseStart();      // 完整进入巡航（含 inNav/路名/计时重置）
+    else { cruiseOn = false; navDirty = true; }          // 关闭仍走原路径：只置标志，不做完整清理
     return;
   }
   if (m.startsWith("#r,")) {                             // v3.0 走过的路线：1 变灰，2 擦除

@@ -6,6 +6,11 @@
 
 > **T-124 增补**：实测 `wake=1` 但屏幕无变化 → 识别层已通，问题在 UI 显示链路。
 > 本版新增 UI 三级打点（`$VOICE ui` 行）和 `$VP,n` 手动注入命令，见第 7 节。
+>
+> **T-125 增补**：用户确认唤醒/命令均可用，仅"没那么灵敏"。新增 `$VPSET` 命令族，
+> 在运行时动态调节唤醒阈值、命令阈值、麦克风增益，无需重新编译烧录，见第 8 节。
+>
+> **T-127 增补**：「开启巡航 / 关闭巡航 / 切换表盘」三条命令已接入真实业务，不再只弹胶囊，见第 10 节。
 
 ---
 
@@ -181,3 +186,172 @@ VOICE ui     cbEnq=1 cbDrop=0 uiDeq=1 draw=90 resultId=-1 ageMs=0
 |---|---|
 | `voice_ui.h` | 加 4 个只读计数 + `voiceUiProbe()` + `voiceUiInject()`；回调/消费/绘制三处递增 |
 | `SerialConsole.h` | `$VOICE` 增加 `VOICE ui` 行 + 断点结论；新增 `$VP,n` 注入命令；`$HELP` 更新 |
+
+---
+
+## 8. T-125：运行时动态调节灵敏度 `$VPSET`
+
+### 背景与结论
+
+用户确认唤醒/指令都能用，只是"没那么灵敏"。查 esp-sr 底层：**三个参数的 setter 全是运行时 API**，
+此前只是在 `sr_engine_init()` / `audio_hw_init()` 里读一次 sdkconfig 常量写死。因此完全可以不重编译、
+不重烧录，直接在串口调。
+
+| 参数 | 底层 API | 方向 | 范围 | 开机默认 |
+|---|---|---|---|---|
+| 唤醒阈值 | `s_afe->set_wakenet_threshold(afe,1,th)` | **越小越灵敏** | 0.40~0.9999 | 模型内置（未改过显示 `model-default`） |
+| 命令阈值 | `s_mn->set_det_threshold(mn,th)` | **越小越灵敏** | 1%~99% | `CONFIG_VP_MN_THRESHOLD`=30 |
+| 麦克风增益 | `esp_codec_dev_set_in_gain(mic,db)` | **越大越灵敏** | 0~48 dB | `VP_ADC_GAIN_DB`=24 |
+
+> 关键：改动**只写 RAM，不落盘**。重启后恢复 sdkconfig 默认值——所以可以放心大胆试，调坏了重启即还原。
+> 找到理想值后再告诉我，我把值固化进 sdkconfig（那样才永久生效）。
+
+### 命令用法
+
+```
+$VPSET                      查看当前三个值
+$VPSET,wake,0.55            设唤醒阈值（例：从默认调到 0.55，更灵敏）
+$VPSET,cmd,20               设命令阈值 20%（比默认 30 灵敏）
+$VPSET,gain,30              设麦克风增益 30 dB（比默认 24 灵敏）
+```
+
+每次设置返回 `rc=0` 表示底层已接受（ESP_OK）；非 0 表示引擎未就绪或底层拒绝，
+同时串口会打印 `old -> new` 的 `ESP_LOGI`。
+
+### 调灵敏度的推荐顺序
+
+不要三个一起调，按顺序逐级试，每改一次喊 5~6 次看命中率：
+
+1. **先调 `gain`**：24 → 28 → 32 dB。增益不够是"喊破嗓子也不灵"的最常见原因；
+   但超过 ~32 dB 会连环境噪声一起放大、误唤醒变多。说话时盯 `$VOICE` 的 `rmsCh` 从 ~27 涨到 ~160 说明增益链路正常。
+2. **再调 `wake`**：确认麦克风没问题后，把唤醒阈值往低调（如 0.7 → 0.6 → 0.5）。
+   调太低会"没喊就自己唤醒"，以"喊 5 次中 4~5 次、不喊不误触"为准。
+3. **最后调 `cmd`**：唤醒稳了但命令常漏，再把 30% 往低调（25 → 20 → 15）。
+   太低会把相似音误判成命令。
+
+### 判据
+
+- 喊「你好小鑫」后 `$VOICE` 的 `wake` 稳定 +1 → 唤醒灵敏度到位。
+- 唤醒后 6 秒内说「开启巡航」，`cmd` +1 且串口出 `[CMD] ... prob=0.9x` → 命令灵敏度到位。
+- 若调低阈值后开始"自唤醒"/误命令 → 调过头了，往回退一档。
+
+### 本轮改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `sr_engine.c/.h` | `s_wake_threshold`/`s_cmd_threshold` 缓存 + `sr_engine_set_wake_threshold()` / `set_cmd_threshold()` / `get_thresholds()` |
+| `audio_hw.c/.h` | `s_gain_db` 缓存 + `audio_hw_set_gain()` / `audio_hw_get_gain()` |
+| `SerialConsole.h` | 新增 `$VPSET` 命令族 + `$HELP` 四行 |
+| `docs/VOICE-DIAGNOSTIC-T123.md` | 本第 8 节 |
+
+编译烧录由用户执行；助手只改代码，不提交、不编译、不烧录。
+
+---
+
+## 9. T-126：iOS App 图形化调节灵敏度 + 设备端持久化
+
+### 做了什么
+
+把 T-125 的三个运行时参数接到 iOS App 设置页，手机上拖滑块即可调，**设备端 NVS 持久化，断电不丢**。
+设备是权威值源：进页面 App 主动拉 `#VP?`，App 自己不存值。
+
+| 端 | 文件 | 改动 |
+|---|---|---|
+| 设备 | `DeviceContext.h` | 加 `pendingVoiceAck` |
+| 设备 | `Notifications.h` | notify 回 `VP,wake,x,cmd,y,gain,z` |
+| 设备 | `CommandReceiver.h` | 加 `#VP?` 查询 / `#VP,wake,cmd,gain` 设置，写 NVS |
+| 设备 | `voice_ui.h` | `voiceSettingsRestore()`（开机恢复）+ `voiceSettingsAck()`；引擎 ready 后恢复 |
+| iOS | `VoiceSettings.swift`（新） | 单例：存值 + `request()` + `setWake/setCmd/setGain` + `reply()` |
+| iOS | `MotoNavApp.swift` | `onNotify` 加 `VP` 分支 |
+| iOS | `ScreenSettings.swift` | 加「语音灵敏度」分组 + `ScreenVoiceSettings` 三个滑块页 |
+| iOS | `ContentView.swift` | `screenGroupPage` 加路由，进页 `request()` 拉值 |
+
+### 协议
+
+```
+App -> 设备:  #VP?                     查询
+App -> 设备:  #VP,wake,0.5500          设唤醒阈值（0.40~0.9999）
+App -> 设备:  #VP,cmd,20               设命令阈值（1~99）
+App -> 设备:  #VP,gain,30.0            设麦克风增益（0~48 dB）
+设备 -> App:  VP,wake,0.5500,cmd,20,gain,30.0    （设置/查询都回当前生效值）
+```
+
+NVS 键（`"motonav"` 命名空间）：`vpwake`(float,0=模型默认)、`vpcmd`(int,0=编译默认)、`vpgain`(float,0=24dB)。
+重启后 `voiceSettingsRestore()` 在 `sr_engine_init()` 成功后应用——所以 App 设的值掉电仍在。
+
+### 怎么用
+
+1. 烧录设备固件 + 安装 iOS App（需重新编译两端）。
+2. iPhone 连接圆屏 → 我的 / 设置 → 圆屏设置 → **语音灵敏度**。
+3. 进页面自动读取当前值；拖滑块**松手时**才下发（拖动中不狂发 BLE）。
+4. 直接喊「你好小鑫 → 开启巡航」验证，不满意再调。
+5. 串口 `$VPSET` 仍然可用（但只写 RAM，重启丢失；App 的值才是持久的）。
+
+### 判据与注意
+
+- 拖滑块后 App 数字应立即回显设备 ACK 值；若不更新，确认 BLE 已连接且设备已烧录 T-126 固件。
+- 唤醒阈值显示「模型默认」= 从未通过 App 设过（NVS 里 wake=0）。
+- 三个参数方向不同：wake/cmd 越小越灵敏，gain 越大越灵敏（详见第 8 节调优顺序）。
+- 设备端的阈值范围钳制在 `sr_engine_set_*` / `audio_hw_set_gain` 内，即使 App 发越界值也安全。
+
+## 10. T-127：三条语音命令接入真实业务
+
+### 做了什么
+
+此前「开启巡航 / 关闭巡航 / 切换表盘」命中后**只弹胶囊、不改业务状态**（`voice_ui.h` 顶部注释明确写了"命令不驱动业务"）。本次把三条接到现有业务入口，不新造逻辑：
+
+| 语音 id | 说出来的词 | 调用的业务入口 | 与哪条现有路径共用 | 实际效果 |
+|---|---|---|---|---|
+| 8 | 开启巡航 | `cruiseStart()` | BLE `#z,1` | 进巡航：置 `cruiseOn/inNav`，方向 S，清空路名/里程/计时 |
+| 9 | 关闭巡航 | `cruiseExit()` | 板端主动退出 | 完整清理 + 通知 App `T,CE` + 回 waiting 页 |
+| 10 | 切换表盘 | `dialCycle()` | 主页点按循环 | `dialStyle = (dialStyle+1)%DIAL_COUNT`，写 NVS 持久化 |
+
+其余 id（唤醒、灯光、颜色、内存、测试、待机）仍只显示胶囊，行为不变。
+
+### 关键设计点
+
+- **核约束**：core1 的识别回调依旧只 `xQueueSend`；业务函数在 core0 的 `voiceUiTick()` 里执行，与触摸/BLE 命令同核，绝不跨核写 `cruiseOn/dialStyle`。
+- **复用而非复制**：`CommandReceiver.h` 里 `#z,1` 原是一段内联代码，本次抽成公共 `cruiseStart()`（声明在 `FunctionDeclarations.h`），BLE 与语音走同一函数——App 发 `#z,1` 的行为完全不变。
+  - 注意：原逻辑先赋 `cruiseOn=true` 再进判断块，抽取时把赋值搬进了函数；否则语音在巡航关闭状态调用会空转。
+- **include 顺序**：`voice_ui.h`(23) 早于 `HomePage.h`(37) 和 `CommandReceiver.h`(64)，因此靠 `FunctionDeclarations.h`(12) 的前向声明解决可见性，不打乱主编译单元顺序。
+- **表盘在巡航中**：`dialStyleSet()` 只在首页待机时重绘，所以巡航中喊「切换表盘」会保存新样式，退出巡航后生效——这是既有行为，不是 bug。
+
+### 怎么测（两条路径，推荐先用串口）
+
+**路径 A：不喊话，直接注入（最快，排除识别灵敏度干扰）**
+```
+$VP,8      → 屏幕弹「开启巡航」胶囊 + 立刻进入巡航仪表
+$VP,10     → 弹「切换表盘」胶囊 + 表盘换成下一个（持久化）
+$VP,9      → 弹「关闭巡航」胶囊 + 退出巡航回待机页
+```
+注入命令现在会在回显末尾附 `+ REAL business applied`（仅 8/9/10）。
+
+**路径 B：真实语音（验证完整链路）**
+```
+你好小鑫 → 开启巡航
+你好小鑫 → 切换表盘
+你好小鑫 → 关闭巡航
+```
+每轮间隔 1~2 秒，让 6 秒命令窗口收尾。
+
+### 判据（`$VOICE` 新增 `act` 计数）
+
+```
+VOICE ui     cbEnq=.. cbDrop=.. uiDeq=.. draw=.. act=2 resultId=8 ageMs=..
+```
+
+- `act` 只在业务真正执行时 +1（仅 8/9/10 计入）。喊一次「开启巡航」后 `act` 应从 0 变 1。
+- 串口同步打印 `[VPACT] id=8 act=1 cruise=1 inNav=1 dial=..`——`cruise`/`inNav`/`dial` 是执行后的**真实业务状态**，可直接确认业务是否变了。
+- 若 `[CMD]` 有命中、`uiDeq` 涨了但 `act` 不涨 → 命令 id 不在 8/9/10（检查 `[CMD] id=`），或业务函数没被链接进来。
+- 若 `act` 涨了但屏幕没进巡航 → 问题在页面渲染/推屏，不在语音链路，按 T-122 的显示判据查。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `FunctionDeclarations.h` | 新增 `cruiseStart()` 声明 |
+| `CommandReceiver.h` | 抽出 `cruiseStart()`；`#z,1` 分支改为调用它（BLE 行为不变） |
+| `voice_ui.h` | 新增 `voiceApplyBusiness()` / `s_vp_act_cnt` / `voiceUiActionCount()`；`voiceUiTick()` 消费点调用；`[VPACT]` 日志 |
+| `SerialConsole.h` | `$VOICE ui` 行加 `act=N`；`$VP,n` 帮助与回显说明更新 |
+
+助手只改代码，未编译、未烧录、未提交；两端编译与安装由用户执行。

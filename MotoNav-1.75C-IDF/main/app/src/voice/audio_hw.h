@@ -26,6 +26,13 @@ esp_err_t audio_hw_selftest(int duration_ms);
  *  @param out_rms caller buffer of at least 4 doubles; channels beyond audio_hw_channels() are 0. */
 void audio_hw_last_rms(double *out_rms);
 
+/** @brief Set ES7210 input gain in dB at runtime (T-125). Clamped to 0..48 dB.
+ *  Returns ESP_OK on success. Change is RAM-only; reboot restores VP_ADC_GAIN_DB. */
+esp_err_t audio_hw_set_gain(float db);
+
+/** @brief Currently applied input gain in dB (default VP_ADC_GAIN_DB). */
+float audio_hw_get_gain(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -51,6 +51,14 @@ typedef struct {
 
 void sr_engine_get_status(vp_sr_status_t *out);
 
+/* T-125: 运行时灵敏度调节（调用底层 AFE/MN 的运行时 API，无需重编译）。
+ * 改动仅存在于 RAM，断电/重启后恢复 sdkconfig 默认值。
+ * 返回 ESP_OK=成功，其它=失败（引擎未就绪 / 底层拒绝）。 */
+int  sr_engine_set_wake_threshold(float threshold); /* 唤醒词阈值 0.40~0.9999，越小越灵敏 */
+int  sr_engine_set_cmd_threshold(int percent);      /* 命令阈值百分数 1~99，越小越灵敏 */
+void sr_engine_get_thresholds(float *wake_threshold, int *cmd_percent);
+                                                    /* wake_threshold<0 表示仍是模型默认 */
+
 #ifdef __cplusplus
 }
 #endif

@@ -58,6 +58,10 @@ struct MotoNavApp: App {
             if p.first == "LAYOUT", p.count == 2, let v = Int(p[1]) {
                 NaviBridge.shared.cruiseReply("LAYOUT", v); return
             }
+            // T-126 语音灵敏度回包：ACK/查询同为 "VP,wake,x,cmd,y,gain,z"
+            if p.first == "VP", p.count == 7 {
+                VoiceSettings.shared.reply(p); return
+            }
             // PLAN-068 自动关机档位回包：ACK "AUTOFF,n" 与查询回包同格式。
             if p.first == "AUTOFF", p.count == 2, let v = Int(p[1]) {
                 NaviBridge.shared.autoPowerReply(v); return

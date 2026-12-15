@@ -57,7 +57,7 @@ const vp_word_t g_vp_words[VP_WORD_COUNT] = {
     [VP_ID_CRUISE_ON] = {
         .id      = VP_ID_CRUISE_ON,
         .display = "开启巡航",
-        .pinyin  = "kai xun hang;kai shi xun hang;qi dong xun hang",
+        .pinyin  = "kai xun hang;kai shi xun hang;qi dong xun hang;da kai xun hang",
         .color   = 0x2DD4BF,       /* teal */
     },
     [VP_ID_CRUISE_OFF] = {

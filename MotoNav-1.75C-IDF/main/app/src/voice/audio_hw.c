@@ -40,6 +40,7 @@ static const char *TAG = "audio_hw";
 #define VP_I2S_DSIN         (GPIO_NUM_10)
 
 static esp_codec_dev_handle_t s_mic = NULL;
+static float s_gain_db = VP_ADC_GAIN_DB;   /* T-125: 当前增益，重启恢复 VP_ADC_GAIN_DB */
 static i2s_chan_handle_t s_rx_chan = NULL;
 static i2s_chan_handle_t s_tx_chan = NULL;
 static int s_channels = 2;
@@ -241,3 +242,23 @@ void audio_hw_last_rms(double *out_rms)
     if (out_rms == NULL) return;
     for (int ch = 0; ch < 4; ch++) out_rms[ch] = s_live_last_rms[ch];
 }
+
+/* T-125: 运行时改 ES7210 输入增益。底层是 I2C 写寄存器，可随时调用。
+ * 范围按 ES7210 PGA 常用区间钳到 0..48 dB；过大噪声也会放大，建议 24->30 逐级试。 */
+esp_err_t audio_hw_set_gain(float db)
+{
+    if (db < 0.0f)   db = 0.0f;
+    if (db > 48.0f)  db = 48.0f;
+    if (s_mic == NULL) return ESP_ERR_INVALID_STATE;
+    int rc = esp_codec_dev_set_in_gain(s_mic, db);
+    if (rc != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "esp_codec_dev_set_in_gain(%.1f) failed: %d", db, rc);
+        return ESP_FAIL;
+    }
+    float old = s_gain_db;
+    s_gain_db = db;
+    ESP_LOGI(TAG, "mic gain %.1f -> %.1f dB (higher=more sensitive)", old, db);
+    return ESP_OK;
+}
+
+float audio_hw_get_gain(void) { return s_gain_db; }

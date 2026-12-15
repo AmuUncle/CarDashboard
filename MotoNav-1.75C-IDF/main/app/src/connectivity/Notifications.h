@@ -61,6 +61,10 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)pendingBgAck.c_str(), pendingBgAck.length());
     txChar->notify(); pendingBgAck = "";
   }
+  if (pendingVoiceAck.length()) {
+    txChar->setValue((uint8_t *)pendingVoiceAck.c_str(), pendingVoiceAck.length());
+    txChar->notify(); pendingVoiceAck = "";
+  }
   if (pendingBuildingCapability) {
     txChar->setValue((uint8_t *)"CAP,BLD,1", 9); txChar->notify();
     txChar->setValue((uint8_t *)"CAP,CTL,1",9);txChar->notify();

@@ -1,7 +1,8 @@
 #pragma once
 // PLAN-077 / T-103 语音 UI 层 —— 主编译单元内实现（include 顺序：DeviceContext.h + CnText.h 之后）。
 // core1 语音回调只 xQueueSend；core0 loop 帧首非阻塞消费 + 顶部胶囊显示（3 秒自动消失）。
-// 命令不驱动业务：收到 id 只写显示状态，不碰 cruiseOn/dialStyle，不发 BLE。
+// T-127 起：三条命令（8 开启巡航 / 9 关闭巡航 / 10 切换表盘）在 core0 消费时驱动真实业务；
+// 其余 id 仍只显示胶囊。core1 回调依旧只入队，业务函数全部在 core0 的 voiceUiTick() 里调用。
 //
 // 依赖（由 MotoNav.ino 的 include 顺序保证）：
 //   - DeviceContext.h  → gfx / millis() / RGB565 / 画布
@@ -45,6 +46,27 @@ static inline void voiceUiProbe(uint32_t *enq, uint32_t *drop, uint32_t *deq,
     if (shownAt) *shownAt = voiceCmd.shownAt;
 }
 
+// T-127: 业务动作计数（仅 8/9/10 计入；供 $VOICE 验证"识别到了但业务没动"）。
+static volatile uint32_t s_vp_act_cnt = 0;
+static inline uint32_t voiceUiActionCount() { return s_vp_act_cnt; }
+
+// T-127: 把命令落到真实业务，全部在 core0（loop）执行——与触摸/BLE 命令同核，避免跨核写全局量。
+// cruiseStart/cruiseExit/dialCycle 的声明在 FunctionDeclarations.h（include 顺序早于本文件）。
+// cruiseOn/inNav/dialStyle/needFlush/log 宏来自 DeviceContext.h + Log.h（同样早于本文件）。
+static inline void voiceApplyBusiness(int id)
+{
+    switch (id) {
+        case VP_ID_CRUISE_ON:  cruiseStart(); break;   // 与 BLE #z,1 同一入口
+        case VP_ID_CRUISE_OFF: cruiseExit();  break;   // 与板端主动退出同一入口（完整清理 + 通知 App）
+        case VP_ID_DIAL_NEXT:  dialCycle();   break;   // 与主页点按循环同一入口（dialStyleSet 会持久化）
+        default: return;                              // 唤醒及其它命令只显示胶囊
+    }
+    s_vp_act_cnt++;
+    needFlush = true;
+    LOGI("[VPACT] id=%d act=%u cruise=%d inNav=%d dial=%d",
+         id, (unsigned)s_vp_act_cnt, (int)cruiseOn, (int)inNav, dialStyle);
+}
+
 // T-124: 调试注入——从串口直接把一个语音结果塞进队列，绕过识别链路，
 // 用来判断"屏幕不弹胶囊"是识别回调的问题还是显示链路的问题。0=唤醒词，8=开启巡航。
 static inline int voiceUiInject(int id)
@@ -66,6 +88,36 @@ extern "C" void voice_on_sr_event(const vp_sr_evt_t *ev, void *ctx)
     if (id < 0 || id >= VP_WORD_COUNT) { s_vp_cb_drop++; return; }
     if (xQueueSend(s_voiceCmdQ, &id, 0) == pdTRUE) s_vp_cb_enq++;
     else s_vp_cb_drop++;   // 队列满则丢弃最新
+}
+
+// T-126: 语音灵敏度 NVS 持久化（与工程其它设置共用 "motonav" 命名空间）。
+// 键：vpwake(float, 0=未设过=模型默认), vpcmd(int, 0=未设过=用编译默认), vpgain(float, 0=未设过=用24dB)。
+// 依赖 DeviceContext.h 已 include <Preferences.h> 且在本文件之前；pendingVoiceAck 亦在其内定义。
+inline void voiceSettingsRestore()
+{
+    float wake = 0.0f; int cmd = 0; float gain = 0.0f;
+    Preferences pr;
+    if (pr.begin("motonav", true)) {          // readonly
+        wake = pr.getFloat("vpwake", 0.0f);
+        cmd  = pr.getInt   ("vpcmd",  0);
+        gain = pr.getFloat ("vpgain", 0.0f);
+        pr.end();
+    }
+    if (wake > 0.0f) sr_engine_set_wake_threshold(wake);
+    if (cmd  > 0)    sr_engine_set_cmd_threshold(cmd);
+    if (gain > 0.0f) audio_hw_set_gain(gain);
+    LOGI("voice settings restore: wake=%.4f cmd=%d gain=%.1f",
+         wake, cmd, gain);
+}
+
+// 把当前生效值构造为 BLE ACK：VP,wake,x,cmd,y,gain,z（x=0 表示模型默认）。
+inline void voiceSettingsAck()
+{
+    float wake = 0.0f; int cmd = 0;
+    sr_engine_get_thresholds(&wake, &cmd);
+    pendingVoiceAck = String("VP,wake,") + String(wake, 4) +
+                      ",cmd," + String(cmd) +
+                      ",gain," + String(audio_hw_get_gain(), 1);
 }
 
 // setup 末尾：建队列 + 启动语音引擎（回调绑定 core1 → 队列）。
@@ -90,7 +142,10 @@ inline void voiceUiInit()
     LOGI("voice UI: sr_engine_init begin");
     esp_err_t e = sr_engine_init(voice_on_sr_event, nullptr);
     if (e != ESP_OK) LOGE("sr_engine_init failed: %d", (int)e);
-    else LOGI("voice UI ready: wake=%s, %d words", g_vp_words[VP_ID_WAKE].display, VP_WORD_COUNT);
+    else {
+        voiceSettingsRestore();   // T-126: 引擎就绪后恢复 iOS App 保存的灵敏度
+        LOGI("voice UI ready: wake=%s, %d words", g_vp_words[VP_ID_WAKE].display, VP_WORD_COUNT);
+    }
 }
 
 // loop 帧首（core0）：非阻塞消费队列 + 3 秒到期清显。
@@ -103,6 +158,7 @@ inline void voiceUiTick()
         voiceCmd.shownAt  = millis();
         s_vp_ui_deq++;                    // T-124
         needFlush = true;                 // 让静止页面也推一帧，把胶囊画出来
+        voiceApplyBusiness(id);           // T-127: core0 驱动真实业务（仅 8/9/10）
     }
     if (voiceCmd.resultId >= 0 && (uint32_t)(millis() - voiceCmd.shownAt) >= VOICE_UI_CAPSULE_MS) {
         voiceCmd.resultId = -1;

@@ -140,7 +140,11 @@ void serialConsolePrintHelp() {
   consoleOut("$MEM     heap detail: free/largest/minEver + per-bin + DMA/IRAM/RTC");
   consoleOut("$MEMDUMP internal heap block-by-block (UART0 console only)");
   consoleOut("$VOICE   voice service health: engine/tasks/mic/wake/cmd (run twice 5s apart)");
-  consoleOut("$VP,n     inject voice id into UI queue (0=wake, 8=cruise on); test capsule w/o mic");
+  consoleOut("$VP,n     inject voice id (0=wake; 8/9/10=cruise ON/OFF/dial NEXT, drive real business)");
+  consoleOut("$VPSET    show current voice sensitivity (wake/cmd threshold, mic gain)");
+  consoleOut("$VPSET,wake,0.55  wake threshold 0.40..0.9999 (lower=more sensitive)");
+  consoleOut("$VPSET,cmd,20     cmd threshold 1..99 percent (lower=more sensitive)");
+  consoleOut("$VPSET,gain,30    mic gain 0..48 dB (higher=more sensitive; RAM only)");
   consoleOut("$SPEEP,10,150  ramp speed 0->150 km/h in 10s (also $SPEED)");
   consoleOut("$SPEEP,STOP    stop simulation and restore live speed");
   consoleOut("$HELP    this list");
@@ -282,9 +286,9 @@ void serialConsoleExec(const char *cmd) {
         int rid = -2;
         voiceUiProbe(&enq, &drop, &deq, &draw, &rid, &shownAt);
         const uint32_t ageMs = (rid >= 0 && shownAt) ? (millis() - shownAt) : 0;
-        consoleOutf("VOICE ui     cbEnq=%u cbDrop=%u uiDeq=%u draw=%u resultId=%d ageMs=%lu",
+        consoleOutf("VOICE ui     cbEnq=%u cbDrop=%u uiDeq=%u draw=%u act=%u resultId=%d ageMs=%lu",
                     (unsigned)enq, (unsigned)drop, (unsigned)deq, (unsigned)draw,
-                    rid, (unsigned long)ageMs);
+                    (unsigned)voiceUiActionCount(), rid, (unsigned long)ageMs);
         if (st.wake_cnt + st.cmd_cnt > 0 && enq == 0) {
             consoleOut("VOICE => UI BREAK at callback: events fired but none enqueued");
         } else if (enq > 0 && deq == 0) {
@@ -365,13 +369,59 @@ void serialConsoleExec(const char *cmd) {
   }
   if (!strncmp(cmd, "$VP,", 4)) {
     // T-124: 手动注入语音事件到 UI 队列，绕过麦克风/识别，直接验证胶囊显示链路。
+    // T-127: 8/9/10 现在会真正驱动业务（开/关巡航、切表盘），不再只是弹胶囊。
     char *end = nullptr;
     const long id = strtol(cmd + 4, &end, 10);
     if (end == cmd + 4 || *end != '\0' || id < 0 || id >= VP_WORD_COUNT) {
-      consoleOutf("ERR: use $VP,0..%d (0=wake, 8=cruise on)", VP_WORD_COUNT - 1);
+      consoleOutf("ERR: use $VP,0..%d (8=cruise ON, 9=OFF, 10=dial NEXT)", VP_WORD_COUNT - 1);
     } else {
       int rc = voiceUiInject((int)id);
-      consoleOutf("VP inject id=%ld rc=%d; watch top capsule for 3s", id, rc);
+      consoleOutf("VP inject id=%ld rc=%d; capsule 3s%s", id, rc,
+                  (id == 8 || id == 9 || id == 10) ? " + REAL business applied" : "");
+    }
+    return;
+  }
+  if (!strcmp(cmd, "$VPSET") || !strncmp(cmd, "$VPSET,", 7)) {
+    // T-125: 运行时灵敏度调节。三个参数底层都是运行时 API，改动只写 RAM，重启恢复默认。
+    float wake_th = 0.0f;
+    int   cmd_pct = 0;
+    sr_engine_get_thresholds(&wake_th, &cmd_pct);
+    if (!strcmp(cmd, "$VPSET")) {
+      consoleOutf("VPSET wake=%s cmd=%d%% micGain=%.1fdB (RAM only, reboot restores defaults)",
+                  wake_th > 0.0f ? "custom" : "model-default", cmd_pct,
+                  (double)audio_hw_get_gain());
+      return;
+    }
+    const char *arg = cmd + 7;  // 跳过 "$VPSET,"
+    if (!strncmp(arg, "wake,", 5)) {
+      char *end = nullptr;
+      float v = strtof(arg + 5, &end);
+      if (end == arg + 5 || *end != '\0') {
+        consoleOut("ERR: use $VPSET,wake,0.40..0.9999");
+      } else {
+        int rc = sr_engine_set_wake_threshold(v);
+        consoleOutf("VPSET wake %.4f rc=%d", (double)v, rc);
+      }
+    } else if (!strncmp(arg, "cmd,", 4)) {
+      char *end = nullptr;
+      long v = strtol(arg + 4, &end, 10);
+      if (end == arg + 4 || *end != '\0') {
+        consoleOut("ERR: use $VPSET,cmd,1..99");
+      } else {
+        int rc = sr_engine_set_cmd_threshold((int)v);
+        consoleOutf("VPSET cmd %ld%% rc=%d", v, rc);
+      }
+    } else if (!strncmp(arg, "gain,", 5)) {
+      char *end = nullptr;
+      float v = strtof(arg + 5, &end);
+      if (end == arg + 5 || *end != '\0') {
+        consoleOut("ERR: use $VPSET,gain,0..48");
+      } else {
+        int rc = (int)audio_hw_set_gain(v);
+        consoleOutf("VPSET gain %.1fdB rc=%d", (double)v, rc);
+      }
+    } else {
+      consoleOut("ERR: use $VPSET[,wake,x][,cmd,x][,gain,x]");
     }
     return;
   }
