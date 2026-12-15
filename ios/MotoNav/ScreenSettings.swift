@@ -30,7 +30,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
     var icon: String {
         switch self {
         case .display: return "map"
-        case .keysPower: return "button.top.right.press"
+        case .keysPower: return "switch.2"  // iOS 14+；原 button.top.right.press 需 iOS 17，部署目标 15.0 下不渲染
         case .boot: return "power"
         case .music: return "music.note"
         case .gauge: return "speedometer"
