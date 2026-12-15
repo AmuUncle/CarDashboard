@@ -34,3 +34,24 @@ void resourceLogAllocFailure(const char *name, size_t bytes, uint32_t caps) {
        (unsigned)heap_caps_get_free_size(mask),
        (unsigned)heap_caps_get_largest_free_block(mask), resourceLatestStage);
 }
+
+// T-120 内部 RAM 归属排查：把 internal 按 cap 维度拆开打印，定位「谁吃光了内部 RAM」。
+// ESP_LOGI 在 app 阶段被吞，这里走 Serial.printf（项目自己的 LOG，monitor 可见）。
+// 关键维度：
+//   int8  = INTERNAL|8BIT  普通内部 RAM（malloc 默认从这里，BLE/任务栈/队列的归属）
+//   intDMA= INTERNAL|DMA   能做 DMA 的内部 RAM（I2S/SPI 描述符合并计入 int8）
+//   int32 = INTERNAL|32BIT IRAM+DRAM 全体（含指令 RAM；与 int8 差值是纯 IRAM）
+//   rtc   = RTCRAM         深度睡眠保留内存
+// minEver 是开机以来最低水位；largest 是一次性能分配的最大连续块。
+void resourceMemProbe(const char *tag) {
+  Serial.printf("[MEMPROBE] %-22s int8=%u/%u largest=%u min=%u | intDMA=%u largest=%u | int32=%u | rtc=%u\n",
+       tag,
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_32BIT),
+       (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM));
+}

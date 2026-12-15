@@ -635,3 +635,158 @@ idf.py -C ... -p COM3 -b 115200 flash monitor
 6. `[SRINIT]`/`[ASSERT]` 诊断仍在，本次验证通过后统一清理。
 
 **备选方案（若关 XIP 后语音/绘制性能不达标）**：只关 `SPIRAM_RODATA`（还 2.5MB）保留 `FETCH_INSTRUCTIONS`（指令仍在 PSRAM 执行），heap 约 7MB，兼顾性能；再不行则把字库/巡航背景从 `.rodata` 挪到独立分区 mmap（改动大，最后手段）。
+
+---
+
+### 28.10 T-120 广播失败诊断 + 内部 RAM 排查手段（当前固件：日志加打点，待用户编译抓日志）
+
+**背景**：T-118 固件日志出现 `[BLEE] adv set fields rc=519 (EMSGSIZE=too many bytes)`，手机搜不到设备。这句 `(EMSGSIZE=too many bytes)` 是**写死的错误文案**，与实际 rc 无关，是误导。
+
+**根因定位（读 IDF v5.5.6 源码坐实）**：
+- `ble_gap_adv_set_fields()`（`nimble/host/src/ble_gap.c:5576`）两条返回路径：
+  1. `ble_hs_adv_set_fields()` host 侧字段编码超 31B → `BLE_HS_EMSGSIZE=4`；
+  2. `ble_gap_adv_set_data()` 下发 HCI `LE Set Advertising Data` → controller 拒绝，经 `BLE_HS_HCI_ERR(x)=0x200+x` 包装。
+- rc=519=`0x207`=`0x200+0x07` → **HCI 0x07 = BLE_ERR_MEM_CAPACITY**（controller RAM/ACL 缓冲不足），与包长完全无关。字段实测仅 25B（flags 3 + appearance 4 + 128bit UUID 18），远没超 31，不可能走路径 1。
+- 关键：旧代码在 set_fields 失败后直接 `return`，跳过扫描应答和 `ble_gap_adv_start()` → 设备彻底不广播。这是手机搜不到的直接原因。
+
+**已落地的改动（5 个文件，均未提交，等用户验收）**：
+
+1. `main/compat/ble_nimble_core.cpp`（独立 TU）
+   - 新增 `ble_hs_err_name(rc)`：按 NimBLE 错误码解码，明确区分 `EMSGSIZE(4,host)` 与 `HCI0x07 MEM_CAPACITY(controller RAM不足)`。
+   - 新增 `ble_mem_probe(tag)`：`esp_rom_printf` + `Serial.printf` 双出，打印 internal/free/largest/min/DMA/int32/RTC/PSRAM 水位（192→320 字节缓冲避免截断）。
+   - `adv_log_rc()` 改用新解码器 + ROM 直写，失败必刷出。
+   - `start_advertising()` 在 enter / L1.pre / L1.post / start.pre / start.post 五处打内部 RAM 水位。
+   - 广播字段已有三级降级（完整→去 128bit UUID→只留 flags），本次保留不动，确保即使 controller 拒绝也继续走 `ble_gap_adv_start()`。
+
+2. `main/app/src/diagnostics/ResourceDiagnostics.h` + `FunctionDeclarations.h`
+   - 新增 `resourceMemProbe(tag)`：按 int8/intDMA/int32/RTC 维度拆开打印内部 RAM，`Serial.printf` 直出（monitor 可见）。
+
+3. `main/app/MotoNav.ino`：setup 五个节点插入 `resourceMemProbe` 时间线——`setup.baseline` → `after.voiceUiInit` → `after.displayInit` → `after.bleInit` → `before.advStart`，一次开机看清内部 RAM 被哪一步吃掉。
+
+4. `main/app/src/core/SerialConsole.h`
+   - `$MEM` 补 intDMA/int32/RTC 三行细分（走 consoleOutf，USJ 可见）。
+   - 新增 `$MEMDUMP`：逐块打印内部 RAM（heap_caps_dump，仅 UART0 console 可见）。
+
+**复现实验的根因假设**：BLE controller 的 HCI/ACL 缓冲需要内部 RAM（DMA-capable），而 `$MEM` 实测 `int free=1999 largest=1920`——内部 RAM 见底。`BLE controller` 在 `nimble_port_init()` 时静态预留，若此时内部 RAM 已被语音/IPC 栈/mbuf 挤占，controller 拿不到 ACL 缓冲 → HCI 0x07。本次打点就是要在 `after.bleInit` 和 `adv.L1.pre/post` 坐实这一水位。
+
+**给用户的编译/抓日志步骤（无需 fullclean，普通 build 即可——本次未动配置/分区/链接布局）：**
+```
+idf.py -C ... -p COM3 -b 115200 flash monitor
+```
+烧录后抓三段：
+1. 开机时间线：过滤 `[MEMPROBE]`——看 baseline → voice → display → bleInit → advStart 每一步 internal free/largest 掉多少。
+2. 广播诊断：过滤 `[BLEMEM]` 和 `adv set fields`——L1.pre/post 水位是否变化、`rc=` 解码是不是 `HCI0x07 MEM_CAPACITY`、三级降级 L2/L3 是否成功、`ADVERTISING STARTED` 是否出现。
+3. 串口手输 `$MEM` 看细分维度、`$MEMDUMP` 看逐块（需 UART0 monitor）。
+
+**判读要点**：
+- 若 `adv.L1.pre` 的 intDMA free 几百字节、largest 更小 → 坐实 controller 缓冲不足；下一步方向是把 BLE mbuf 池 / NimBLE host 从 PSRAM 挪走一部分给 controller，或降低 `CONFIG_BT_NIMBLE_TRANSPORT_ACL_*` 缓冲数。
+- 若三级降级后 `ADVERTISING STARTED` 出现 → 说明广播起来只是 UUID 触发 controller 拒绝，可长期用降级方案（但 NUS UUID 不在广播包里，App 靠扫描应答识别，需验证 iOS）。
+- 临时诊断代码（`[BLEMEM]`/`[MEMPROBE]`/`[SRINIT]`）在排障收尾后统一清理。
+
+---
+
+### 28.11 T-121 抓日志结果 + 两处根因修复（当前固件，待用户编译验收）
+
+**用户抓日志的两大发现（坐实 T-120 假设 + 暴露新崩溃）：**
+
+1. **内部 RAM 时间线（过滤 [MEMPROBE]）**：
+```
+setup.baseline      int8=133875/218027 intDMA=126143
+after.voiceUiInit   int8=72599         intDMA=64867    （语音 −61KB）
+after.displayInit   int8=45723         intDMA=37991    （显示 −27KB）
+after.bleInit       int8=2319          intDMA=91       （BLE −43KB！最大块仅 24B）
+before.advStart     int8=2163          intDMA=15       largest=0
+```
+BLE 初始化一步吃掉 43KB internal（其中 DMA 从 37991→91），坐实 **controller 缓冲在 internal DMA 见底时无法分配**。三级降级 L1/L2/L3 全部 rc=519、adv rsp 也 519 —— 连只留 flags 都失败，证明与包长无关，纯粹是 controller 侧 `HCI 0x07 MEM_CAPACITY`。`ble_gap_adv_start()` 仍返回成功（空默认数据广播），所以手机能扫到机器但**广播包无 NUS UUID/设备名 → App 按 UUID 过滤扫不到 → 连不上**。
+
+2. **断连后崩溃（backtrace 坐实）**：
+```
+ServerCB::onDisconnect (Bluetooth.h:138)
+ → BLEDevice::startAdvertising → start_advertising → ble_gap_adv_set_fields
+ → ble_gap_adv_set_data → ble_hs_hci_cmd_tx → ble_hs_hci_lock
+ → npl_freertos_mutex_pend → xQueueTakeMutexRecursive → vPortEnterCritical
+ → spinlock_acquire ASSERTrace lock->count==0
+```
+调用链在 **NimBLE host 任务处理 DISCONNECT HCI 事件的回调栈**内，host 已持 HCI 锁，再同步发广播命令 → 锁重入崩溃。iPhone 断连 reason=0x213=HCI 0x13 远端主动终止（配对未走完，全程无 PASSKEY_ACTION/ENC_CHANGE/PARING_COMPLETE 事件；三个 unhandled 事件 38/34/18 是 LINK_ESTAB/DATA_LEN/PHY_UPDATE，与配对无关）。
+
+**修复（T-121，5 个文件，均未提交）：**
+
+1. **`MotoNav.ino`：BLE 初始化前置**。`BLEDevice::init(bleName)` 从 setup 中段（GATT 注册前）提到 `Wire.begin()` 之后、语音/显示/BLE 大客户之前。controller 在 baseline 的 126KB intDMA 里拿满 ~37KB ACL/RX/HCI 缓冲；之后广播数据只是**写已分配缓冲**，不再需要新的大块，即使 intDMA 后来见底也不影响。依赖核对：init 只用 NVS+Serial，`on_sync` 由 host task 异步跑且 `s_adv_requested` 初值 false 不会抢跑广播，GATT 服务表在 init 内注册、业务 createServer 仍在原位。
+
+2. **`ble_nimble_core.cpp` + `BLEDevice.h`：断连重广播异步化**。新增 `s_adv_restart_co`（`ble_npl_callout`）绑定 `nimble_port_get_dflt_eventq()`，回调 `adv_restart_cb` 在 host 事件循环里执行（不持 HCI 锁）再调 `start_advertising()`。三处原同步调用点改为 `adv_restart_schedule()`：`gap_event` CONNECT 失败分支、`gap_event` DISCONNECT 分支、`BLEDevice::startAdvertisingAsync()`。
+
+3. **`Bluetooth.h:138`**：`ServerCB::onDisconnect` 的 `BLEDevice::startAdvertising()` 改为 `BLEDevice::startAdvertisingAsync()`（保留 `powerOffPending` 判断）。
+
+**原理依据**：对齐 IDF 官方 `examples/bluetooth/nimble/blecsc` 的 `ble_npl_callout_init(..., nimble_port_get_dflt_eventq(), ...)` 模式——回调在 `nimble_port_run()` 事件循环里跑，不在 HCI 事件回调栈内，无 HCI 锁。
+
+**静态自检**：括号平衡（core 151/151、MotoNav 70/70）；callout/eventq 符号链 `nimble_port.h→nimble_npl.h→nimble_npl_os.h` 已确认；`nimble_port_get_dflt_eventq` 声明在 nimble_port.h:73；`startAdvertisingAsync` 声明与实现各一处；BLESecurity 配对 setter 写 `ble_hs_cfg`，与前置 init 不冲突。
+
+**用户编译/抓日志（无需 fullclean）：**
+```
+idf.py -C ... -p COM3 -b 115200 flash monitor
+```
+验收点：
+1. `[MEMPROBE]` 顺序应变为 baseline → **after.bleInit（此时 intDMA 应充足，非 91B）** → after.voiceUiInit → after.displayInit → before.advStart。
+2. `adv set fields L1(full) FAIL` 应消失（或 L1 成功），广播包含 NUS UUID+设备名；`ADVERTISING STARTED` 后 iPhone 应能在 App 里发现设备。
+3. 断连后不再有 `[ASSERT] spinlock.h:142`，改为出现 `adv restart callout fired (host event loop, no HCI lock)` + `ADVERTISING STARTED`。
+4. 配对：若仍无 PASSKEY_ACTION，进入 28.11 后续——处理 iOS 忽略 Slave Security Request（此固件 DisplayOnly+MITM+SC，App 侧可能需主动发起 pairing）。
+5. 语音仍 `stage=7 done`、主页滑动/缩略图正常（前置 BLE 不应影响 T-117/T-118）。
+
+---
+
+## 廿十二、T-122：BLE 修好后显示卡顿拖影 —— 内部 RAM 三家争抢的第二波连锁（12-15）
+
+**用户烧录 T-121 后日志判读（三项同时出现）：**
+- ✅ 广播修好：`after.bleInit intDMA=86363`（旧 91B），`adv fields ok` + `adv scan-rsp set name='HYC-2E4A'` + `ADVERTISING STARTED`，App 能发现设备。
+- ✅ 崩溃修好：断连走 `adv restart callout fired (host event loop, no HCI lock)`，无 `spinlock.h:142` 断言。
+- ❌ 显示退化（用户主诉"时间跳、严重拖影、非常卡顿"）：
+  ```
+  [E] ALLOC fail resource=display-dma bytes=8192 arena=internal free=19763 largest=7680 stage=boot
+  [W] DISPLAY fast DMA unavailable; using panel fallback
+  ```
+  `fastBuf` 要 2×8192 字节连续 internal DMA，此时最大连续块只有 7680（差 512B）→ `fastFlushInit()` 失败 → `flushTask` 退回 `panel->draw16bitRGBBitmap()` 逐行同步绘制 → 卡顿拖影。
+
+**内存时间线（BLE 前置后，抓日志坐实）：**
+
+| 阶段 | int8 free | intDMA | largest | 事件 |
+|---|---|---|---|---|
+| setup.baseline | 133875 | 126143 | 57344 | — |
+| after.bleInit | 94095 | 86363 | 47104 | BLE controller 吃 ~40KB internal DMA |
+| after.voiceUiInit | 33839 | 26107 | 17408 | 语音吃 ~60KB，**瞬时 min=12**（几近见底） |
+| gfx/iconBuf 后 | 19763 | — | **7680** | 又吃 14KB 并碎片化 |
+| display-dma 分配 | — | — | 7680 < 8192 | **失败 → panel fallback** |
+
+**根因**：internal RAM 三家（BLE ~40KB + 语音 ~60KB + 显示 16KB DMA）抢约 131KB 可用量。分配顺序决定谁拿到连续块——BLE 后置则广播失败（T-121），BLE 前置则显示 DMA 失败（本次）。是同一总量矛盾的两面，非独立 bug。
+
+**修复（用户选"两者都做 + 语音内存一起优化"，4 文件，未提交）：**
+1. **FAST_PIX 4096→2048**（`DisplayPipeline.h`）：fastBuf 每块 8KB→4KB、两块 16KB→8KB，largest=7680 足够。
+2. **displayFastBufReserve() 前置**：把 fastBuf 的 heap 分配从 `fastFlushInit()`（gfx->begin 之后）拆出，新增独立函数幂等预留，在 `MotoNav.ino` setup 最前面 baseline 打点后立刻调用——此时 internal DMA 最充裕（largest=57344），2×4KB 拿到并锁定，之后谁都挤不走。`fastFlushInit()` 只做 SPI 设备注册 + 兜底检测。声明进 `FunctionDeclarations.h`。
+3. **隐藏溢出修复**：`fastPush()` 的 shifted / 90°/270° 路径块大小原本是 `LCD_WIDTH*8`=3728 像素 > 新 fastBuf 容量 2048，会写爆缓冲。新增 `FAST_ROW_BLOCK (LCD_WIDTH*4)`=1864 像素（整行对齐且 <2048），两处引用同步替换。rotFree / 0° / 180° 路径仍用 FAST_PIX=2048，均 ≤ 容量。
+4. **语音任务栈挪 PSRAM**（`sr_engine.c`）：feed(4KB)+fetch(6KB) 常驻任务栈改 `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`，省 10KB internal 峰值；二者从不删除，无需 `vTaskDeleteWithCaps` 配对；心跳任务（临时、1.5KB、普通删除）保持不动。`idf_additions.h` 由 `FreeRTOS.h` 隐式包含，WithCaps 声明可见。
+
+**静态自检**：括号平衡（4 文件）；`displayFastBufReserve` 声明/定义/2 处调用一致；`LCD_WIDTH*8` 无残留（仅注释）；WithCaps 8 参数签名核对；`FreeRTOS.h` 隐式包含链确认；全部 API 在 IDF 5.5.6 存在。
+
+**待验证的独立问题**：`pairing_complete smp_status=8`（配对失败）+ `enc_change status=1288`，但 App 已能订阅 CCCD / 读特征、连接保持。此固件 DisplayOnly+MITM+SC，日志无 PASSKEY_ACTION——疑似 iOS 忽略设备发起的 Slave Security Request，需 App 侧主动发起 pairing。与卡顿无关，后续单独处理。
+
+**用户编译/抓日志（无需 fullclean，未动配置/分区）：**
+```
+idf.py -C ... -p COM3 -b 115200 flash monitor
+```
+验收点：
+1. `[MEMPROBE]` 顺序：baseline → **after.dmaReserve（intDMA 应掉 ~8KB）** → after.bleInit → after.voiceUiInit → after.displayInit。**不应再有** `ALLOC fail resource=display-dma`。
+2. 显示：`$MEM` 的 `display=async-double`、`$MEMDUMP` 无 display-dma 失败；时间走动连续、无拖影。
+3. 旋转/防烧屏：手动转 90°/270°、任意角度，或开启 antiBurn 偏移，确认花屏/撕裂/重启（验证 FAST_ROW_BLOCK 溢出修复）。
+4. 语音：`stage=7 done`，唤醒「你好小鑫」+ 命令仍灵（验证 PSRAM 栈不影响实时采集）。
+5. 广播/断连保持 T-121 成果：ADVERTISING STARTED、断连 callout fired 无 ASSERT。
+
+### 廿十二·验收结果（12-15 用户烧录，静态判据全通过）
+- **编译**：通过（前向声明已补，无 not declared）。
+- **内存时间线**（int8 free / intDMA free / intDMA largest）：baseline 133875/126143/57344 → `after.dmaReserve` 125675/117943/57344（预留吃 8KB，intDMA −8200）→ `after.bleInit` 85883/78151/47104（BLE 吃 ~40KB）→ `after.voiceUiInit` 35911/28179/20480 → `after.displayInit` 25411/17679/**16384** → `before.advStart` 17287/9555/8704。
+- **显示 DMA 达标**：全程**无** `ALLOC fail resource=display-dma`、**无** `DISPLAY fast DMA unavailable; using panel fallback`；after.displayInit intDMA largest=16384（旧失败时 7680 < 8192）；`$MEM display=async-double`、intDMA largest=8704 > 新 fastBuf 4KB。T-122 核心目标达成。
+- **语音**：`stage=6.0/6.1 xTaskCreatePinnedToCoreWithCaps(feed/fetch) rc=1` 生效；`after tasks create psram=5005204`（旧 5015496，多占 ~10KB PSRAM = 两栈挪走）；`stage=7 done`。注：`min=12` 仍在（boot 早期瞬时见底），稳态 largest=8704，未造成分配失败，留作长期观察。
+- **BLE**：`adv fields ok` + `ADVERTISING STARTED name='HYC-2E4A'`，无 rc=519。
+- **配对意外成功**（本轮新现象）：`pairing_complete smp_status=0 (0=ok)`、`enc_change status=0 enc=1 auth=1 bonded=1`、`onAuthenticationComplete status=0`；App 持续 notify/读特征、校时 `CLOCK sync 13:17` 正常。注意本轮 peer `04:BC:6D:B1:CD:18 type=0` 与之前失败 iOS 的 `type=1` 不同、且 `stored bonds=1`，不能据此断言 iOS `smp_status=8` 已解决，仅记录本轮链路通过。
+- **新问题（噪音，不影响功能）**：App 持续推送期间 `gap event type=13 (unhandled)`（NOTIFY_TX 完成事件）刷屏达数十行，`notify OK` 同理。二者是 host 任务里的 info 级打点，后续可做静默过滤降低日志噪音与 host 任务开销。
+- **待用户肉眼确认**（日志无法判定）：走时连续无拖影、90°/270°/任意角度旋转不花屏、表盘缩略图真实、主页滑动正常。
+- `$STAT` 判读（`STAT heap=16979/218027 psram=3388640/8388608 uptime=141213 flushFrames=7 flushAvgMs=24 psramLargest=3276800`）：①internal 16979（旧固件 1999，健康）；②`flushFrames=7` **不是累计帧数**——`flushCnt` 被 `updateStats()` 每 2 秒清零（MapFrame.h:171），这是最近 2 秒窗口的刷屏次数，静止画面按需刷（非固定 60fps），7 帧不构成卡顿证据；③`flushAvgMs=24` 是单次刷屏耗时（fastPush 路径），合理；④psramLargest=3276800 连续块充裕。
+- 结论：**T-122 静态判据 GO**，待主观体验确认后即可按用户决策评估是否做 BLE 精简（本轮不动 HID/AMS/ANCS）。

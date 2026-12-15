@@ -48,6 +48,9 @@ public:
     static bool registerGapHandler(BLECustomGapHandler handler);
     static BLEAdvertising *getAdvertising();
     static void startAdvertising();
+    // T-121：从 BLE 回调栈（如 onDisconnect）安全请求重启广播——只投递到 host eventq，
+    // 不在持 HCI 锁的上下文发命令。与 startAdvertising() 的区别是异步、可重入。
+    static void startAdvertisingAsync();
     static void stopAdvertising();
 };
 

@@ -100,7 +100,31 @@ void setup() {
   Serial.setTxTimeoutMs(0);   // 没打开串口监视器时打印不等待（v1.2 的修复）
   LOGI("Reset reason=%d, sleep wake=%d", (int)esp_reset_reason(),
                 (int)esp_sleep_get_wakeup_cause());
+  resourceMemProbe("setup.baseline");                      // T-120 内部 RAM 时间线起点
+
+  // T-122：快速刷屏 DMA 缓冲（2×4KB）提前到内存最充裕处预留。
+  // 根因：BLE(40KB)+语音(60KB)+显示(8KB) 三家抢 131KB internal；旧顺序在 initDoubleBuffer
+  // （语音/BLE/gfx 之后）才分配 fastBuf，此时 largest=7680<8192 → 失败 → panel 同步绘制卡顿拖影。
+  // 这里 baseline 时 largest=57344，2×4KB 轻松拿到并锁定，之后谁都挤不走。
+  // 只做 heap 分配，不依赖 SPI2/panel（那些要 gfx->begin 之后才有），故可安全前置。
+  displayFastBufReserve();
+  resourceMemProbe("after.dmaReserve");                    // T-122 DMA 缓冲预留后水位
+
   Wire.begin(IIC_SDA, IIC_SCL);
+
+  // T-121：BLE 初始化前置到所有内存大客户之前。
+  // 根因（12-15 抓日志坐实）：BLE controller 的 ACL/RX/HCI 缓冲必须从 internal DMA 分配，
+  // 且只在 nimble_port_init() 时一次性拿满。旧顺序「语音→显示→BLE」使 BLE 初始化时
+  // intDMA 仅剩 37991B/最大块 0 → controller 拿不到完整缓冲 → 所有广播字段下发
+  // HCI 0x07 MEM_CAPACITY(rc=519) → 广播包无 NUS UUID/设备名 → App 扫不到设备。
+  // 前置后 BLE 在 baseline 的 126KB intDMA 里拿满 ~37KB，后续广播写的是已分配缓冲，
+  // 即使 intDMA 后来见底也不再影响广播数据下发（写内存 ≠ 重新分配）。
+  // 依赖核对：init 只用 NVS(nvs_flash_init 内部自调)+Serial，不碰 Wire/显示/语音；
+  // on_sync 由 host task 异步跑、s_adv_requested 初值 false 故不会抢跑广播；
+  // GATT 服务(ble_gatts_add_svcs)在 init 内完成，业务 createServer 仍在原位。
+  BLEDevice::init(bleName);
+  resourceMemProbe("after.bleInit");                       // T-120/T-121 BLE controller 分配后水位
+
   pinMode(0,INPUT_PULLUP);
   deviceControls.bootBegin(digitalRead(0)==LOW,millis());
   touchInit();                                         // v5.2 触摸屏
@@ -113,6 +137,7 @@ void setup() {
   // VoiceProbe 没有这些显示缓冲，PSRAM 余量大得多，所以同一份库/模型不挂。
   // 这里只依赖已经初始化的 Wire（ES7210 走 I2C0）和 Serial，故可安全前置。
   voiceUiInit();
+  resourceMemProbe("after.voiceUiInit");                   // T-120 语音 mn7_cn 常驻后的内部 RAM
 
   // v2.3 读取保存的屏幕数据线速度（默认 40MHz，和官方示例一样）
   {
@@ -194,6 +219,7 @@ void setup() {
   gfx->flush();
   initRotSpan();                                                    // v6.4 任意角度用
   initDoubleBuffer();                                               // v2.2 双缓冲 + 核心 0 刷屏
+  resourceMemProbe("after.displayInit");                   // T-120 显示缓冲/iconBuf/imgs 之后
   resourceMarkStage(RESOURCE_STAGE_READY, "ready");
 
   helperInit();                                                     // v5.7 另一个核心帮忙画底图
@@ -202,7 +228,7 @@ void setup() {
 
   // BLE 先于开机画面启动：蓝牙栈在独立任务里运行，开机动画期间手机就能连接、
   // 配对并发送校时等命令（开机循环里的 pumpRx 消化命令队列），不再串行等待。
-  BLEDevice::init(bleName);                    // v7.0 名字带地址后 4 位；名字放不进广播包时库会自动放到扫描应答里
+  // T-121：BLEDevice::init() 已前置到 setup 开头（见上），此处只做服务注册与广播启动。
   BLEDevice::setMTU(517);     // 允许手机协商大数据包，用来传文字图片
 #if defined(CONFIG_NIMBLE_ENABLED)
   // v4.5 允许蓝牙 2M 模式（速度翻倍，手机请求时直接同意）和最长空中数据包（251 字节）
@@ -240,6 +266,7 @@ void setup() {
   adv->addServiceUUID(BLEUUID((uint16_t)0x1812));
   adv->setAppearance(GENERIC_HID);
   adv->setScanResponse(true);
+  resourceMemProbe("before.advStart");                     // T-120 广播启动前（GATT/MTU/配对全建好）
   BLEDevice::startAdvertising();
 
   if (animateBoot) {

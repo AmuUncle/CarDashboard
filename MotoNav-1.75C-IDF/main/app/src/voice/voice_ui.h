@@ -26,16 +26,46 @@ struct VoiceUiState {
 static QueueHandle_t s_voiceCmdQ = nullptr;
 VoiceUiState voiceCmd = { -1, 0 };
 
+// T-124: UI 链路打点（只读近似值，供 $VOICE 定位"wake=1 但界面无变化"的断点）。
+// 三级计数应逐级递减但都 >0：cbEnq >= uiDeq >= drawCalls；哪一级停了断点就在那。
+static volatile uint32_t s_vp_cb_enq    = 0;  // core1 回调成功入队次数
+static volatile uint32_t s_vp_cb_drop   = 0;  // 回调被过滤/队列满丢弃次数
+static volatile uint32_t s_vp_ui_deq    = 0;  // core0 loop 消费队列次数
+static volatile uint32_t s_vp_draw_calls= 0;  // drawVoiceCapsule 实际落笔次数
+
+// 供 $VOICE 读取（SerialConsole.h 与本页面同属主编译单元）。
+static inline void voiceUiProbe(uint32_t *enq, uint32_t *drop, uint32_t *deq,
+                                uint32_t *draw, int *resultId, uint32_t *shownAt)
+{
+    if (enq)     *enq     = s_vp_cb_enq;
+    if (drop)    *drop    = s_vp_cb_drop;
+    if (deq)     *deq     = s_vp_ui_deq;
+    if (draw)    *draw    = s_vp_draw_calls;
+    if (resultId)*resultId= voiceCmd.resultId;
+    if (shownAt) *shownAt = voiceCmd.shownAt;
+}
+
+// T-124: 调试注入——从串口直接把一个语音结果塞进队列，绕过识别链路，
+// 用来判断"屏幕不弹胶囊"是识别回调的问题还是显示链路的问题。0=唤醒词，8=开启巡航。
+static inline int voiceUiInject(int id)
+{
+    if (s_voiceCmdQ == nullptr) return -1;
+    if (id < 0 || id >= VP_WORD_COUNT) return -2;
+    int copy = id;
+    return (xQueueSend(s_voiceCmdQ, &copy, 0) == pdTRUE) ? 0 : -3;
+}
+
 // core1 回调（extern "C"，匹配 vp_sr_cb_t）：只投递 id，不写 core0 全局量。
 extern "C" void voice_on_sr_event(const vp_sr_evt_t *ev, void *ctx)
 {
     (void)ctx;
-    if (s_voiceCmdQ == nullptr || ev == nullptr) return;
+    if (s_voiceCmdQ == nullptr || ev == nullptr) { s_vp_cb_drop++; return; }
     // 只显示唤醒与命令事件；超时不显示。
-    if (ev->type != VP_SR_WAKE && ev->type != VP_SR_CMD) return;
+    if (ev->type != VP_SR_WAKE && ev->type != VP_SR_CMD) { s_vp_cb_drop++; return; }
     int id = (ev->type == VP_SR_WAKE) ? VP_ID_WAKE : ev->word_id;
-    if (id < 0 || id >= VP_WORD_COUNT) return;
-    xQueueSend(s_voiceCmdQ, &id, 0);   // 任务上下文（非 ISR），队列满则丢弃最新
+    if (id < 0 || id >= VP_WORD_COUNT) { s_vp_cb_drop++; return; }
+    if (xQueueSend(s_voiceCmdQ, &id, 0) == pdTRUE) s_vp_cb_enq++;
+    else s_vp_cb_drop++;   // 队列满则丢弃最新
 }
 
 // setup 末尾：建队列 + 启动语音引擎（回调绑定 core1 → 队列）。
@@ -71,6 +101,7 @@ inline void voiceUiTick()
     while (xQueueReceive(s_voiceCmdQ, &id, 0) == pdTRUE) {
         voiceCmd.resultId = id;
         voiceCmd.shownAt  = millis();
+        s_vp_ui_deq++;                    // T-124
         needFlush = true;                 // 让静止页面也推一帧，把胶囊画出来
     }
     if (voiceCmd.resultId >= 0 && (uint32_t)(millis() - voiceCmd.shownAt) >= VOICE_UI_CAPSULE_MS) {
@@ -97,6 +128,7 @@ inline void drawVoiceCapsule()
     const int y = 44;                       // 顶部、避开 drawStatus 状态栏（角上蓝牙/电量）
     const uint16_t fill = 0x0000;           // 黑底
     const uint16_t edge = voiceWordColor565(w->color);
+    s_vp_draw_calls++;                      // T-124: 真正落笔画了一次胶囊
     gfx->fillRoundRect(x, y, pillW, pillH, 12, fill);
     gfx->drawRoundRect(x, y, pillW, pillH, 12, edge);
     cnTextCentered(cn24, w->display, LCD_WIDTH / 2, y + pillH / 2 + 6, edge, 0.72f);

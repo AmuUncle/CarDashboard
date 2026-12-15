@@ -49,6 +49,7 @@ static int s_channels = 2;
 static double s_live_sumsq[4];
 static int64_t s_live_count;
 static int64_t s_live_last_us;
+static double s_live_last_rms[4];   /* T-123: 最近一个 1s 窗口的电平，供 $VOICE 读取 */
 
 static void live_rms_feed(const int16_t *buf, int frames)
 {
@@ -68,6 +69,7 @@ static void live_rms_feed(const int16_t *buf, int frames)
     int off = 0;
     for (int ch = 0; ch < s_channels && ch < 4; ch++) {
         double rms = s_live_count > 0 ? sqrt(s_live_sumsq[ch] / (double)s_live_count) : 0.0;
+        s_live_last_rms[ch] = rms;   /* T-123 */
         off += snprintf(str + off, sizeof(str) - off, "ch%d=%.1f ", ch, rms);
     }
     ESP_LOGI(TAG, "[RMS] live %lld frames/ch, %s", (long long)s_live_count, str);
@@ -232,4 +234,10 @@ esp_err_t audio_hw_selftest(int duration_ms)
     ESP_LOGI(TAG, "[RMS] %d ms, %lld frames/ch, %s", duration_ms, (long long)count, rms_str);
     heap_caps_free(buf);
     return ESP_OK;
+}
+
+void audio_hw_last_rms(double *out_rms)
+{
+    if (out_rms == NULL) return;
+    for (int ch = 0; ch < 4; ch++) out_rms[ch] = s_live_last_rms[ch];
 }

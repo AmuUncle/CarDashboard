@@ -11,6 +11,7 @@ void setScreenDeg(int d, bool save);
 void initRotSpan();
 void saveRotIfDue();
 bool fastFlushInit();
+bool displayFastBufReserve();  // T-122：setup 最前面预留刷屏 DMA 缓冲（internal 最充裕时）
 static uint32_t rgbSpread(uint16_t c);
 void flushTask(void *arg);
 void flushWait();
@@ -24,6 +25,7 @@ uint16_t *displayOutputOverride();
 const char *displayPipelineModeName();
 void resourceMarkStage(uint8_t bit, const char *name);
 void resourceLogAllocFailure(const char *name, size_t bytes, uint32_t caps);
+void resourceMemProbe(const char *tag);   // T-120 内部 RAM 归属分阶段打点
 int16_t rnd(float v);
 void addPrim(const struct Prim &p);
 void iconBegin();

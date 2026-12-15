@@ -3,6 +3,7 @@
 ## 本质与硬约束
 ESP32-S3 + IDF 5.5.6 + Arduino 兼容层，466×466 圆形 AMOLED；单编译单元（app_main.cpp include MotoNav.ino，**头文件顺序敏感**）；已从摩托车仪表改汽车仪表，开机图 res/mzd_red.png。
 - 助手**不编译/不烧录**（用户明令）：fullclean/build/flash/环境激活一律不碰，只静态检查+文档；用户本地 `idf.py -p COM3 flash monitor`，报错贴日志。
+- 助手**不再自动 git 提交**（2026-12-15 用户明令）：改完代码只留工作区改动，由用户自行决定何时提交；不要再主动 `git add`/`git commit`。
 - 颜色一律 RGB565（24 位色编译错）；**每帧全清重绘**（60fps），禁"先擦后画"局部擦除（历史黑块根因）。
 - 新函数进 `src/core/FunctionDeclarations.h`；跨文件量 `extern`；临时诊断代码用完全网搜索删除。
 - **诊断日志铁律**：本项目 app 阶段 `ESP_LOGI(TAG,...)`（esp-sr 组件等）**不显示**，只有项目自己的 `LOGI`=Serial.printf（`[I][xxx]`）可见；bootloader 的 `I (xxx) boot:` 能显示是另一 logger 上下文。加诊断打点一律用 `Serial.printf` 或 `esp_rom_printf`（`esp_rom_sys.h`，ROM 同步直写、重启前必刷出），**不要用 ESP_LOGI**，否则等于没打。

@@ -22,6 +22,10 @@ esp_err_t audio_hw_read(int16_t *dst, int frames);
 /** @brief Optional RMS self-test: read raw I2S for duration_ms, print per-channel RMS. */
 esp_err_t audio_hw_selftest(int duration_ms);
 
+/** @brief Last 1s-window per-channel RMS observed on the feed path (T-123 $VOICE).
+ *  @param out_rms caller buffer of at least 4 doubles; channels beyond audio_hw_channels() are 0. */
+void audio_hw_last_rms(double *out_rms);
+
 #ifdef __cplusplus
 }
 #endif

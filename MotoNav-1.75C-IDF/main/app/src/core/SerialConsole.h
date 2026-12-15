@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include "driver/uart.h"
 #include "esp_heap_caps.h"      // $MEM 用 heap_caps_print_heap_info / largest / minEver
+#include "../voice/sr_engine.h"  // $VOICE 语音引擎状态
+#include "../voice/audio_hw.h"   // $VOICE 麦克风实时电平
 
 #define CONSOLE_MAX 64
 char consoleBuf[CONSOLE_MAX];
@@ -135,7 +137,10 @@ void serialConsolePrintHelp() {
   consoleOut("$LAYOUT,n set cruise layout 0=classic 1=new (saved)");
   consoleOut("$BG,n     set cruise background set 0=static 1=anim (saved)");
   consoleOut("$STAT    heap/uptime/flush stats");
-  consoleOut("$MEM     heap detail: free/largest/minEver + per-bin");
+  consoleOut("$MEM     heap detail: free/largest/minEver + per-bin + DMA/IRAM/RTC");
+  consoleOut("$MEMDUMP internal heap block-by-block (UART0 console only)");
+  consoleOut("$VOICE   voice service health: engine/tasks/mic/wake/cmd (run twice 5s apart)");
+  consoleOut("$VP,n     inject voice id into UI queue (0=wake, 8=cruise on); test capsule w/o mic");
   consoleOut("$SPEEP,10,150  ramp speed 0->150 km/h in 10s (also $SPEED)");
   consoleOut("$SPEEP,STOP    stop simulation and restore live speed");
   consoleOut("$HELP    this list");
@@ -254,6 +259,56 @@ void serialConsoleExec(const char *cmd) {
     }
     return;
   }
+  if (!strcmp(cmd, "$VOICE")) {
+    // T-123：语音服务五环节体检，一条命令定位"喊了没反应"卡在哪一环。
+    // 频率建议：间隔 5 秒跑两次，看 feed/fetch 帧数与 RMS 是否在动（它们是累计/滑动值）。
+    vp_sr_status_t st;
+    sr_engine_get_status(&st);
+    double rms[4] = {0, 0, 0, 0};
+    audio_hw_last_rms(rms);
+    consoleOutf("VOICE engine init=%d listen=%d ch=%d chunks feed=%d fetch=%d mn=%d",
+                st.init_done, st.listening, st.channels,
+                st.feed_chunk, st.fetch_chunk, st.mn_chunk);
+    consoleOutf("VOICE tasks  feed=%s fetch=%s feedFrames=%u fetchFrames=%u",
+                st.feed_alive ? "alive" : "DEAD", st.fetch_alive ? "alive" : "DEAD",
+                (unsigned)st.feed_frames, (unsigned)st.fetch_frames);
+    consoleOutf("VOICE mic    rmsCh0=%.1f rmsCh1=%.1f (speak now; value updates ~1s)",
+                rms[0], rms[1]);
+    consoleOutf("VOICE events wake=%u cmd=%u timeout=%u",
+                (unsigned)st.wake_cnt, (unsigned)st.cmd_cnt, (unsigned)st.timeout_cnt);
+    // T-124: UI 链路三级计数，定位"识别到了但屏幕没弹胶囊"的断点。
+    {
+        uint32_t enq=0, drop=0, deq=0, draw=0, shownAt=0;
+        int rid = -2;
+        voiceUiProbe(&enq, &drop, &deq, &draw, &rid, &shownAt);
+        const uint32_t ageMs = (rid >= 0 && shownAt) ? (millis() - shownAt) : 0;
+        consoleOutf("VOICE ui     cbEnq=%u cbDrop=%u uiDeq=%u draw=%u resultId=%d ageMs=%lu",
+                    (unsigned)enq, (unsigned)drop, (unsigned)deq, (unsigned)draw,
+                    rid, (unsigned long)ageMs);
+        if (st.wake_cnt + st.cmd_cnt > 0 && enq == 0) {
+            consoleOut("VOICE => UI BREAK at callback: events fired but none enqueued");
+        } else if (enq > 0 && deq == 0) {
+            consoleOut("VOICE => UI BREAK at loop: queue not consumed (voiceUiTick?)");
+        } else if (deq > 0 && draw == 0) {
+            consoleOut("VOICE => UI BREAK at draw: result consumed but capsule not painted");
+        } else if (draw > 0 && rid < 0) {
+            consoleOut("VOICE => capsule was drawn (expired by now); check screen visually");
+        }
+    }
+    // 直接给出下一步建议，避免用户对着数字猜。
+    if (!st.init_done) {
+      consoleOut("VOICE => engine NOT ready: check [SRINIT] stage logs");
+    } else if (!st.feed_alive || !st.fetch_alive) {
+      consoleOut("VOICE => task dead: SR tasks stopped, check reboot/PANIC logs");
+    } else if (st.feed_frames == 0 || st.fetch_frames == 0) {
+      consoleOut("VOICE => no frames: mic FIFO not feeding, check ES7210/I2S [RMS] logs");
+    } else if (rms[0] < 5.0 && rms[1] < 5.0) {
+      consoleOut("VOICE => mic quiet: speak closer/louder; if still 0 check mic gain/wiring");
+    } else {
+      consoleOut("VOICE => pipeline healthy: say 'ni hao xiao xin', expect wake>=1 then [CMD]");
+    }
+    return;
+  }
   if (!strcmp(cmd, "$STAT")) {
     // 本项目 ESPClass 未暴露 heap 方法，直接用 IDF heap_caps API（与 RadarEffects/RenderSelfTest 一致）
     // psramLargest = 最大连续空闲块：判断"还能不能分配"看这个，free 总量会被碎片骗。
@@ -278,14 +333,46 @@ void serialConsoleExec(const char *cmd) {
                 (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-    consoleOutf("MEM int   free=%u total=%u largest=%u minEver=%u",
+    consoleOutf("MEM int8  free=%u total=%u largest=%u minEver=%u",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                 (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    // T-120 内部 RAM 归属细分：DMA/IRAM/RTC 分列，定位 BLE controller 缓冲到底吃掉哪一类。
+    consoleOutf("MEM intDMA free=%u total=%u largest=%u minEver=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA));
+    consoleOutf("MEM int32 free=%u total=%u largest=%u (IRAM+DRAM)",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_32BIT),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_32BIT),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_32BIT));
+    consoleOutf("MEM rtc   free=%u total=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM),
+                (unsigned)heap_caps_get_total_size(MALLOC_CAP_RTCRAM));
     // 分档明细：每个 size class 的空闲量与最大块。只有 UART0(monitor) 可见（printf 直出）。
     heap_caps_print_heap_info(MALLOC_CAP_SPIRAM);
     heap_caps_print_heap_info(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    return;
+  }
+  if (!strcmp(cmd, "$MEMDUMP")) {
+    // T-120 逐块内部 RAM 明细：输出每个 heap block 的地址/大小/占用态，定位大块占用者。
+    // heap_caps_dump 走 stdout(UART0 console)，只在接 UART0 的 monitor 上可见。
+    consoleOut("MEMDUMP internal|8BIT blocks follow (UART0):");
+    heap_caps_dump(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    return;
+  }
+  if (!strncmp(cmd, "$VP,", 4)) {
+    // T-124: 手动注入语音事件到 UI 队列，绕过麦克风/识别，直接验证胶囊显示链路。
+    char *end = nullptr;
+    const long id = strtol(cmd + 4, &end, 10);
+    if (end == cmd + 4 || *end != '\0' || id < 0 || id >= VP_WORD_COUNT) {
+      consoleOutf("ERR: use $VP,0..%d (0=wake, 8=cruise on)", VP_WORD_COUNT - 1);
+    } else {
+      int rc = voiceUiInject((int)id);
+      consoleOutf("VP inject id=%ld rc=%d; watch top capsule for 3s", id, rc);
+    }
     return;
   }
   if (!strcmp(cmd, "$HELP")) { serialConsolePrintHelp(); return; }

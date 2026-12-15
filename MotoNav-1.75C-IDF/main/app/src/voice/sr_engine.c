@@ -53,6 +53,9 @@ static const char *TAG = "sr_engine";
 #define PLAN078_MN_WORKER_TIMEOUT_MS 10000
 #endif
 
+/* T-122：feed/fetch 是常驻实时任务，栈放到 PSRAM，把 internal RAM 峰值让给
+ * BLE controller / 显示 DMA。二者从不删除，故无需 vTaskDeleteWithCaps 配对。
+ * 栈深单位是 StackType_t(4B)，数值保持不变即可。 */
 #define FEED_TASK_STACK   4096
 #define FETCH_TASK_STACK  6144
 #define FEED_PRIO         5
@@ -104,6 +107,14 @@ static volatile int s_listening;
 static int64_t      s_window_start_us;
 static int          s_cmd_window_ms;
 
+/* T-123: $VOICE 诊断计数。core1 写、core0 读，只读近似值，用 volatile 即可。 */
+static volatile int      s_init_done;
+static volatile uint32_t s_feed_frames;
+static volatile uint32_t s_fetch_frames;
+static volatile uint32_t s_wake_cnt;
+static volatile uint32_t s_cmd_cnt;
+static volatile uint32_t s_timeout_cnt;
+
 static void emit(const vp_sr_evt_t *ev)
 {
     /* PLAN-077: 只回调，不做 VoiceProbe 的统计上报（stats 模块不搬） */
@@ -122,6 +133,7 @@ static void end_window(void)
 static void on_wake(const afe_fetch_result_t *res)
 {
     int64_t now = esp_timer_get_time();
+    s_wake_cnt++;
     s_afe->disable_wakenet(s_afe_data);
     s_mn->clean(s_mn_data);
     s_mn_len = 0;
@@ -145,6 +157,7 @@ static void on_wake(const afe_fetch_result_t *res)
 
 static void on_timeout(const char *reason)
 {
+    s_timeout_cnt++;
     int latency = (int)((esp_timer_get_time() - s_window_start_us) / 1000);
     ESP_LOGI(TAG, "[TIMEOUT] t_ms=%u reason=%s latency_ms=%d",
              (unsigned)(esp_timer_get_time() / 1000), reason, latency);
@@ -160,6 +173,7 @@ static void on_timeout(const char *reason)
 static void on_command(const esp_mn_results_t *r)
 {
     int latency = (int)((esp_timer_get_time() - s_window_start_us) / 1000);
+    s_cmd_cnt++;
     for (int i = 0; i < r->num; i++) {
         int id = r->command_id[i];
         const vp_word_t *w = vp_word_by_id(id);
@@ -222,6 +236,7 @@ static void feed_task(void *arg)
              s_feed_chunksize, s_channels, SR_CORE);
     while (1) {
         if (audio_hw_read(s_feed_buf, s_feed_chunksize) == ESP_OK) {
+            s_feed_frames++;
             s_afe->feed(s_afe_data, s_feed_buf);
         } else {
             vTaskDelay(pdMS_TO_TICKS(2));
@@ -239,6 +254,7 @@ static void fetch_task(void *arg)
         if (res == NULL || res->ret_value < 0) {
             continue;
         }
+        s_fetch_frames++;
         int64_t t0 = esp_timer_get_time();
 
         if (res->wakeup_state == WAKENET_DETECTED) {
@@ -549,18 +565,22 @@ esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
         return ESP_ERR_NO_MEM;
     }
 
-    /* 5. Both tasks pinned to core 1; UI / stats stay on core 0. */
-    LOG_STAGE("stage=6.0 xTaskCreatePinnedToCore(feed) pre");
-    BaseType_t b1 = xTaskCreatePinnedToCore(feed_task, "vp_feed", FEED_TASK_STACK, NULL,
-                            FEED_PRIO, &s_feed_task, SR_CORE);
+    /* 5. Both tasks pinned to core 1; UI / stats stay on core 0.
+     * T-122：栈改用 WithCaps + MALLOC_CAP_SPIRAM，省下 10KB internal RAM
+     * （feed 4KB + fetch 6KB），把峰值让给 BLE/显示。任务常驻不删除，
+     * 无需 vTaskDeleteWithCaps 配对。idf_additions.h 已由 FreeRTOS.h 隐式包含。 */
+    LOG_STAGE("stage=6.0 xTaskCreatePinnedToCoreWithCaps(feed) pre");
+    BaseType_t b1 = xTaskCreatePinnedToCoreWithCaps(feed_task, "vp_feed", FEED_TASK_STACK, NULL,
+                            FEED_PRIO, &s_feed_task, SR_CORE, MALLOC_CAP_SPIRAM);
     LOG_STAGE("stage=6.0 feed rc=%d handle=%p", (int)b1, (void *)s_feed_task);
-    LOG_STAGE("stage=6.1 xTaskCreatePinnedToCore(fetch) pre");
-    BaseType_t b2 = xTaskCreatePinnedToCore(fetch_task, "vp_fetch", FETCH_TASK_STACK, NULL,
-                            FETCH_PRIO, &s_fetch_task, SR_CORE);
+    LOG_STAGE("stage=6.1 xTaskCreatePinnedToCoreWithCaps(fetch) pre");
+    BaseType_t b2 = xTaskCreatePinnedToCoreWithCaps(fetch_task, "vp_fetch", FETCH_TASK_STACK, NULL,
+                            FETCH_PRIO, &s_fetch_task, SR_CORE, MALLOC_CAP_SPIRAM);
     LOG_STAGE("stage=6.1 fetch rc=%d handle=%p", (int)b2, (void *)s_fetch_task);
     log_heap("after tasks create");
     stats_set_sr_tasks(s_feed_task, s_fetch_task);
 
+    s_init_done = 1;
     LOG_STAGE("stage=7 done");
     hb_stop();
     ESP_LOGI(TAG, "SR engine ready. Wake word: %s | command window: %d ms",
@@ -572,4 +592,22 @@ void sr_engine_get_tasks(TaskHandle_t *feed, TaskHandle_t *fetch)
 {
     if (feed)  *feed = s_feed_task;
     if (fetch) *fetch = s_fetch_task;
+}
+
+void sr_engine_get_status(vp_sr_status_t *out)
+{
+    if (out == NULL) return;
+    out->init_done    = s_init_done;
+    out->feed_alive   = (s_feed_task  != NULL) && (eTaskGetState(s_feed_task)  != eDeleted);
+    out->fetch_alive  = (s_fetch_task != NULL) && (eTaskGetState(s_fetch_task) != eDeleted);
+    out->feed_frames  = s_feed_frames;
+    out->fetch_frames = s_fetch_frames;
+    out->wake_cnt     = s_wake_cnt;
+    out->cmd_cnt      = s_cmd_cnt;
+    out->timeout_cnt  = s_timeout_cnt;
+    out->listening    = s_listening;
+    out->channels     = s_channels;
+    out->feed_chunk   = s_feed_chunksize;
+    out->fetch_chunk  = s_fetch_chunksize;
+    out->mn_chunk     = s_mn_chunksize;
 }

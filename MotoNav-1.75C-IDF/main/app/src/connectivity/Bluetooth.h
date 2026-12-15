@@ -135,7 +135,9 @@ class ServerCB : public BLEServerCallbacks {
     bleAuthed = false;
     bleConnHandle = 0xFFFF;
     hidSubscribed = false; hidSubscriber = 0xFFFF; ++hidSessionEpoch;
-    if (!powerOffPending) BLEDevice::startAdvertising();
+    // T-121：本回调运行在 NimBLE host 任务处理断连事件的回调栈内（已持 HCI 锁），
+    // 同步调 startAdvertising 会锁重入触发 spinlock 断言崩溃；改为异步投递到 host eventq。
+    if (!powerOffPending) BLEDevice::startAdvertisingAsync();
   }
 };
 

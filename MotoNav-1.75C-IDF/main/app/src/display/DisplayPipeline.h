@@ -54,9 +54,33 @@ void displayResetSlideMetrics() {
 
 // ---- v2.6 快速刷屏：自己往屏幕数据线上排队发送，两块缓冲轮流用（一块在传、一块在准备）----
 #include "../../QuarterTurnBlit.h"
-#define FAST_PIX 4096                     // 每段像素数（8KB）
+// T-122：FAST_PIX 4096→2048（每块 8KB→4KB，两块共 16KB→8KB）。
+// 根因：BLE 前置后内部 DMA 被 BLE(40KB)+语音(60KB)挤压，initDoubleBuffer 时
+// largest=7680 < 8192，两块 8KB fastBuf 分配失败 → panel fallback 同步绘制 → 卡顿拖影。
+// 减到 4KB 后 largest=7680 足够；配合 displayFastBufReserve() 前置到内存最充裕处分配双保险。
+#define FAST_PIX 2048                     // 每段像素数（4KB × 2 块 = 8KB）
+// T-122：shifted / 90°/270° 路径的块必须整行对齐且 ≤ FAST_PIX，否则写爆 fastBuf。
+// 原 LCD_WIDTH*8=3728 > 新容量 2048；改 4 行 = 1864 像素（< 2048，仍是整行）。
+#define FAST_ROW_BLOCK (LCD_WIDTH * 4)
 spi_device_handle_t fastDev = nullptr;
 uint8_t *fastBuf[2] = {nullptr, nullptr};
+
+// T-122：提前预留快速刷屏 DMA 缓冲。只做 heap 分配，不依赖 SPI/panel（gfx->begin 之后才可用），
+// 故能在 setup 最前面、internal DMA 最充裕（baseline largest=57344）时拿到连续块，
+// 之后 BLE/语音/显示大客户无论怎么挤压都动不了已到手的 fastBuf。
+// fastFlushInit() 会检测 fastBuf 已就位后跳过重复分配。
+bool displayFastBufReserve() {
+  if (fastBuf[0] && fastBuf[1]) return true;             // 幂等：已预留
+  for (int i = 0; i < 2; i++) {
+    fastBuf[i] = (uint8_t *)heap_caps_aligned_alloc(16, FAST_PIX * 2, MALLOC_CAP_DMA);
+    if (!fastBuf[i]) {
+      resourceLogAllocFailure("display-dma", FAST_PIX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+      for (int j = 0; j < 2; ++j) { free(fastBuf[j]); fastBuf[j] = nullptr; }
+      return false;
+    }
+  }
+  return true;
+}
 
 int screenRot = 0;                        // v6.2 圆屏方向：0 / 1 / 2 / 3 = 0° / 90° / 180° / 270°
 // Small periodic output offset for OLED image-retention mitigation; touch hit-tests compensate below.
@@ -119,15 +143,9 @@ bool fastFlushInit() {
   dc.flags = SPI_DEVICE_HALFDUPLEX;
   dc.queue_size = 2;
   if (spi_bus_add_device(SPI2_HOST, &dc, &fastDev) != ESP_OK) { fastDev = nullptr; return false; }
-  for (int i = 0; i < 2; i++) {
-    fastBuf[i] = (uint8_t *)heap_caps_aligned_alloc(16, FAST_PIX * 2, MALLOC_CAP_DMA);
-    if (!fastBuf[i]) {
-      resourceLogAllocFailure("display-dma", FAST_PIX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-      for (int j = 0; j < 2; ++j) { free(fastBuf[j]); fastBuf[j] = nullptr; }
-      spi_bus_remove_device(fastDev); fastDev = nullptr;
-      return false;
-    }
-  }
+  // T-122：DMA 块已在 setup 最前面由 displayFastBufReserve() 预留（internal 最充裕时）；
+  // 这里只兜底（例如未走前置路径时现场分配），正常情况 fastBuf 已就位直接返回。
+  if (!displayFastBufReserve()) { spi_bus_remove_device(fastDev); fastDev = nullptr; return false; }
   return true;
 }
 
@@ -153,7 +171,7 @@ void __attribute__((optimize("O3"))) fastPush(const uint16_t *fb) {
   while (sent < total) {
     uint32_t l = total - sent;
     const bool shifted = !rotFree && screenRot == 0 && (antiBurnShiftX || antiBurnShiftY);
-    const uint32_t block=shifted ? LCD_WIDTH*8 : ((!rotFree && (screenRot==1 || screenRot==3))?LCD_WIDTH*8:FAST_PIX);
+    const uint32_t block=shifted ? FAST_ROW_BLOCK : ((!rotFree && (screenRot==1 || screenRot==3))?FAST_ROW_BLOCK:FAST_PIX);
     if (l > block) l = block;
     if (inflight == 2) {                                  // 两块都在传：等最早那块传完再复用
       spi_transaction_t *r;

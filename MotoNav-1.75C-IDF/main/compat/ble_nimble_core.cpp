@@ -38,6 +38,8 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "nvs_flash.h"
+#include "esp_heap_caps.h"       // T-120 广播诊断：set_fields 前后内部 RAM 水位打点
+#include "esp_rom_sys.h"         // T-120 ROM 直写诊断（reboot 前必刷出，与项目诊断铁律一致）
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -78,6 +80,51 @@ static void ble_log(const char *lvl, const char *fmt, ...) {
     else                    ESP_LOGI(TAG, "%s", buf);
     if (lvl[0] == 'I' && logLevel < 2) return;   // I 级：低于 INFO 级别不进 USJ 串口
     Serial.printf("[BLE%s] %s\n", lvl, buf);
+}
+
+// T-120 广播失败诊断：把 NimBLE rc 解码成可读串，避免再被写死的 "(EMSGSIZE=too many bytes)" 误导。
+// rc=4 (BLE_HS_EMSGSIZE) 才是 host 侧字段编码 >31B；
+// rc=519 (0x207) = BLE_HS_ERR_HCI_BASE(0x200) + HCI 0x07，即 controller 侧 BLE_ERR_MEM_CAPACITY。
+static const char *ble_hs_err_name(int rc) {
+    switch (rc) {
+        case 0:                  return "OK";
+        case BLE_HS_EINVAL:      return "EINVAL(3)";
+        case BLE_HS_EMSGSIZE:    return "EMSGSIZE(4,host encode >31B)";
+        case BLE_HS_ENOMEM:      return "ENOMEM(6)";
+        case BLE_HS_EBUSY:       return "EBUSY(15)";
+        case BLE_HS_EDISABLED:   return "EDISABLED(30)";
+        default: break;
+    }
+    if (rc >= BLE_HS_ERR_HCI_BASE) {
+        switch (rc - BLE_HS_ERR_HCI_BASE) {
+            case 0x07: return "HCI0x07 MEM_CAPACITY(controller RAM不足)";
+            case 0x0C: return "HCI0x0C CMD_NOT_ALLOWED";
+            case 0x12: return "HCI0x12 INVALID_PARAMS";
+            default:   break;
+        }
+    }
+    return "UNKNOWN";
+}
+
+// T-120 内部 RAM 水位打点：ESP_LOGI 在本工程 app 阶段被吞，这里走 ROM 直写 + Serial 双出，
+// 保证 set_fields 前后的 internal free/largest 一定能在 monitor 上看到。
+static void ble_mem_probe(const char *tag) {
+    char buf[320];   // 10 个 10 位数字 + 标签 + 分隔符，192 会在最坏情况截断
+    snprintf(buf, sizeof(buf),
+             "[BLEMEM] %s int8=%u/%u largest=%u min=%u intDMA=%u largest=%u int32=%u rtc=%u psram=%u/%u\n",
+             tag,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_32BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    esp_rom_printf("%s", buf);
+    Serial.printf("%s", buf);
 }
 
 // ---- UUID（BLE_UUID128_INIT 小端字节序 = 源工程 UUID 字符串逆序；照抄 ble_server.c:56-65）----
@@ -294,6 +341,7 @@ static void ble_service_start_finalize(void) {
 
 // ---- 统一 GAP 事件分发（照 ble_server.c:480-566 + arduino-esp32 BLEServer.cpp:790-1127）----
 static void start_advertising(void);
+static void adv_restart_schedule(void);   // T-121：callout 定义在后面，前向声明供 gap_event 调用
 
 static int gap_event(struct ble_gap_event *event, void *arg) {
     (void)arg;
@@ -303,7 +351,7 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
         ble_log("I", "connect status=%d handle=%u",
                 event->connect.status, event->connect.conn_handle);
         if (event->connect.status != 0) {
-            if (s_adv_requested) start_advertising();
+            if (s_adv_requested) adv_restart_schedule();   // T-121 异步，禁在回调栈发 HCI 命令
             return 0;
         }
         int frc = ble_gap_conn_find(event->connect.conn_handle, &desc);
@@ -355,7 +403,9 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
         } else {
             ble_log("E", "onDisconnect LOST: server callbacks NOT registered");
         }
-        if (s_adv_requested) start_advertising();
+        // T-121：onDisconnect 回调（业务侧）里若再同步 startAdvertising 会锁重入崩溃，
+        // 已改为 Bluetooth.h 只置标志；这里用 callout 异步重启广播。
+        if (s_adv_requested) adv_restart_schedule();
         return 0;
     }
     case BLE_GAP_EVENT_ENC_CHANGE: {
@@ -483,9 +533,18 @@ static int gap_event(struct ble_gap_event *event, void *arg) {
     }
 }
 
+// rc 解码：NimBLE 把控制器 HCI 状态码包进 0x200 段（BLE_HS_HCI_ERR），
+// 例如 rc=519=0x207 → HCI 0x07 = Memory Capacity Exceeded（控制器缓冲/内存不足），
+// 与 ble_hs_adv_set_hdr() 的 BLE_HS_EMSGSIZE(=4，AD 结构超 31 字节) 完全是两回事。
+static void adv_log_rc(const char *what, int rc) {
+    ble_log("E", "%s rc=%d (0x%03X) -> %s", what, rc, (unsigned)rc, ble_hs_err_name(rc));
+    esp_rom_printf("[BLEE] %s rc=%d -> %s\n", what, rc, ble_hs_err_name(rc));
+}
+
 static void start_advertising(void) {
     if (!s_host_started) { ble_log("W", "adv: host not started yet"); return; }
     if (ble_gap_adv_active()) { ble_log("I", "adv: already active, skip"); return; }
+    ble_mem_probe("adv.enter");
     struct ble_hs_adv_fields fields;
     memset(&fields, 0, sizeof(fields));
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
@@ -495,13 +554,37 @@ static void start_advertising(void) {
     fields.num_uuids128 = 1;
     fields.uuids128_is_complete = 1;
     // 设备名不能塞进广播包：flags(3) + appearance(3) + 128-bit NUS UUID(18) = 24 字节，
-    // 再加 "MotoNav-XXXX" 的 AD 结构(2+12=14) 就是 38 > 31。NimBLE 的
-    // ble_hs_adv_set_hdr() 会返回 BLE_HS_EMSGSIZE，ble_gap_adv_set_fields() 失败后
-    // 整个 start_advertising() 直接 return —— 手机根本搜不到设备。
+    // 再加 "MotoNav-XXXX" 的 AD 结构(2+12=14) 就是 38 > 31，名字只能放扫描应答。
     // 源工程 MotoNav.ino:117 注释写得很清楚：名字放不进广播包时库会自动放到扫描应答里。
+    //
+    // 字段设置失败**不能** return：真机上控制器会以 HCI 状态码（如 0x07 Memory Capacity
+    // Exceeded，与包长无关）拒绝 LE Set Advertising Data；一旦 return，下面的扫描应答和
+    // ble_gap_adv_start() 全被跳过，设备彻底不广播、手机完全搜不到。
+    // 因此改为「完整 → 去 128-bit UUID → 只留 flags」三级降级，任何一级失败都不中断流程。
+    ble_mem_probe("adv.L1.pre");
     int rc = ble_gap_adv_set_fields(&fields);
-    if (rc) { ble_log("E", "adv set fields rc=%d (EMSGSIZE=too many bytes)", rc); return; }
-    ble_log("I", "adv fields ok: flags+appearance+128bit NUS UUID");
+    ble_mem_probe("adv.L1.post");
+    if (rc == 0) {
+        ble_log("I", "adv fields ok: flags+appearance+128bit NUS UUID");
+    } else {
+        adv_log_rc("adv set fields L1(full) FAIL", rc);
+        // L2：丢掉 128-bit 服务 UUID，只留 flags + appearance
+        fields.uuids128 = nullptr;
+        fields.num_uuids128 = 0;
+        fields.uuids128_is_complete = 0;
+        rc = ble_gap_adv_set_fields(&fields);
+        if (rc == 0) {
+            ble_log("W", "adv fields degraded L2: flags+appearance (no NUS 128bit uuid)");
+        } else {
+            adv_log_rc("adv set fields L2(no-uuid) FAIL", rc);
+            // L3：最小集合，只留 flags —— 至少保证能被扫到
+            fields.appearance = 0;
+            fields.appearance_is_present = 0;
+            rc = ble_gap_adv_set_fields(&fields);
+            if (rc == 0) ble_log("W", "adv fields degraded L3: flags only");
+            else adv_log_rc("adv set fields L3(flags-only) FAIL", rc);
+        }
+    }
 
     // 扫描应答：完整设备名 + HID 服务 UUID（MotoNav.ino:150-153）。
     if (s_scan_rsp_enabled) {
@@ -527,9 +610,44 @@ static void start_advertising(void) {
     memset(&params, 0, sizeof(params));
     params.conn_mode = BLE_GAP_CONN_MODE_UND;
     params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    ble_mem_probe("adv.start.pre");
     rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
-    if (rc) ble_log("E", "adv start rc=%d", rc);
-    else ble_log("I", "ADVERTISING STARTED name='%s'", s_dev_name);
+    ble_mem_probe("adv.start.post");
+    if (rc) {
+        // 只记录失败、不在此处 vTaskDelay 重试：本函数被 gap_event（NimBLE host 任务）、
+        // on_sync（同为 host 任务）和业务任务共同调用，在 host 任务里 sleep 1 s 会卡住
+        // 整个主机事件循环（含下一次断连/重连事件），代价大于收益。
+        // 重试由调用方兜底：断连 / 连接失败时 gap_event 会再次调用 start_advertising()。
+        adv_log_rc("adv start FAIL", rc);
+    } else {
+        ble_log("I", "ADVERTISING STARTED name='%s'", s_dev_name);
+    }
+}
+
+// ===== T-121 断连重广播异步化（修 spinlock 崩溃）=====
+// 血案复盘：gap_event(DISCONNECT)/CONNECT_FAIL 直接调 start_advertising() →
+// ble_gap_adv_set_fields → ble_hs_hci_cmd_tx → ble_hs_hci_lock。这些调用发生在
+// NimBLE host 任务**处理 HCI 事件的回调栈**内，此时 host 已持有 hci mutex，
+// 再拿锁触发 xPortEnterCritical → spinlock_acquire 断言 lock->count==0 → 崩溃。
+// 正确做法（对齐 esp-idf blecsc 示例）：用 callout 把动作投递到 host 的默认
+// eventq，回调在 nimble_port_run 的事件循环里执行（不持 HCI 锁），再发广播命令。
+static struct ble_npl_callout s_adv_restart_co;
+static bool s_adv_restart_co_ready = false;
+
+static void adv_restart_cb(struct ble_npl_event *ev) {
+    (void)ev;
+    if (!s_adv_requested) return;              // 业务没要求广播就不重启
+    ble_log("I", "adv restart callout fired (host event loop, no HCI lock)");
+    start_advertising();
+}
+
+// 供回调栈调用：只投递事件、不在此处发任何 HCI 命令。ticks=2 让出当前事件处理。
+static void adv_restart_schedule(void) {
+    if (!s_adv_restart_co_ready) {
+        ble_log("W", "adv restart callout NOT ready (host not init yet)");
+        return;
+    }
+    ble_npl_callout_reset(&s_adv_restart_co, 2);
 }
 
 static void on_sync(void) {
@@ -563,6 +681,11 @@ static void ble_init_internal(const char *name) {
         nvs_flash_erase(); nvs_flash_init();
     }
     nimble_port_init();
+
+    // T-121：callout 绑定到 host 默认 eventq，回调在 nimble_port_run 里跑，无 HCI 锁。
+    ble_npl_callout_init(&s_adv_restart_co, nimble_port_get_dflt_eventq(), adv_restart_cb, NULL);
+    s_adv_restart_co_ready = true;
+    ble_log("I", "adv restart callout bound to host eventq");
 
     // 安全模型（照 ble_server.c:652-658 + MotoNav.ino:127-131）：
     // ESP_IO_CAP_OUT → DisplayOnly；bond + MITM + LE SC；密钥分发 ENC|ID
@@ -622,6 +745,12 @@ void BLEDevice::startAdvertising() {
     s_adv_requested = true;
     ble_log("I", "BLEDevice::startAdvertising() [business explicit]");
     start_advertising();
+}
+void BLEDevice::startAdvertisingAsync() {
+    // T-121：业务回调栈（ServerCB::onDisconnect）调用入口——标记 + 投递，绝不同步发 HCI 命令。
+    s_adv_requested = true;
+    ble_log("I", "BLEDevice::startAdvertisingAsync() [deferred to host eventq]");
+    adv_restart_schedule();
 }
 void BLEDevice::stopAdvertising() {
     if (ble_gap_adv_active()) { ble_gap_adv_stop(); ble_log("I", "advertising stopped"); }
