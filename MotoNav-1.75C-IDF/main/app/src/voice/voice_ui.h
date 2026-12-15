@@ -9,6 +9,7 @@
 //   - CnText.h         → cnTextCentered / cn24
 //   - voice_words.h    → g_vp_words / VP_ID_*（独立 TU 定义）
 #include <string.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "voice_words.h"
@@ -16,16 +17,27 @@
 #include "sr_engine.h"
 
 #define VOICE_UI_CAPSULE_MS   3000UL
+// PLAN-084 / T-132：灵动岛弹窗动效时长。弹出展开 260ms、收起收缩 220ms，动画期间需要持续重画。
+#define VOICE_UI_INTRO_MS     260UL
+#define VOICE_UI_OUTRO_MS     220UL
+// PLAN-084 / T-134：唤醒弹窗 3s 后收窄为聆听条，常驻到识别窗口超时才消失。
+// 与 sr_engine.c 的 CONFIG_VP_CMD_WINDOW_MS 对齐，让"提示可见时长"覆盖整个"指令有效窗口"。
+#define VOICE_UI_SHRINK_MS    220UL                 // 满弹窗 → 聆听条的收窄动画
+#ifndef CONFIG_VP_CMD_WINDOW_MS
+#define CONFIG_VP_CMD_WINDOW_MS 6000               // 兜底；真机由 sdkconfig.h 提供
+#endif
+#define VOICE_UI_LISTEN_MS    ((uint32_t)CONFIG_VP_CMD_WINDOW_MS)
 #define VOICE_UI_Q_LEN        4
 
 // 显示状态（core0 独占写；core1 只通过队列传 id）
 struct VoiceUiState {
     int  resultId;               // -1=无显示；0..10 = VP_ID_*
     uint32_t shownAt;            // millis() 命中时刻
+    uint32_t dismissAt;          // T-132：0=保持中；非0=收起动画开始时刻（收起期间 resultId 仍 >=0）
 };
 
 static QueueHandle_t s_voiceCmdQ = nullptr;
-VoiceUiState voiceCmd = { -1, 0 };
+VoiceUiState voiceCmd = { -1, 0, 0 };
 
 // T-124: UI 链路打点（只读近似值，供 $VOICE 定位"wake=1 但界面无变化"的断点）。
 // 三级计数应逐级递减但都 >0：cbEnq >= uiDeq >= drawCalls；哪一级停了断点就在那。
@@ -153,16 +165,36 @@ inline void voiceUiTick()
 {
     if (s_voiceCmdQ == nullptr) return;
     int id;
+    uint32_t now = millis();
     while (xQueueReceive(s_voiceCmdQ, &id, 0) == pdTRUE) {
-        voiceCmd.resultId = id;
-        voiceCmd.shownAt  = millis();
+        voiceCmd.resultId  = id;
+        voiceCmd.shownAt   = now;
+        voiceCmd.dismissAt = 0;           // T-132: 新命中重置收起态
         s_vp_ui_deq++;                    // T-124
         needFlush = true;                 // 让静止页面也推一帧，把胶囊画出来
         voiceApplyBusiness(id);           // T-127: core0 驱动真实业务（仅 8/9/10）
     }
-    if (voiceCmd.resultId >= 0 && (uint32_t)(millis() - voiceCmd.shownAt) >= VOICE_UI_CAPSULE_MS) {
-        voiceCmd.resultId = -1;
-        needFlush = true;                 // 3 秒到期清显后也要推一帧擦掉
+    if (voiceCmd.resultId >= 0 && voiceCmd.dismissAt == 0) {
+        const uint32_t age = now - voiceCmd.shownAt;
+        // T-134: 3 秒到，按事件类型分流。
+        //   指令(id>=1)：识别成功即关窗，直接收起消失；
+        //   唤醒(id=0) ：收窄成聆听条常驻，直到识别窗口超时（VOICE_UI_LISTEN_MS）才收起。
+        const uint32_t holdMs = (voiceCmd.resultId == VP_ID_WAKE)
+                              ? VOICE_UI_LISTEN_MS : VOICE_UI_CAPSULE_MS;
+        if (age >= holdMs) {
+            voiceCmd.dismissAt = now;     // 进入收起动画（resultId 仍 >=0）
+            needFlush = true;
+        }
+    }
+    // T-132: 收起动画结束才真正清显。动画期间每帧置 needFlush 驱动波形/展开/收缩。
+    if (voiceCmd.resultId >= 0) {
+        needFlush = true;
+        if (voiceCmd.dismissAt != 0 &&
+            (uint32_t)(now - voiceCmd.dismissAt) >= VOICE_UI_OUTRO_MS) {
+            voiceCmd.resultId  = -1;
+            voiceCmd.dismissAt = 0;
+            needFlush = true;             // 清显后再推一帧，让整帧重画擦掉残留
+        }
     }
 }
 
@@ -172,20 +204,88 @@ static inline uint16_t voiceWordColor565(uint32_t rgb)
     return RGB565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 }
 
-// loop 绘制段（drawSysMenu 之后、flush 之前）：画顶部结果胶囊。
+// PLAN-084 / T-132 / T-134：灵动岛语音弹窗 + 聆听窄条。
+// 唤醒(id=0)四段：弹出展开 260ms → 满弹窗保持 3s（波形+文字）→ 收窄为聆听条 220ms →
+//                 聆听条常驻至识别窗口超时(CONFIG_VP_CMD_WINDOW_MS) → 收起 220ms 消失。
+// 指令(id>=1)三段：弹出 → 满弹窗保持 3s → 收起 220ms（识别成功即关窗，无聆听态）。
+// 全程由 voiceUiTick 每帧置 needFlush + loop 的 voiceCapNow 强制重画表盘驱动。
+#define VOICE_UI_PILL_W    232
+#define VOICE_UI_PILL_H    48
+#define VOICE_UI_PILL_R    24
+#define VOICE_UI_NARROW_W  112                 // 聆听条宽度（只放波形，无文字）
+#define VOICE_UI_NARROW_H  30
+
+// 缓出（弹出/收窄）/ 缓入（收起），输入 0..1，输出 0..1。
+static inline float voiceEaseOut(float t) { float u = 1.f - t; return 1.f - u * u * u; }
+static inline float voiceEaseIn (float t) { return t * t * t; }
+
+// loop 绘制段（drawSysMenu 之后、flush 之前）：画顶部灵动岛弹窗。
 inline void drawVoiceCapsule()
 {
     if (voiceCmd.resultId < 0 || voiceCmd.resultId >= VP_WORD_COUNT) return;
     const vp_word_t *w = &g_vp_words[voiceCmd.resultId];
     if (w == nullptr || w->display == nullptr) return;
 
-    const int pillW = 200, pillH = 40;
-    const int x = (LCD_WIDTH - pillW) / 2;
-    const int y = 44;                       // 顶部、避开 drawStatus 状态栏（角上蓝牙/电量）
+    const uint32_t now  = millis();
+    const uint32_t age  = now - voiceCmd.shownAt;
+    const bool isWake   = (voiceCmd.resultId == VP_ID_WAKE);
+
+    // scale: 整体尺寸系数 0..1（收起动画用）；narrow: 宽窄插值 0=满弹窗 1=聆听条。
+    float scale = 1.f, narrow = 0.f;
+    if (voiceCmd.dismissAt != 0) {
+        float t = (float)(now - voiceCmd.dismissAt) / (float)VOICE_UI_OUTRO_MS;
+        if (t < 0.f) t = 0.f; else if (t > 1.f) t = 1.f;
+        scale = 1.f - voiceEaseIn(t);         // 收起：整体缩到 0
+        narrow = isWake ? 1.f : 0.f;          // 唤醒从聆听条收起，指令从满弹窗收起
+    } else if (age < VOICE_UI_INTRO_MS) {
+        float t = (float)age / (float)VOICE_UI_INTRO_MS;
+        scale = voiceEaseOut(t < 0.f ? 0.f : (t > 1.f ? 1.f : t));   // 弹出展开
+    } else if (isWake && age >= VOICE_UI_CAPSULE_MS) {
+        // 唤醒 3s 后收窄为聆听条；SHRINK_MS 内插值，之后常驻 narrow=1。
+        float t = (float)(age - VOICE_UI_CAPSULE_MS) / (float)VOICE_UI_SHRINK_MS;
+        narrow = voiceEaseOut(t < 0.f ? 0.f : (t > 1.f ? 1.f : t));
+    }
+    if (scale <= 0.01f) return;
+
+    const int pillW = (int)((VOICE_UI_PILL_W +
+                    (VOICE_UI_NARROW_W - VOICE_UI_PILL_W) * narrow) * scale + 0.5f);
+    const int pillH = (int)((VOICE_UI_PILL_H +
+                    (VOICE_UI_NARROW_H - VOICE_UI_PILL_H) * narrow) * scale + 0.5f);
+    const int cx    = LCD_WIDTH / 2;
+    const int x     = cx - pillW / 2;
+    const int y     = 44;                   // 顶部、避开 drawStatus 状态栏（角上蓝牙/电量）
+    const int rad   = (pillH / 2 < pillW / 2) ? pillH / 2 : pillW / 2;
     const uint16_t fill = 0x0000;           // 黑底
     const uint16_t edge = voiceWordColor565(w->color);
-    s_vp_draw_calls++;                      // T-124: 真正落笔画了一次胶囊
-    gfx->fillRoundRect(x, y, pillW, pillH, 12, fill);
-    gfx->drawRoundRect(x, y, pillW, pillH, 12, edge);
-    cnTextCentered(cn24, w->display, LCD_WIDTH / 2, y + pillH / 2 + 6, edge, 0.72f);
+    s_vp_draw_calls++;                      // T-124: 真正落笔画了一次弹窗
+
+    gfx->fillRoundRect(x, y, pillW, pillH, rad, fill);
+    if (scale > 0.35f) gfx->drawRoundRect(x, y, pillW, pillH, rad, edge);
+
+    // 内容在尺寸到位后再落笔，避免动画过程中被裁切/溢出药丸。
+    if (scale >= 0.92f) {
+        const int midY = y + pillH / 2;
+        const uint16_t dim = RGB565(((w->color >> 16) & 0xFF) >> 2,
+                                    ((w->color >> 8) & 0xFF) >> 2,
+                                    (w->color & 0xFF) >> 2);
+        // 波形条：满弹窗 5 根靠左+文字；聆听条 3 根居中、无文字（表示仍在聆听）。
+        const int  bars     = (narrow > 0.5f) ? 3 : 5;
+        const int  barGap   = 11;
+        const int  barW     = 4;
+        const int  barMaxH  = (narrow > 0.5f) ? 16 : 22;
+        const int  barsSpan = (bars - 1) * barGap + barW;
+        const int  barBaseX = (narrow > 0.5f) ? (cx - barsSpan / 2)
+                                              : (x + 20);
+        for (int i = 0; i < bars; ++i) {
+            float ph = (float)now / 150.f + i * 0.9f;
+            float a  = 0.35f + 0.65f * (0.5f + 0.5f * sinf(ph));
+            int h = (int)(barMaxH * a + 0.5f);
+            if (h < 4) h = 4;
+            uint16_t bc = (i % 2 == 0) ? edge : dim;
+            gfx->fillRoundRect(barBaseX + i * barGap, midY - h / 2, barW, h, 2, bc);
+        }
+        // 满弹窗才画文字；聆听条收窄后文字让位给居中波形。
+        if (narrow < 0.5f)
+            cnTextVisualCenter(cn24, w->display, cx + 26, midY, edge, 0.78f);
+    }
 }
