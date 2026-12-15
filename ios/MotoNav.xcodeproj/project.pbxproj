@@ -39,6 +39,7 @@
 		504FC21197979CFC1DC66A01 /* PhoneClockSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D0B1D2E520C53C7B02F7BB /* PhoneClockSync.swift */; };
 		7C3E9A15D824F6B0E5A71C42 /* NavigationSpeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E94B7C28A5F1D63B0E7C95A /* NavigationSpeed.swift */; };
 		3A7D58E19C42B6F0D5E8A713 /* ScreenSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F28C906DE147A3F108B62C /* ScreenSettings.swift */; };
+		F2A0B1C2D3E4F50617283940 /* VoiceSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A0B1C2D3E4F50617283941 /* VoiceSettings.swift */; };
 		86D2F4A9E1C73B5048DA6E35 /* BleIdlePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E91B7C5A0D4F2685917AB02 /* BleIdlePolicy.swift */; };
 		562A8BDFD5FE84EC55914B53 /* NaviSessionCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA0D76EEBF01653D1E587E8 /* NaviSessionCallbacks.swift */; };
 		5990C5F0E5EAB70145D9379E /* NaviBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E30F4D8B800F5F593B76481 /* NaviBridge.swift */; };
@@ -135,6 +136,7 @@
 		48D0B1D2E520C53C7B02F7BB /* PhoneClockSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneClockSync.swift; sourceTree = "<group>"; };
 		0E94B7C28A5F1D63B0E7C95A /* NavigationSpeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationSpeed.swift; sourceTree = "<group>"; };
 		B5F28C906DE147A3F108B62C /* ScreenSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenSettings.swift; sourceTree = "<group>"; };
+		F2A0B1C2D3E4F50617283941 /* VoiceSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSettings.swift; sourceTree = "<group>"; };
 		3E91B7C5A0D4F2685917AB02 /* BleIdlePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleIdlePolicy.swift; sourceTree = "<group>"; };
 		4FDDE4F4022D665062883D21 /* ConnectAnimationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectAnimationCoordinator.swift; sourceTree = "<group>"; };
 		502EE4065B8CA4B9A282ECD6 /* DeviceHomeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceHomeViews.swift; sourceTree = "<group>"; };
@@ -278,6 +280,7 @@
 				48D0B1D2E520C53C7B02F7BB /* PhoneClockSync.swift */,
 				0E94B7C28A5F1D63B0E7C95A /* NavigationSpeed.swift */,
 				B5F28C906DE147A3F108B62C /* ScreenSettings.swift */,
+				F2A0B1C2D3E4F50617283941 /* VoiceSettings.swift */,
 				3E91B7C5A0D4F2685917AB02 /* BleIdlePolicy.swift */,
 				78E8A2064569BFBA9955CD8C /* Config.swift */,
 				971EA77C65E2C989914BC80A /* WebMotor.swift */,
@@ -525,6 +528,7 @@
 				504FC21197979CFC1DC66A01 /* PhoneClockSync.swift in Sources */,
 				7C3E9A15D824F6B0E5A71C42 /* NavigationSpeed.swift in Sources */,
 				3A7D58E19C42B6F0D5E8A713 /* ScreenSettings.swift in Sources */,
+				F2A0B1C2D3E4F50617283940 /* VoiceSettings.swift in Sources */,
 				86D2F4A9E1C73B5048DA6E35 /* BleIdlePolicy.swift in Sources */,
 				68F4F866272A2D0FA9BA30D6 /* MotorPlanHistory.swift in Sources */,
 				4BF4E115BA533B657E2FB1F6 /* RouteWaypointEditor.swift in Sources */,

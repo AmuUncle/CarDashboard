@@ -59,6 +59,7 @@ static String pendingVoiceAck;
 static bool cruiseOn = false, inNav = false;
 static int dialStyle = 0;
 inline void cruiseStart() {}
+inline void cruiseStartRequest() {}
 inline void cruiseExit() {}
 inline void dialCycle() {}
 #define LOGI(...) ((void)0)

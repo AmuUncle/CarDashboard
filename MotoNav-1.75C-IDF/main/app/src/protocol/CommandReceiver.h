@@ -33,6 +33,13 @@ void cruiseStart() {
   navDirty = true;
 }
 
+// T-135：语音「开启巡航」不再板端自动进巡航，改为发 T,CS 请求 App 启动高德巡航引擎。
+// App startCruise() 成功后会回 #z,1 → cruiseStart() 板子才真正进巡航页，从而保证路名/预警/里程数据齐备。
+// 与关闭对称（关闭是 cruiseExit 发 T,CE）；BLE 未连/未认证时 sendPendingAck 自然不发。
+void cruiseStartRequest() {
+  pendingEvt = "T,CS";
+}
+
 // PLAN-069/T-092：板端主动退出巡航。走与 App 发 "C" 等价的完整清理，不能只用 "#z,0"
 // （后者不清 inNav、不回首页，会让板子卡在半巡航态）。与 "C" 路径的唯一差别是额外发 T,CE 通知 App。
 void cruiseExit() {

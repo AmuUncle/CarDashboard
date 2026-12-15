@@ -3,6 +3,7 @@
 // core1 语音回调只 xQueueSend；core0 loop 帧首非阻塞消费 + 顶部胶囊显示（3 秒自动消失）。
 // T-127 起：三条命令（8 开启巡航 / 9 关闭巡航 / 10 切换表盘）在 core0 消费时驱动真实业务；
 // 其余 id 仍只显示胶囊。core1 回调依旧只入队，业务函数全部在 core0 的 voiceUiTick() 里调用。
+// T-135：开启巡航改为 cruiseStartRequest() 只发 T,CS 请求 App；App 成功回 #z,1 才由 BLE 路径 cruiseStart() 进巡航。
 //
 // 依赖（由 MotoNav.ino 的 include 顺序保证）：
 //   - DeviceContext.h  → gfx / millis() / RGB565 / 画布
@@ -63,12 +64,12 @@ static volatile uint32_t s_vp_act_cnt = 0;
 static inline uint32_t voiceUiActionCount() { return s_vp_act_cnt; }
 
 // T-127: 把命令落到真实业务，全部在 core0（loop）执行——与触摸/BLE 命令同核，避免跨核写全局量。
-// cruiseStart/cruiseExit/dialCycle 的声明在 FunctionDeclarations.h（include 顺序早于本文件）。
+// cruiseStartRequest/cruiseExit/dialCycle 的声明在 FunctionDeclarations.h（include 顺序早于本文件）。
 // cruiseOn/inNav/dialStyle/needFlush/log 宏来自 DeviceContext.h + Log.h（同样早于本文件）。
 static inline void voiceApplyBusiness(int id)
 {
     switch (id) {
-        case VP_ID_CRUISE_ON:  cruiseStart(); break;   // 与 BLE #z,1 同一入口
+        case VP_ID_CRUISE_ON:  cruiseStartRequest(); break;  // T-135：只发 T,CS 请求 App 启动，App 成功回 #z,1 才进巡航
         case VP_ID_CRUISE_OFF: cruiseExit();  break;   // 与板端主动退出同一入口（完整清理 + 通知 App）
         case VP_ID_DIAL_NEXT:  dialCycle();   break;   // 与主页点按循环同一入口（dialStyleSet 会持久化）
         default: return;                              // 唤醒及其它命令只显示胶囊

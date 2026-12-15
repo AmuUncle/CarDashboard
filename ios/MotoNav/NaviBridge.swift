@@ -1036,6 +1036,22 @@ final class NaviBridge: NSObject, ObservableObject {
         info = "巡航已由圆屏结束"
     }
 
+    /// T-135：圆屏板端语音「开启巡航」收到 "T,CS"，请求 App 启动巡航。
+    /// 板端不再自己进巡航界面；只有 App 真正启动成功（startCruise 内部 enterCruiseState 发 "#z,1"）
+    /// 才会让板子进巡航页，从而保证路名/预警/里程等高德数据齐备。
+    func cruiseStartByDevice() {
+        if cruising {
+            // App 已在巡航（含模拟）：板子可能因重连/重启丢了 cruiseOn，补发 #z,1 幂等同步其进巡航页。
+            BleLink.shared.send("#z,1")
+            info = "巡航已在进行中"
+            return
+        }
+        // 导航中 / 未认证 / 高德引擎失败：startCruise 返回原因，不发 #z,1，板子停在等待页。
+        if let err = startCruise() {
+            info = "语音开启巡航失败：\(err)"
+        }
+    }
+
     private func endCruiseQuietly() {
         if !cruising { return }
         arrival.cancel(arrival.generation)
