@@ -13,7 +13,8 @@ ESP32-S3 + IDF 5.5.6 + Arduino 兼容层，466×466 圆形 AMOLED；单编译单
 - 流程：讨论→方案文档→用户确认→实施→用户验收→标记完成，状态记根目录 TASKS.md；A/B 级写 docs/plans/PLAN-NNN。每会话流水日志+LOG+蒸馏记忆。
 
 ## 表盘
-编号以 `DeviceContext.h:enum DialStyleId` 为准：**0~10 共 11 款**，DIAL_COUNT=11（0经典/1数字/2运动/3速度/4罗马/5阿拉伯/6黑盘/7极简/8渐变速度/9招财犬/10 robot-face）。旧 id=10 别名已废：`#DIAL,10`=表情盘，`#DIAL,11` 失效；NVS `dialrev=2` 一次性迁移（旧11→10、旧10→8）。
+编号以 `DeviceContext.h:enum DialStyleId` 为准：**0~11 共 12 款**，DIAL_COUNT=12（0经典/1数字/2运动/3速度/4罗马/5阿拉伯/6黑盘/7极简/8渐变速度/9招财犬/10 robot-face/11 halo 光环速度盘）。旧 id=10 别名已废：`#DIAL,10`=表情盘；`#DIAL,11` 现为 Halo（早期"失效"结论已作废）；NVS `dialrev=2` 一次性迁移（旧11→10、旧10→8）。
+- **Halo 表盘（T-128/PLAN-081，2026-12-15 用户烧录验收通过，commit 42a80a1）**：只保留车速数字+km/h+光环+指针+红弧+底部校时时间；姿态/挡位/电量/续航/双核不进固件。底板 PC 离线烘焙成 `resources/halo_plate.cpp`（848KiB rodata，独立 TU，tools/halo_bake 重烘焙用 ziglang），`DialHalo.h` 固定相机 retained 逐行合成、运行时零 3D。光带颜色随车速变（40橙/120粉紫/240橙红），源 `hues[]` 在 `halo_tables.inc`。**坑**：Halo 自驱分支若提前 return，必须自己调 `homeClock.format()` 并用 `homeClock.minuteKey()` 作脏判断，否则底部时间永远卡 `--:--`（切盘才好的根因）；未校时 format 写字面量 `--:--` 非空串，占位判断用 strcmp 而非 `[0]!=0`。
 - 切表盘入口 = 主页原地长按 650ms（位移<12px）弹选择器 + 左右滑≥44px + 轻点确认，或 BLE `#DIAL,n`；不要恢复设置页/`dialCycle()` 依赖。
 - 4/5/6 共用 `DialPocket.h` 参数化模板（Style 结构体）；加新款 = 一个表盘头 + HomePage 一个 case。绘制序：盘面→表壳环→刻度→分钟数字→主数字→副秒盘→时分针→中心毂。
 - 选择器（PLAN-061/T-084）：260×260 不透明黑底缩略图缓存 PSRAM，`DIAL_PICKER_PITCH=270`（必须>266 描边直径否则重叠残影）；220ms ease-out 只改 x；卡片 y=88~348 在刷新带 y=64~426 内。
