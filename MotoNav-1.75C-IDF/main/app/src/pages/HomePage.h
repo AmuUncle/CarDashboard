@@ -29,6 +29,8 @@ char homeClockDate[11]={};
 #include "dials/DialGradientSpeed.h"
 // PLAN-081 / T-128：Halo 光环速度表盘（底板预烘焙 + retained 精简版，相机固定）。
 #include "dials/DialHalo.h"
+// PLAN-082 / T-130：夏日圆盘（Summer R5）精简版：材质光环 + 立体浮动数字 + 双核整帧重画。
+#include "dials/DialSummer.h"
 #include "../core/DogAnim.h"
 #include "dials/DialDog.h"
 // 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
@@ -171,7 +173,7 @@ static const uint32_t ROBO_INSERT_MS = 8000;            // 插播固定 8s
 const char *dialStyleName(int id) {
   static const char *names[DIAL_COUNT] = {
     "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal",
-    "Gradient", "Lucky Dog", "Robot Face", "Halo"
+    "Gradient", "Lucky Dog", "Robot Face", "Halo", "Summer"
   };
   return (id >= 0 && id < DIAL_COUNT) ? names[id] : "Watch Face";
 }
@@ -295,6 +297,9 @@ void drawDialMini(int id, int cx, int cy, float r) {
       printCentered("120", cx, cy - 4, 1, C_WHITE);
       printCentered("KMH", cx, cy + 9, 1, 0xAD55);
       break;
+    case DIAL_SUMMER:                  // 夏日圆盘缩略图：暗底 + 下半圈彩色光带 + 立体数字
+      DialSummer::mini(cx, cy, r);
+      break;
     default: DialClassic::mini(cx, cy, r); break;
   }
 }
@@ -330,6 +335,7 @@ bool dialPickerCapture(int id, uint16_t *thumb) {
       break;
     }
     case DIAL_HALO: DialHalo::draw(120); break;  // 固定 120 km/h 展示半圈光带
+    case DIAL_SUMMER: DialSummer::draw(120); break;  // 固定 120 km/h 展示材质光环 + 立体数字
     default: DialClassic::draw(valid, hour, minute, second); break;
   }
   const uint16_t *frame = gfx->getFramebuffer();
@@ -522,6 +528,16 @@ void drawHomeClock(bool force=false) {
     // 本分支在通用路径之前 return，必须自己 format 才能刷新 homeClockTime 供 DialHalo 读取。
     homeClock.format(now, homeClockTime, homeClockDate);
     DialHalo::draw(shownSpeed);
+    drawStatus();
+    needFlush = true;
+    return;
+  }
+  if (dialStyle == DIAL_SUMMER) {        // PLAN-082 / T-130：夏日圆盘，V1 虚拟重力持续动画 ~30fps
+    static uint32_t lastSummerDraw = 0;
+    if (!force && (uint32_t)(now - lastSummerDraw) < 33) return;
+    lastSummerDraw = now;
+    const bool hasSpeed = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
+    DialSummer::draw(hasSpeed ? speedKmh : 0);
     drawStatus();
     needFlush = true;
     return;

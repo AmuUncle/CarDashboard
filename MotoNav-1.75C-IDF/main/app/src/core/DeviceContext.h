@@ -39,7 +39,7 @@ String pendingBootAck;
 enum DialStyleId { DIAL_CLASSIC = 0, DIAL_DIGITAL = 1, DIAL_SPORT = 2, DIAL_SPEED = 3,
                    DIAL_ROMAN = 4, DIAL_ARABIC = 5, DIAL_BLACK = 6,
                    DIAL_MINIMAL = 7, DIAL_GRADIENT_SPEED = 8, DIAL_DOG = 9,
-                   DIAL_ROBO_FACE = 10, DIAL_HALO = 11, DIAL_COUNT = 12 };
+                   DIAL_ROBO_FACE = 10, DIAL_HALO = 11, DIAL_SUMMER = 12, DIAL_COUNT = 13 };
 int dialStyle = DIAL_CLASSIC;
 String pendingDialAck;
 // PLAN-042 巡航仪表布局：0=现有布局，1=新示意图布局（路名顶部/限速右上/里程底部/前方提示弹出）
