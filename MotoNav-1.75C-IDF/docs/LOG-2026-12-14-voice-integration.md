@@ -524,3 +524,32 @@ T-117 让 create 拿到开机瞬间最大 PSRAM 后再分配显示资源。
 2. `idf.py -C MotoNav-1.75C-IDF -p COM3 -b 115200 flash monitor`（build 已完成，`538162a` 之后的注释清理已重编进 `build-T117-final.log`，无需 fullclean）；
 3. 若仍 `Connecting ... Write timeout`，则问题在板载 USB-JTAG-Serial 固件而非 PC，需物理断电/按 EN；
 4. 烧录进去后按 §28.3 的 3~5 步判断，诊断代码 `[SRINIT]` / `[ASSERT]` 仍保留。
+
+### 28.5 2026-12-15 09:10 重启 PC 后复验：软件路径全部失效，需物理 EN
+用户重启整机后继续。逐项复验结果（全部已提交）：
+
+**硬件/枚举层：正常**
+- `Get-PnpDevice`：COM3（MI_00 CDC）、MI_02 JTAG、复合父设备全部 Status=OK；`lsusb` 可见 `303a:1001`，描述符完整。
+- USB 描述符 `bmAttributes 0xc0 (Self Powered)`；无论板子是否真外部供电，当前都停在同一个 app 死锁态。
+
+**串口层：间歇性、非下载模式**
+- `com3_diag.py`：释放 DTR/RTS 后写 4 字节**成功**，但读 3 秒 0 字节。
+- `com3_len.py`：同一脚本连写 1/4/8/.../128 字节**全部 SerialTimeoutException**。
+- `reset_and_listen.py`：USB-JTAG 精确复位时序 + HardReset（RTS 拉低 EN）后各读 8 秒，均 **0 字节** —— ROM bootloader 无输出，说明复位没把芯片拉回下载模式。
+- `sync_burst.py`：6 轮 × 2 时序 × 高频 sync，无响应。
+
+**底层工具层：均打不开**
+- `libusb_probe.py`：`libusb_open` 返回 `LIBUSB_ERROR_NOT_FOUND`（Windows inbox 驱动占用，非 libusb 兼容绑定）。
+- OpenOCD `esp32s3-builtin.cfg`：`capabilities descriptor set to 0x2000`（找到设备）但 `libusb_open() failed LIBUSB_ERROR_NOT_FOUND`。
+- `esptool --before usb_reset/default_reset --trace flash_id`：均在 `Connecting...` 阶段 `Write timeout`。
+- 清理了所有残留 python/idf_monitor/esptool 进程，排除占用。
+
+**关键结论（死锁闭环）**
+app 卡在 `mn->create` → USB-Serial-JTAG 端点停止服务 → 所有软件复位都要经 USB 控制传输下发 → 复位命令自己也送不进去 → 无法烧录 → 无法修复 app。这是自锁循环，PC 重启打断不了（要么板子没断电，要么断电后又跑回同一死锁点）。
+
+**唯一出路：一次物理 EN 复位**（我无法远程执行）
+请用户对板子**按一下 EN/RST 键**，或**拔插一次板子电源/USB**（若自供电需断开其外部电源）。按完后我立即烧录 T-117 固件（含 `[SRINIT]` / `[ASSERT]` 诊断，已编译好在 `build/`）。
+
+若按 EN 后仍 `Write timeout`，则按住 **BOOT(IO0)** 再按 EN、松开 EN 后进下载模式，我再烧录。
+
+T-117 代码与固件保持就绪，未回退、未删除诊断。
