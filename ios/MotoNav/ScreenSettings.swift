@@ -144,7 +144,7 @@ struct ScreenVoiceSettings: View {
                     .disabled(!connected)
                     .foregroundColor(AppTheme.orange)
             }
-            Text(String(format: "默认：唤醒模型阈值 %.3f（95%% 档 %.3f）· 命令 %d%% · 增益 %.0f dB。恢复默认会清除圆屏已保存的调整，重启后仍为默认。",
+            Text(String(format: "默认：唤醒模型阈值 %.3f（95%% 档 %.3f）· 命令 %d%% · 增益 %.0f dB。点恢复默认会清除圆屏保存的调整并自动重启使其生效（命令阈值底层有下限，必须重启才能降回默认）。",
                         VoiceSettings.defaultWake, 0.639,
                         VoiceSettings.defaultCmd, VoiceSettings.defaultGain))
                 .font(.caption2).foregroundColor(AppTheme.sub)

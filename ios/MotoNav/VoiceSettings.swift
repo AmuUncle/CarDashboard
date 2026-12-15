@@ -34,6 +34,10 @@ final class VoiceSettings: ObservableObject {
         cmd = Self.defaultCmd
         gain = Self.defaultGain
         lastError = ""
+        // MultiNet 运行时阈值有下限（实测约 37%），低于下限底层返回 -1，
+        // 固件的 #VP,RST 会清 NVS 后重启，用 CONFIG_VP_MN_THRESHOLD 重建。
+        // 先清掉重连补发缓存，否则重连后旧 #VP 会把刚恢复的默认值覆盖。
+        BleLink.shared.discardVoiceSettingsCommands()
         BleLink.shared.sendOnce("#VP,RST")   // 一次性动作：重连后不重放，避免再次清掉用户设置
     }
 

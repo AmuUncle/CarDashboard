@@ -289,9 +289,18 @@ void handleText(const String &m) {
       pr.remove("vpgain");
       pr.end();
     }
+    // T-136 修正：MultiNet 运行阈值有下限（实测 36% 及以下返回 -1、37% 及以上可设，
+    // 41→37 可降、40→20 被拒），无法在运行时降回默认 30%。清 NVS 后必须重启，
+    // 由 sr_engine_init 用 CONFIG_VP_MN_THRESHOLD / 模型默认阈值重建，才是可靠的恢复默认。
+    // 先尽力恢复一次（wake/gain 可降则降），再回“重启后将生效的默认值”，最后重启。
     sr_engine_reset_thresholds();
     audio_hw_reset_gain();
-    voiceSettingsAck();   // 回 VP,wake,0,cmd,30,gain,24.0（wake=0 表示模型默认）
+    // 回重启后将生效的默认值；30/24.0 与 sdkconfig 的 CONFIG_VP_MN_THRESHOLD、
+    // VP_ADC_GAIN_DB 一致。不直接引用宏，避免本编译单元未引入 sdkconfig.h 而编译失败。
+    pendingVoiceAck = "VP,wake,0,cmd,30,gain,24.0";
+    LOGI("voice reset: NVS cleared, rebooting to apply defaults");
+    delay(300);           // 留出时间让主循环把上面的 ACK notify 出去
+    ESP.restart();
     return;
   }
   if (m == "#VP?" || m.startsWith("#VP,")) {

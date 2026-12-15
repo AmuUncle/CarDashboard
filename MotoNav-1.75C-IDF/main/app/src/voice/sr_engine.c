@@ -664,29 +664,45 @@ int sr_engine_set_cmd_threshold(int percent)
 
 int sr_engine_reset_thresholds(void)
 {
-    /* wake 恢复模型内置默认：AFE 提供 reset_wakenet_threshold(index)，index=1 对应 wakenet1。 */
-    if (s_afe == NULL || s_afe_data == NULL || s_afe->reset_wakenet_threshold == NULL)
-        return ESP_ERR_INVALID_STATE;
-    int rc = s_afe->reset_wakenet_threshold(s_afe_data, 1);
-    if (rc < 0) {
-        ESP_LOGW(TAG, "reset_wakenet_threshold rc=%d", rc);
-        return ESP_FAIL;
-    }
-    s_wake_threshold = 0.0f;
+    /* 尽力做运行时恢复；注意 MultiNet 阈值底层有下限（实测约 37%），
+     * 无法在运行时把 cmd 降回 30%。真正生效靠 #VP,RST 之后的重启，
+     * 由 sr_engine_init 用 CONFIG_VP_MN_THRESHOLD 重建。这里不因某一项
+     * 失败而提前返回，保证 wake/gain 能恢复的先恢复。 */
+    int ret = ESP_OK;
 
-    /* cmd 恢复编译默认 CONFIG_VP_MN_THRESHOLD（sdkconfig 当前 30%）。 */
-    if (s_mn == NULL || s_mn_data == NULL) return ESP_ERR_INVALID_STATE;
-    int percent = CONFIG_VP_MN_THRESHOLD;
-    float th = (float)percent / 100.0f;
-    rc = s_mn->set_det_threshold(s_mn_data, th);
-    if (rc < 0) {
-        ESP_LOGW(TAG, "reset cmd threshold %.2f rc=%d", (double)th, rc);
-        return ESP_FAIL;
+    /* wake 恢复模型内置默认：reset_wakenet_threshold(index=1)，返回 1=成功/-1=失败。 */
+    if (s_afe == NULL || s_afe_data == NULL || s_afe->reset_wakenet_threshold == NULL) {
+        ESP_LOGW(TAG, "reset wake: AFE not ready");
+        ret = ESP_ERR_INVALID_STATE;
+    } else {
+        int rc = s_afe->reset_wakenet_threshold(s_afe_data, 1);
+        if (rc < 0) {
+            ESP_LOGW(TAG, "reset_wakenet_threshold rc=%d", rc);
+            ret = ESP_FAIL;
+        }
+        /* 回包继续用 0 表示“模型默认”，与 NVS / UI 语义一致。 */
+        s_wake_threshold = 0.0f;
     }
-    s_cmd_threshold = percent;
-    ESP_LOGI(TAG, "voice thresholds reset: wake=model-default cmd=%d%% (%.2f)",
-             percent, (double)th);
-    return ESP_OK;
+
+    /* cmd 恢复编译默认 CONFIG_VP_MN_THRESHOLD，独立于 wake 结果执行。 */
+    if (s_mn == NULL || s_mn_data == NULL || s_mn->set_det_threshold == NULL) {
+        ESP_LOGW(TAG, "reset cmd: MultiNet not ready");
+        if (ret == ESP_OK) ret = ESP_ERR_INVALID_STATE;
+    } else {
+        int percent = CONFIG_VP_MN_THRESHOLD;
+        float th = (float)percent / 100.0f;
+        int rc = s_mn->set_det_threshold(s_mn_data, th);
+        if (rc < 0) {
+            /* 运行时降不下来是预期行为，重启才会真正生效，不算失败告警。 */
+            ESP_LOGI(TAG, "reset cmd %d%% below runtime floor rc=%d (reboot applies)", percent, rc);
+        } else {
+            s_cmd_threshold = percent;
+        }
+    }
+
+    ESP_LOGI(TAG, "voice thresholds reset attempted: cmd cache=%d%% (reboot applies defaults)",
+             s_cmd_threshold);
+    return ret;
 }
 
 void sr_engine_get_thresholds(float *wake_threshold, int *cmd_percent)

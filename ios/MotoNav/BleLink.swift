@@ -393,6 +393,15 @@ final class BleLink: NSObject, ObservableObject {
         stateOrder.removeAll { keys.contains($0) }
     }
 
+    /// 恢复语音默认后清掉缓存的 #VP 设置（wake/cmd/gain/RST 的 key 都是 "#VP"）。
+    /// 圆屏恢复默认会重启，重连时若补发旧 #VP，会把刚恢复的默认值重新写回去。
+    func discardVoiceSettingsCommands() {
+        let key = "#VP"
+        queue.removeAll { $0.key == key }
+        lastState.removeValue(forKey: key)
+        stateOrder.removeAll { $0 == key }
+    }
+
     /// 只发一次、不记下来重连后补发（屏幕速度 #q、快速刷屏 #f：圆屏收到会存起来并重启，补发会造成反复重启）
     func sendOnce(_ msg: String) {
         enqueue(keyOf(msg), Data(msg.utf8))
