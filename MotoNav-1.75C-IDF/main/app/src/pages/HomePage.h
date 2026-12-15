@@ -27,6 +27,8 @@ char homeClockDate[11]={};
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
 #include "dials/DialGradientSpeed.h"
+// PLAN-081 / T-128：Halo 光环速度表盘（底板预烘焙 + retained 精简版，相机固定）。
+#include "dials/DialHalo.h"
 #include "../core/DogAnim.h"
 #include "dials/DialDog.h"
 // 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
@@ -169,7 +171,7 @@ static const uint32_t ROBO_INSERT_MS = 8000;            // 插播固定 8s
 const char *dialStyleName(int id) {
   static const char *names[DIAL_COUNT] = {
     "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal",
-    "Gradient", "Lucky Dog", "Robot Face"
+    "Gradient", "Lucky Dog", "Robot Face", "Halo"
   };
   return (id >= 0 && id < DIAL_COUNT) ? names[id] : "Watch Face";
 }
@@ -286,6 +288,13 @@ void drawDialMini(int id, int cx, int cy, float r) {
       gfx->fillCircle(cx + r * .43f, cy - r * .06f, r * .10f, C_BLACK);
       printCentered("^_^", cx, cy + r * .38f, 1, 0x07FF);
       break;
+    case DIAL_HALO:                    // 光环缩略图：暗底 + 半圈粉紫导光带 + 中心数字
+      gfx->drawCircle(cx, cy, r, 0x1083);
+      DialCommon::miniArc(cx, cy, r - 2, 135, 405, 0x0842);
+      DialCommon::miniArc(cx, cy, r - 2, 135, 275, 0xF03F);
+      printCentered("120", cx, cy - 4, 1, C_WHITE);
+      printCentered("KMH", cx, cy + 9, 1, 0xAD55);
+      break;
     default: DialClassic::mini(cx, cy, r); break;
   }
 }
@@ -320,6 +329,7 @@ bool dialPickerCapture(int id, uint16_t *thumb) {
       roboFaceBlit3x(roboFaceFb);
       break;
     }
+    case DIAL_HALO: DialHalo::draw(120); break;  // 固定 120 km/h 展示半圈光带
     default: DialClassic::draw(valid, hour, minute, second); break;
   }
   const uint16_t *frame = gfx->getFramebuffer();
@@ -493,6 +503,25 @@ void drawHomeClock(bool force=false) {
     lastSpeed = currentSpeed;
     lastSpeedValid = hasSpeed;
     DialGradientSpeed::draw();
+    drawStatus();
+    needFlush = true;
+    return;
+  }
+  if (dialStyle == DIAL_HALO) {          // PLAN-081 / T-128：光环速度表盘，车速或时间跳分钟时重绘
+    const bool hasSpeed = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
+    static int lastHaloSpeed = -2;
+    static bool lastHaloValid = false;
+    static int64_t lastClockKey = -2;    // 校时到达/跳分钟都触发重绘：-2 保证首帧必画
+    // minuteKey 内部 tick() 推进本地时间，未校时返回 -1；这是 Halo 唯一的时间推进来源。
+    const int64_t clockKey = homeClock.minuteKey(now);
+    const int shownSpeed = hasSpeed ? speedKmh : 0;
+    if (!force && shownSpeed == lastHaloSpeed && hasSpeed == lastHaloValid && clockKey == lastClockKey) return;
+    lastHaloSpeed = shownSpeed;
+    lastHaloValid = hasSpeed;
+    lastClockKey = clockKey;
+    // 本分支在通用路径之前 return，必须自己 format 才能刷新 homeClockTime 供 DialHalo 读取。
+    homeClock.format(now, homeClockTime, homeClockDate);
+    DialHalo::draw(shownSpeed);
     drawStatus();
     needFlush = true;
     return;
