@@ -142,8 +142,11 @@ inline void voiceUiInit()
         LOGE("voice UI queue create failed");
         return;
     }
-    // PLAN-077 实施遗漏补救：原工程在 sr_engine_init 之前先做 I2S/ES7210 初始化 + 3s RMS 自检。
-    // 不做这一步时 feed_task 的 audio_hw_read() 永远返回 INVALID_STATE，语音链路等于没有麦克风。
+    // PLAN-077 实施遗漏补救：sr_engine_init 之前必须先做 I2S/ES7210 初始化，
+    // 否则 feed_task 的 audio_hw_read() 永远返回 INVALID_STATE（语音链路等于没有麦克风）。
+    // T-137：RMS 自检只用于开机打一条电平诊断日志，并非初始化必需。原 3s 同步等待
+    // 发生在 gfx->begin() 之前，是开机黑屏的主因；缩短到 200ms 保留诊断价值，
+    // 又不长时间堵住屏幕点亮。真正的麦克风可用性由上面的 audio_hw_init 保证。
     const int channels = (int)strlen(CONFIG_VP_AFE_INPUT_FORMAT);
     LOGI("voice UI: audio_hw_init channels=%d", channels);
     esp_err_t ae = audio_hw_init(channels);
@@ -151,7 +154,7 @@ inline void voiceUiInit()
         LOGE("audio_hw_init failed: %d", (int)ae);
         return;
     }
-    audio_hw_selftest(3000);
+    audio_hw_selftest(200);
     LOGI("voice UI: sr_engine_init begin");
     esp_err_t e = sr_engine_init(voice_on_sr_event, nullptr);
     if (e != ESP_OK) LOGE("sr_engine_init failed: %d", (int)e);

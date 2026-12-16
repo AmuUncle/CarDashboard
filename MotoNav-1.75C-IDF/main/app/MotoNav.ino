@@ -130,6 +130,31 @@ void setup() {
   touchInit();                                         // v5.2 触摸屏
   batInit();                                           // v6.8 电源芯片（电量）
 
+  // T-137 方案2：屏幕先行点亮，消除语音初始化期间的开机黑屏。
+  // 语音初始化（audio_hw_selftest + sr_engine_init 模型加载）是同步阻塞的，
+  // 旧顺序把它排在 gfx->begin() 之前，屏幕迟迟不初始化 → 长时间黑屏。
+  // 这里只提前"最小点亮集"：canvas framebuffer（约 434KB PSRAM）+ panel + 一帧 logo。
+  // iconBuf / imgs / initDoubleBuffer 这些更大的 PSRAM 客户仍留在语音之后（T-117），
+  // 避免重演当年"PSRAM 被显示缓冲吃光 → 模型加载 assert"的问题。
+  {
+    Preferences bootPr;
+    bootPr.begin("motonav", true);
+    const int earlyQspi = bootPr.getInt("qspi", 40);
+    bootBrand = BootAnimation::valid(bootPr.getInt("bootbrand", 0));
+    bootPr.end();
+    const int useQspi = (earlyQspi == 40 || earlyQspi == 60 || earlyQspi == 80)
+                        ? earlyQspi : 40;
+    if (!gfx->begin(useQspi * 1000000)) LOGE("early gfx->begin() failed!");
+    panel->setBrightness(200);
+    initRotSpan();
+    uint16_t *earlyFb = gfx->getFramebuffer();
+    if (earlyFb) {
+      BootAnimation::render(earlyFb, 0, bootBrand);
+      gfx->flush();
+    }
+    LOGI("early display on: qspi=%d bootBrand=%d", useQspi, bootBrand);
+  }
+
   // T-117（方案 B'）：语音初始化提到所有 PSRAM 大客户之前。
   // 当前 setup 顺序里 gfx->begin / iconBuf / imgs[i].show+recv / initDoubleBuffer
   // 会先吃掉数 MB PSRAM，等 mn7_cn 的 model_create 再把权重搬进 PSRAM 时只剩 ~3 MB，
@@ -195,8 +220,12 @@ void setup() {
     if (qspiMHz != 40 && qspiMHz != 60 && qspiMHz != 80) qspiMHz = 40;
   }
   gInstrumentBegin();
-  if (!gfx->begin(qspiMHz * 1000000)) LOGE("gfx->begin() failed!");
-  panel->setBrightness(200);
+  // T-137 方案2：屏幕已在前面"最小点亮集"处 begin 过，这里不再重复初始化
+  // （二次 begin 会重置 panel 并清掉已画好的开机 logo）。仅当早期 begin 失败时兜底。
+  if (!gfx->getFramebuffer()) {
+    if (!gfx->begin(qspiMHz * 1000000)) LOGE("gfx->begin() failed!");
+    panel->setBrightness(200);
+  }
 
   iconBuf = (uint16_t *)ps_malloc(ICON_BUF_W * ICON_BUF_H * 2);   // v1.8.1 图标缓存
   if (!iconBuf) resourceLogAllocFailure("icon-cache", ICON_BUF_W * ICON_BUF_H * 2, MALLOC_CAP_SPIRAM);
