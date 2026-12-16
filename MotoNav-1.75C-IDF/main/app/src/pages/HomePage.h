@@ -31,7 +31,8 @@ char homeClockDate[11]={};
 #include "dials/DialHalo.h"
 // PLAN-082 / T-130：夏日圆盘（Summer R5）精简版：材质光环 + 立体浮动数字 + 双核整帧重画。
 #include "dials/DialSummer.h"
-#include "../core/DogAnim.h"
+// PLAN-086 / T-136：DOG2 多组解码器（静态财神 + 图片序列），替代旧 DogAnim 单帧动画。
+#include "../core/DogPack.h"
 #include "dials/DialDog.h"
 // 怀表风三款：共用一个参数化模板（DialPocket），必须先于三款具体表盘。
 #include "dials/DialPocket.h"
@@ -324,7 +325,7 @@ bool dialPickerCapture(int id, uint16_t *thumb) {
     case DIAL_BLACK: DialBlack::draw(valid, hour, minute, second); break;
     case DIAL_MINIMAL: DialMinimal::draw(valid, hour, minute, second); break;
     case DIAL_DOG:
-      if (DogAnim::ensureBuffers() && DialDog::draw(now)) break;
+      if (DialDog::draw(now)) break;
       DialDog::drawUnavailable();
       break;
     case DIAL_ROBO_FACE: {              // 独立静态表情实例，固定 HAPPY，避免污染正在播放的主表情
@@ -464,7 +465,7 @@ void dialPickerTick() {
 }
 
 void drawHomeClock(bool force);          // 定义在下方，dialStyleSet 要先看到声明
-void dialDogRelease() { DogAnim::releaseBuffers(); }
+void dialDogRelease() { DogPack::releaseBuffers(); }
 void dialStyleSave() {
   Preferences pr;
   if (pr.begin("motonav", false)) { pr.putInt("dialstyle", dialStyle); pr.putInt("dialrev", 2); pr.end(); }
@@ -548,22 +549,19 @@ void drawHomeClock(bool force=false) {
     return;
   }
   if (dialStyle == DIAL_DOG) {
-    static int lastDogFrame = -1;
+    // PLAN-086：财神静止，无动画帧；只在分钟/天气状态变化或 force 时重绘。
+    static int64_t lastDogKey = -1;
     static bool dogErrorShown = false;
-    if (force) { DialDog::enter(now); lastDogFrame = -1; dogErrorShown = false; }
-    if (!DogAnim::ensureBuffers()) {
-      if (!dogErrorShown) {
-        DialDog::drawUnavailable(); drawStatus(); needFlush = true; dogErrorShown = true;
-      }
+    if (force) { lastDogKey = -1; dogErrorShown = false; }
+    const int64_t key = DialDog::stateKey(now);
+    if (!force && key == lastDogKey && !dogErrorShown) return;
+    if (!DialDog::draw(now)) {
+      if (!dogErrorShown) { DialDog::drawUnavailable(); dogErrorShown = true; }
+      needFlush = true;
       return;
     }
     dogErrorShown = false;
-    const int frame = DialDog::frameAt(now);
-    if (!force && frame == lastDogFrame) return;
-    lastDogFrame = frame;
-    if (!DialDog::draw(now)) {
-      DialDog::drawUnavailable(); dogErrorShown = true;
-    }
+    lastDogKey = key;
     drawStatus();
     needFlush = true;
     return;
