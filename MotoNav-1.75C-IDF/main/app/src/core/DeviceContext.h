@@ -1,5 +1,15 @@
 #pragma once
 // 依赖、板级对象、布局常量和共享运行状态。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
+//
+// MUSIC_CONTROL_ENABLED 音乐控制总开关（默认 0 = 彻底屏蔽）：
+//   0 = 屏蔽音乐页、音乐 BLE 命令(#Z/#ZACK/#HM/#ML/#LY/#AMS?)、AMS GATT 客户端、
+//       HID 媒体键、音乐/歌词状态上报与歌词位图接收；相关代码全部保留，改回 1 即恢复。
+//   1 = 恢复音乐控制全部行为。
+// 注意：本开关不影响 ANCS 来电通知、导航/巡航、G 仪表，也不影响 mediaConnectionEpoch
+//       （栅格地图/G 仪表/设备控制共用的连接代次，绝不可随音乐一起屏蔽）。
+#ifndef MUSIC_CONTROL_ENABLED
+#define MUSIC_CONTROL_ENABLED 0
+#endif
 #include "Arduino_GFX_Library.h"
 #include "../../pin_config.h"
 #include <Wire.h>

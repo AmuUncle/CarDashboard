@@ -287,8 +287,10 @@ void setup() {
   txChar = svc->createCharacteristic(TX_UUID, BLECharacteristic::PROPERTY_NOTIFY);   // v2.0
   txChar->addDescriptor(new BLE2902());
   svc->start();
-  initMediaHid(server);
-  appleMedia.begin();
+  initMediaHid(server);                                // 保留 HID GATT 空壳服务，维持广播/GATT 结构不变
+#if MUSIC_CONTROL_ENABLED
+  appleMedia.begin();                                  // AMS GAP handler（槽 0）：屏蔽后槽 0 空，不影响 ANCS 槽 1
+#endif
   appleAncs.begin();                                   // PLAN-054：ANCS GAP handler 注册到槽 1
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(SERVICE_UUID);
@@ -388,6 +390,7 @@ void loop() {
     rasterBuildingCarryOn=false;rasterBuildingCarryEpoch=mediaConnectionEpoch;
   }
   homeClock.tick(millis());
+#if MUSIC_CONTROL_ENABLED
   hidMediaTick();                                      // press/release without blocking navigation
   static uint32_t lyricConnectionEpoch = 0;
   if (lyricConnectionEpoch != mediaConnectionEpoch) {
@@ -395,8 +398,10 @@ void loop() {
     imgs[12].showW = 0; imgs[12].showH = 0; imgs[12].recvId = -1; musicDirty = true;
   }
   appleMedia.tick(bleConnected && bleAuthed && hidMusicMode, bleConnHandle, mediaConnectionEpoch, millis());
+#endif // MUSIC_CONTROL_ENABLED
   // PLAN-054：ANCS 与 AMS 共用同一条链路，enabled 不依赖音乐模式；开关由 $ANCS,0/1 控制。
   appleAncs.tick(ancsEnabled && bleConnected && bleAuthed, bleConnHandle, mediaConnectionEpoch, millis());
+#if MUSIC_CONTROL_ENABLED
   static int lastControlMask = -1;
   int controlMask = appleMedia.controlMask();
   if (lastControlMask != controlMask) { lastControlMask = controlMask; pendingMediaStatus = String("AMC,") + controlMask; musicDirty = true; LOGI("MEDIA AMS controls=%d", controlMask); }
@@ -413,6 +418,7 @@ void loop() {
   }
   static unsigned long mediaDrawAt = 0;
   if (hidMusicMode && appleMedia.available && millis() - mediaDrawAt >= 1000) { mediaDrawAt = millis(); musicDirty = true; }
+#endif // MUSIC_CONTROL_ENABLED
   saveRotIfDue();                                      // v6.4
   // v6.5 连上 60 秒还没通过验证（不是自己的手机）：断开，让自己的手机能连
 #if defined(CONFIG_NIMBLE_ENABLED)
@@ -560,7 +566,9 @@ void loop() {
     }
   }
 
+#if MUSIC_CONTROL_ENABLED
   musicTick();
+#endif
   weatherTick();                                       // v5.3 天气页
   if (inNav && navDirty && !fxOn && !callOn && !pairOn && page == 0 && !sliding) {
     drawNavFrame();

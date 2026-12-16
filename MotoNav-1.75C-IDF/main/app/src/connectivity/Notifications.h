@@ -18,13 +18,16 @@ void sendPendingAck() {
     deviceControls.dirty=true;controlPowerStatus();
     txChar->setValue((uint8_t *)"U,1", 3);
     txChar->notify();
+#if MUSIC_CONTROL_ENABLED
     txChar->setValue((uint8_t *)"CAP,HID,1", 9); txChar->notify();
     txChar->setValue((uint8_t *)"CAP,LYR,1", 9); txChar->notify();
     pendingHidStatus = String("HID,") + (hidMusicMode ? 1 : 0) + "," + (hidMediaReady() ? 1 : 0);
     appleMedia.resend();
     pendingLyricsStatus = String("ML,") + (musicLyrics ? 1 : 0);
     pendingMediaStatus = String("AMC,") + appleMedia.controlMask();
+#endif // MUSIC_CONTROL_ENABLED
   }
+#if MUSIC_CONTROL_ENABLED
   if (pendingLyricsStatus.length()) { txChar->setValue((uint8_t *)pendingLyricsStatus.c_str(), pendingLyricsStatus.length()); txChar->notify(); pendingLyricsStatus = ""; }
   if (pendingMediaStatus.length()) { txChar->setValue((uint8_t *)pendingMediaStatus.c_str(), pendingMediaStatus.length()); txChar->notify(); pendingMediaStatus = ""; }
   uint8_t amsFrame[139]; size_t amsSize = 0;
@@ -33,6 +36,7 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)pendingHidStatus.c_str(), pendingHidStatus.length());
     txChar->notify(); pendingHidStatus = "";
   }
+#endif // MUSIC_CONTROL_ENABLED
   if (pendingBootAck.length()) {
     txChar->setValue((uint8_t *)pendingBootAck.c_str(), pendingBootAck.length());
     txChar->notify(); pendingBootAck = "";

@@ -130,6 +130,7 @@ void handleText(const String &m) {
       trafficLightLab.phases[1].valid(millis()),trafficLightLab.phases[2].valid(millis()),trafficLightLab.phases[3].valid(millis()));
     return;
   }
+#if MUSIC_CONTROL_ENABLED
   if (m.startsWith("#LY,")) {
     unsigned long gen = 0; unsigned title = 0, artist = 0;
     if (sscanf(m.c_str(), "#LY,%lu,%u,%u", &gen, &title, &artist) == 3 && gen == appleMedia.generation &&
@@ -166,6 +167,7 @@ void handleText(const String &m) {
     pendingHidStatus = String("HID,") + (hidMusicMode ? 1 : 0) + "," + (hidMediaReady() ? 1 : 0);
     return;
   }
+#endif // MUSIC_CONTROL_ENABLED
   // A dedicated command: no navigation state or screen invalidation.
   if (m.startsWith("#BOOT,")) {
     int id = BootAnimation::parse(m.c_str() + 6);
@@ -325,8 +327,11 @@ void handleText(const String &m) {
     voiceSettingsAck();   // 无论设置成功与否都回当前权威值，App 据此刷新滑块
     return;
   }
+#if MUSIC_CONTROL_ENABLED
   if (m == "#AMS?") { appleMedia.resend(); return; }
+#endif
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
+#if MUSIC_CONTROL_ENABLED
   if (m.startsWith("#ZACK,")) {
     if (hidMusicMode) return;
     musicAck = constrain(m.substring(6).toInt(), 0, 5);
@@ -339,6 +344,7 @@ void handleText(const String &m) {
     }
     return;
   }
+#endif // MUSIC_CONTROL_ENABLED
   if (m == "P") return;                                 // 心跳
   if (m == "C") { stopArriveFx(); progReset(); resetNavState(); drawWaiting(WAIT_READY); return; }
 
