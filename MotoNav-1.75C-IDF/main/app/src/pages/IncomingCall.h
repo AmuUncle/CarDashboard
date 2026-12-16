@@ -42,6 +42,11 @@ void gInstrumentTap(int x,int y);
 void dragEnd();
 void dragAbort();
 void touchVectorToCanvas(float &dx, float &dy);
+namespace AppCenter {
+  inline void tap(int x, int y);
+  inline void setSelected(int x, int y);
+  inline void clearSelection();
+}  // 完整定义在 AppCenter.h
 
 // 读触摸：按下 → 报坐标；来电时按住够久 → 接听；拖动 → 跟手换页（v5.5）
 // 手指离开超过 0.15 秒才算松开（防止读数偶尔丢一下）
@@ -69,6 +74,7 @@ void touchPoll() {
       dragTouchBegin();
       pendingEvt = "T,P," + String(x[0]) + "," + String(y[0]);
       if (page == 2 && !callOn && !pairOn) { musicPressed = musicButtonAt(x[0], y[0]); musicDirty = true; }
+      if (page == 4 && !callOn && !pairOn) AppCenter::setSelected(x[0], y[0]);  // 应用中心：按住缩小图标
       if (fxOn && !callOn) { stopArriveFx(); touchEat = true; }          // v7.1 点一下结束到达特效
     }
     touchX1 = x[0]; touchY1 = y[0];
@@ -90,7 +96,11 @@ void touchPoll() {
         }
       }
     } else if (callOn || pairOn || touchEat || fxOn || cruiseExitConfirm || sysMenuOn) dragAbort();
-    else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
+    else {
+      // 应用中心：手指在图标间移动时跟随更新缩小项（滑动换页时由 setSelected 内部忽略）
+      if (page == 4 && !dragging) AppCenter::setSelected(touchX1, touchY1);
+      dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
+    }
   } else if (touchDown && now - touchLastSeen > 80) {
     // 触摸诊断（$LOG,2 可见）：hold=按下到松开，gap=最后一次读到触点到松开的间隔。
     // 若按住很久 gap 也很大，说明手指还在屏上却读不到点。
@@ -99,6 +109,7 @@ void touchPoll() {
          (unsigned long)(now - touchHoldAt), (unsigned long)(now - touchLastSeen));
     touchDown = false;
     touchHoldAt = 0;
+    if (page == 4) AppCenter::clearSelection();            // 应用中心：松手还原图标
     // PLAN-076/T-099：电源键长按系统菜单的触摸命中（松手时判定，优先级高于其它弹层）。
     if (sysMenuOn) {
       const bool still = abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
@@ -149,6 +160,7 @@ void touchPoll() {
       if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) musicTap(touchX0, touchY0);
       if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
+      if (page == 4 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) AppCenter::tap(touchX0, touchY0);
       dragEnd();
     }
     pickerOpenedThisTouch = false;

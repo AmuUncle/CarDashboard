@@ -26,14 +26,22 @@ inline Target move(int page, int detail, bool horizontal, int sign) {
     if (page == 0 && sign < 0) return {1, 0, true};
 #endif
     if (page == 1 && detail == 0 && sign > 0) return {0, 0, true};
+    // 应用中心 / 子应用：右滑(sign>0)退出。page4→主页，page5→应用中心。
+    if (page == 4 && sign > 0) return {0, 0, true};
+    if (page == 5 && sign > 0) return {4, 0, true};
     return none;
   }
 #if G_INSTRUMENT_PAGE_ENABLED
   // 主页与 G 仪表构成双向切换；上下两个方向都在这两页之间切换。
+  // G 页与应用中心共用主页垂直手势：G 页开启时优先，应用中心不占入口。
   if (page == 0) return {3, 0, true};
   if (page == 3) return {0, 0, true};
+#else
+  // G 页屏蔽：垂直手势只保留主页上滑(sign<0)进应用中心。
+  // 退出改为右滑（见上方 horizontal 分支）：page4→主页、page5→应用中心。反向手势不响应。
+  if (page == 0 && sign < 0) return {4, 0, true};
 #endif
-  // G 页屏蔽时主页上下滑落到这里返回 none（不响应）；天气页 detail 上下切换不受影响。
+  // 其余页面（天气页 detail 上下切换）不受影响。
   if (page != 1) return none;
   if (detail == 0) return {1, sign > 0 ? 1 : 2, true};
   if (detail == 1 && sign < 0) return {1, 0, true};

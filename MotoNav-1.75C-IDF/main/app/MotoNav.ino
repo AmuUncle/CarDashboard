@@ -8,6 +8,7 @@
 #include "esp_rom_sys.h"
 #include "src/core/DeviceContext.h"
 #include "src/core/Log.h"
+#include "src/core/CpuMonitor.h"   // 资源监控：idle hook CPU 占用采样（注册回调，零 runtime-stats 开销）
 #include "src/diagnostics/ResourceDiagnostics.h"
 #include "src/core/FunctionDeclarations.h"
 #include "src/connectivity/Bluetooth.h"
@@ -41,6 +42,7 @@
 #include "src/pages/NotificationBanner.h"   // PLAN-054：ANCS 通知消费 + 顶部横幅（依赖 IncomingCall 的 callOn/callNum）
 #include "src/pages/WeatherPage.h"
 #include "src/pages/PageNavigation.h"
+#include "src/pages/AppCenter.h"   // 应用中心：依赖 PageNavigation 的 touchVectorToCanvas；实现 draw/tap/选中缩放
 #include "src/power/ScreenSaver.h"  // PLAN-066/T-089：闲时屏保（依赖上面的页面状态变量，故放在 PageNavigation.h 之后）
 #include "src/map/MapState.h"
 #include "src/map/VectorMapReceiver.h"
@@ -100,6 +102,7 @@ void setup() {
   Serial.setTxTimeoutMs(0);   // 没打开串口监视器时打印不等待（v1.2 的修复）
   LOGI("Reset reason=%d, sleep wake=%d", (int)esp_reset_reason(),
                 (int)esp_sleep_get_wakeup_cause());
+  CpuMonitor::init();                                      // 资源监控：注册每核 idle hook（与 WDT 共存）
   resourceMemProbe("setup.baseline");                      // T-120 内部 RAM 时间线起点
 
   // T-122：快速刷屏 DMA 缓冲（2×4KB）提前到内存最充裕处预留。
@@ -484,6 +487,11 @@ void loop() {
     if(pairOn)drawPairScreen();
     else if(callOn)drawCallScreen();
     else renderPage(page,wxDetail);
+  }
+  // 资源监控（page 5）：静态页每秒重绘一次刷新 CPU/内存/蓝牙/语音数据。
+  if(page == 5 && !sliding) {
+    static uint32_t resDrawAt = 0;
+    if(millis() - resDrawAt >= 1000) { resDrawAt = millis(); renderPage(5, 0); }
   }
   // 3. 进度环动画；小地图模式下连续刷新（v2.2 不再限制帧间隔）
   animateRing();

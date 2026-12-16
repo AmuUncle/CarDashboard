@@ -6,6 +6,8 @@
 extern GInstrument::Estimator gEstimator;
 extern GInstrument::Output gOutput;
 extern int gState;
+namespace AppCenter { inline void draw(); inline void resetOnLeave(); }  // 完整定义在 AppCenter.h（本文件之后包含）
+namespace ResourceMonitor { inline void draw(); inline void onEnter(); }  // 完整定义在 ResourceMonitor.h（经 AppCenter.h 间接包含，在本文件之后）
 unsigned gScaleIndex=1;
 float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
 void drawGInstrument() {
@@ -186,11 +188,14 @@ static inline uint16_t dim565(uint16_t c, uint32_t k) {   // k: 0~32，32 = 原�
 
 // 画一个页面到画布（不改当前页）
 void renderPage(int p, int detail) {
+  namespace AC = AppCenter;  // AppCenter.h 在本文件之后包含，此处仅前向引用 draw()
   int keep = page;
   int keepDetail = wxDetail;
   bool ks = sliding;
   page = p; sliding = false;
-  if (p == 3) drawGInstrument();
+  if (p == 5) ResourceMonitor::draw();
+  else if (p == 4) AC::draw();
+  else if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
   else if (p == 1) { wxDetail = detail; drawWeather(); }
   else if (inNav) drawNavFrame();
@@ -408,7 +413,12 @@ void slideCommit() {
   pageAt = millis();
   // 合成到终点时画布上已经是完整的新页面，不需要再拷贝
   needFlush = true; frameIsMap = false;
-  if (page == 3) {
+  if (page == 4) {
+    onWaitScreen = false;                                   // 应用中心：静态页，合成即完成
+    AppCenter::resetOnLeave();                              // 清残留选中态
+  } else if (page == 5) {
+    onWaitScreen = false;                                   // 资源监控：静态页，合成即完成
+  } else if (page == 3) {
     onWaitScreen = false;
   } else if (page == 2) {
     onWaitScreen = false; musicDirty = true; pendingEvt = "T,M,Q";

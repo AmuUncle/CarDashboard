@@ -40,6 +40,8 @@ idf_component_register(
         "app/resources/halo_plate.cpp"
         # PLAN-082 / T-130：夏日圆盘材质索引图 + Q4 数字轮廓表（独立 TU 避免拖慢主编译单元）。
         "app/resources/summer_tables.cpp"
+        # 应用中心 9 个占位图标，APPI v1（96x96 RGB565+alpha RLE，131KiB，独立 TU）。
+        "app/resources/apps_icons.cpp"
         # PLAN-044：超速红环 alpha 遮罩 RLE（运行时叠加），独立 TU。
         # 替代原 cruise_bg_over.cpp（预合成超速图 424KiB），省 357.5KiB Flash。
         "app/resources/cruise_glow.cpp"
