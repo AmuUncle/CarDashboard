@@ -13,6 +13,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* lunar.c 以 C 编译，Calendar.h 以 C++ 调用：必须用 C 链接约定，
+ * 否则 C++ 按修饰名（lunar_from_ymd(int,int,int,lunar_info_t*)）查找而链接失败。 */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* 农历信息（out 参数，由 lunar_from_ymd 填充） */
 typedef struct {
     int  year;    /* 农历年（2026）——已按春节分界回退，非公历年 */
@@ -35,3 +41,7 @@ const char *lunar_month_name(int lunar_month, bool leap);
 
 /* 农历日→名称（"初一".."初十"、"十一".."二十"、"廿一".."三十"）。 */
 const char *lunar_day_name(int lunar_day);
+
+#ifdef __cplusplus
+}
+#endif
