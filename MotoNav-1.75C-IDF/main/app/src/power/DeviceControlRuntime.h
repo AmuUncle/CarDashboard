@@ -41,6 +41,14 @@ void controlBootTick() {
     if(cruiseExitConfirm)cruiseExitConfirmAt = bootNow;   // 每次打开重新计时 10s
     controlWakeFrame = true;
   }
+  if(event==1 && page==8 && !deviceControls.asleep){      // 答案之书：BOOT 短按翻页（轻触之外的第二触发）
+    AnswerBook::activate();
+    controlWakeFrame = true;
+  }
+  if(event==1 && page==9 && !deviceControls.asleep){      // 万年历：BOOT 短按回今天
+    Calendar::goToday();
+    controlWakeFrame = true;
+  }
   if(event==2){controlCancelGestures();controlWakeFrame=true;controlFeedbackUntil=millis()+1000;}  // 长按锁屏，含清弹层
   if(event==3){controlWake();}
 }

@@ -8,6 +8,8 @@
 #include "ResourceMonitor.h"   // 第 1 格 → 资源监控（page 5）；依赖已由调用方满足
 #include "TripComputer.h"      // 第 2 格 → 行车电脑（page 6）
 #include "DrivingDynamics.h"   // 第 3 格 → 驾驶动态（page 7）
+#include "AnswerBook.h"        // 第 4 格 → 答案之书（page 8）
+#include "Calendar.h"          // 第 5 格 → 万年历（page 9）
 
 namespace AppCenter {
 
@@ -118,6 +120,15 @@ inline void tap(int rawX, int rawY) {
     onWaitScreen = false;
     DrivingDynamics::onEnter();
     DrivingDynamics::draw();
+  } else if (slot == 3) {
+    page = 8;
+    onWaitScreen = false;
+    AnswerBook::onEnter();
+    AnswerBook::draw();
+  } else if (slot == 4) {
+    page = 9;
+    onWaitScreen = false;
+    Calendar::onEnter();
   }
 }
 

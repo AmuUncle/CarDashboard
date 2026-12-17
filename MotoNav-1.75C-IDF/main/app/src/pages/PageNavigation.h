@@ -10,6 +10,8 @@ namespace AppCenter { inline void draw(); inline void resetOnLeave(); }  // 完�
 namespace ResourceMonitor { inline void draw(); inline void onEnter(); }  // 完整定义在 ResourceMonitor.h（经 AppCenter.h 间接包含，在本文件之后）
 namespace TripComputer   { inline void draw(); inline void tick(uint32_t); inline void tap(int, int); }  // TripComputer.h
 namespace DrivingDynamics{ inline void draw(); inline void tick(uint32_t); }                              // DrivingDynamics.h
+namespace AnswerBook    { inline void draw(); inline void onEnter(); inline void tick(uint32_t); }        // AnswerBook.h
+namespace Calendar      { inline void draw(); inline void onEnter(); inline void tick(uint32_t); }        // Calendar.h（经 AppCenter.h 间接包含）
 unsigned gScaleIndex=1;
 float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
 void drawGInstrument() {
@@ -198,6 +200,8 @@ void renderPage(int p, int detail) {
   if (p == 5) ResourceMonitor::draw();
   else if (p == 6) TripComputer::draw();
   else if (p == 7) DrivingDynamics::draw();
+  else if (p == 8) AnswerBook::draw();
+  else if (p == 9) Calendar::draw();
   else if (p == 4) AC::draw();
   else if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
@@ -424,6 +428,12 @@ void slideCommit() {
     onWaitScreen = false;                                   // 资源监控：静态页，合成即完成
   } else if (page == 6 || page == 7) {
     onWaitScreen = false;                                   // 行车电脑/驾驶动态：静态应用页
+  } else if (page == 8) {
+    onWaitScreen = false;                                   // 答案之书：静态应用页
+    AnswerBook::onEnter();                                  // 从右滑进入时重置为主界面
+  } else if (page == 9) {
+    onWaitScreen = false;                                   // 万年历：静态应用页
+    Calendar::onEnter();                                    // 右滑进入时回到今天
   } else if (page == 3) {
     onWaitScreen = false;
   } else if (page == 2) {

@@ -48,6 +48,8 @@ namespace AppCenter {
   inline void clearSelection();
 }  // 完整定义在 AppCenter.h
 namespace TripComputer { inline void tap(int x, int y); }  // 完整定义在 TripComputer.h（清零区点按）
+namespace AnswerBook { inline void tap(int x, int y); }    // 完整定义在 AnswerBook.h（轻触翻页）
+namespace Calendar { inline void tap(int x, int y); }      // 完整定义在 Calendar.h（翻月/选日）
 
 // 读触摸：按下 → 报坐标；来电时按住够久 → 接听；拖动 → 跟手换页（v5.5）
 // 手指离开超过 0.15 秒才算松开（防止读数偶尔丢一下）
@@ -158,11 +160,17 @@ void touchPoll() {
       dragAbort();
     } else if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else {
-      if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) musicTap(touchX0, touchY0);
-      if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
-      if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
-      if (page == 4 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) AppCenter::tap(touchX0, touchY0);
-      if (page == 6 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) TripComputer::tap(touchX0, touchY0);
+      // 用松手瞬间的 page 快照分发：AppCenter::tap 会在同一次事件里切到 app 页，
+      // 若继续按新 page 判断，进答案之书的同一点击会被二次分发成"翻页"（一进去就翻页中）。
+      const int tapPage = page;
+      const bool tapStill = abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36;
+      if (tapPage == 2 && tapStill) musicTap(touchX0, touchY0);
+      else if (tapPage == 3 && tapStill) gInstrumentTap(touchX0, touchY0);
+      else if (tapPage == 1 && tapStill) weatherTap();
+      else if (tapPage == 4 && tapStill) AppCenter::tap(touchX0, touchY0);
+      else if (tapPage == 6 && tapStill) TripComputer::tap(touchX0, touchY0);
+      else if (tapPage == 8 && tapStill) AnswerBook::tap(touchX0, touchY0);
+      else if (tapPage == 9 && tapStill) Calendar::tap(touchX0, touchY0);
       dragEnd();
     }
     pickerOpenedThisTouch = false;

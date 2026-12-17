@@ -1,0 +1,69 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ESP-IDF: 设置目标 esp32s3",
+      "type": "shell",
+      "detail": "点源 IDF 5.5.6 PowerShell 环境，在 MotoNav-1.75C-IDF 中执行 idf.py set-target esp32s3",
+      "command": ". 'D:/Espressif/Espressif/tools/Microsoft.v5.5.6.PowerShell_profile.ps1'\nSet-Location '${workspaceFolder}/MotoNav-1.75C-IDF'\nidf.py set-target esp32s3",
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "shell": {
+          "executable": "powershell.exe",
+          "args": ["-NoProfile", "-ExecutionPolicy", "Bypass"]
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "ESP-IDF: 烧录并监听 (COM3)",
+      "type": "shell",
+      "detail": "点源 IDF 5.5.6 PowerShell 环境，在 MotoNav-1.75C-IDF 中执行 idf.py -p COM3 flash monitor",
+      "command": ". 'D:/Espressif/Espressif/tools/Microsoft.v5.5.6.PowerShell_profile.ps1'\nSet-Location '${workspaceFolder}/MotoNav-1.75C-IDF'\nidf.py -p COM3 flash monitor",
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "shell": {
+          "executable": "powershell.exe",
+          "args": ["-NoProfile", "-ExecutionPolicy", "Bypass"]
+        }
+      },
+      "problemMatcher": [],
+      "instanceLimit": 1,
+      "group": "build",
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "ESP-IDF: 设置目标 + 烧录监听 (COM3)",
+      "dependsOn": [
+        "ESP-IDF: 设置目标 esp32s3",
+        "ESP-IDF: 烧录并监听 (COM3)"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      }
+    }
+  ]
+}

@@ -12,10 +12,11 @@ ESP32-S3 + IDF 5.5.6 + Arduino 兼容层，466×466 圆形 AMOLED；单编译单
 - **触摸坐标铁律**：绝对坐标命中（按钮/热区）必须 `antiBurnTouchCompensate(x,y)` + `dx=x-CX,dy=y-CX; touchVectorToCanvas(dx,dy); x=CX+dx;y=CX+dy`（照抄 musicButtonAt）；只有位移量判定（滑动阈值、长按 abs 差）可用原始坐标。TOUCH_FLIP_X/Y=1 会导致原始 y≈171 而按钮画在 y≈267 永远命不中。
 - 流程：讨论→方案文档→用户确认→实施→用户验收→标记完成，状态记根目录 TASKS.md；A/B 级写 docs/plans/PLAN-NNN。每会话流水日志+LOG+蒸馏记忆。
 - **字体铁律（2026-12-17 用户明令，"死规矩"）**：后续所有屏幕文字一律用 `cn24`（`cnText` / `cnTextCentered` / `cnTextVisualCenter` / `cnTextWindow`），**禁止**另起字体、点阵、系统字体或 ASCII 6×8 默认字体（如 `printCentered()`）；只有用户在当轮**明确要求**用别的（例如已指定的 spd80 七段车速数字、纯图形/图标）才例外。缺字一律改 `tools/cn.conf` 补字后重跑 `cn_assets.py`，不许靠换字体绕过。
-- **应用中心导航手势铁律（2026-12-17 用户定稿）**：主页(page0)**上滑**→应用中心(page4)；应用中心**下滑**→主页（右滑出口已移除，page4 右滑无响应）；点按第 1 格→资源监控(page5)；资源监控**右滑**→应用中心。其余 8 格占位点击无响应（未实现）。实现在 `FixedPageLayout::move`：垂直分支 `page0&&sign<0→4`、`page4&&sign>0→0`（放 `#endif` 后与 G 页开关无关）；水平分支仅 `page5&&sign>0→4`。新增页面/手势不得破坏这套方向约定。
+- **应用中心导航手势铁律（2026-12-17 用户定稿）**：主页(page0)**上滑**→应用中心(page4)；应用中心**下滑**→主页（右滑出口已移除，page4 右滑无响应）；点按图标→对应 app 页；app 页（page5 资源监控 / page6 行车电脑 / page7 驾驶动态 / page8 答案之书）统一**右滑**→应用中心；第 5~9 格占位点击无响应（未实现）。实现在 `FixedPageLayout::move`：垂直分支 `page0&&sign<0→4`、`page4&&sign>0→0`（放 `#endif` 后与 G 页开关无关）；水平分支 `(page5||page6||page7||page8)&&sign>0→4`。新增页面/手势不得破坏这套方向约定。
+- **App 文档维护铁律（2026-12-17 用户明令）**：`MotoNav-1.75C-IDF/docs/APPS-应用功能清单.md` 是应用功能权威清单。后续每新增一个 app、或修改任一 app 的功能/交互/文案/数据源，必须同步更新该文档（总览表 + 逐项说明 + 变更记录），不得遗漏；涉及导航方向还要同步上面这条铁律。
 
 ## 表盘
-编号以 `DeviceContext.h:enum DialStyleId` 为准：**0~11 共 12 款**，DIAL_COUNT=12（0经典/1数字/2运动/3速度/4罗马/5阿拉伯/6黑盘/7极简/8渐变速度/9招财犬/10 robot-face/11 halo 光环速度盘）。旧 id=10 别名已废：`#DIAL,10`=表情盘；`#DIAL,11` 现为 Halo（早期"失效"结论已作废）；NVS `dialrev=2` 一次性迁移（旧11→10、旧10→8）。
+编号以 `DeviceContext.h:enum DialStyleId` 为准：**0~13 共 14 款**，DIAL_COUNT=14（0经典/1数字/2运动/3速度/4罗马/5阿拉伯/6黑盘/7极简/8渐变速度/9招财犬/10 robot-face/11 halo 光环速度盘/12 summer/13 驾驶员表盘）。旧 id=10 别名已废：`#DIAL,10`=表情盘；`#DIAL,11` 现为 Halo（早期"失效"结论已作废）；NVS `dialrev=2` 一次性迁移（旧11→10、旧10→8）。
 - **Halo 表盘（T-128/PLAN-081，2026-12-15 用户烧录验收通过，commit 42a80a1）**：只保留车速数字+km/h+光环+指针+红弧+底部校时时间；姿态/挡位/电量/续航/双核不进固件。底板 PC 离线烘焙成 `resources/halo_plate.cpp`（848KiB rodata，独立 TU，tools/halo_bake 重烘焙用 ziglang），`DialHalo.h` 固定相机 retained 逐行合成、运行时零 3D。光带颜色随车速变（40橙/120粉紫/240橙红），源 `hues[]` 在 `halo_tables.inc`。**坑**：Halo 自驱分支若提前 return，必须自己调 `homeClock.format()` 并用 `homeClock.minuteKey()` 作脏判断，否则底部时间永远卡 `--:--`（切盘才好的根因）；未校时 format 写字面量 `--:--` 非空串，占位判断用 strcmp 而非 `[0]!=0`。
 - 切表盘入口 = 主页原地长按 650ms（位移<12px）弹选择器 + 左右滑≥44px + 轻点确认，或 BLE `#DIAL,n`；不要恢复设置页/`dialCycle()` 依赖。
 - 4/5/6 共用 `DialPocket.h` 参数化模板（Style 结构体）；加新款 = 一个表盘头 + HomePage 一个 case。绘制序：盘面→表壳环→刻度→分钟数字→主数字→副秒盘→时分针→中心毂。

@@ -68,6 +68,8 @@ idf_component_register(
         "app/libraries/robot_face/src/face_noise.c"
         "app/libraries/robot_face/src/face_overlays.c"
         "app/libraries/robot_face/src/face_presets.c"
+        # PLAN-088 / T-108：公历→农历换算（独立 C TU，纯查表，1901~2099）
+        "app/src/time/lunar.c"
     INCLUDE_DIRS
         "."
         "compat"
@@ -75,6 +77,7 @@ idf_component_register(
         "app/src"
         "app/src/audio"
         "app/src/voice"
+        "app/src/time"
         "app/libraries/GFX_Library_for_Arduino/src"
         "app/libraries/SensorLib/src"
         "app/libraries/MotoNavIpcStackGuard"

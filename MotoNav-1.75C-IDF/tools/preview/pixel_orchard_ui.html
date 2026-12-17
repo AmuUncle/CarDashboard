@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>像素果园 · UI 预览</title>
+<style>
+  :root{
+    --bg:#0a0f0b; --panel:#111a13; --line:#223526;
+    --green:#9BE870; --dim:#7C9A80; --dim2:#4E6B54;
+    --txt:#EAF6E9; --amber:#FFD166; --red:#FF6B6B;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);
+    font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+    min-height:100vh;padding:32px 24px 48px;display:flex;flex-direction:column;align-items:center}
+  h1{font-size:20px;font-weight:500;letter-spacing:2px;margin-bottom:6px}
+  .sub{font-size:13px;color:var(--dim);margin-bottom:28px;text-align:center;line-height:1.8}
+  .stage{display:flex;gap:36px;flex-wrap:wrap;justify-content:center}
+  .unit{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .unit .cap{font-size:14px;color:var(--dim);letter-spacing:.5px}
+  .unit .cap b{color:var(--green);font-weight:500}
+  .screen{width:360px;height:360px;border-radius:50%;position:relative;overflow:hidden;
+    background:radial-gradient(circle at 50% 34%,#14261a 0%,#0a130d 72%);
+    box-shadow:0 0 0 2px #263b2a,0 18px 60px rgba(0,0,0,.72),inset 0 0 90px rgba(120,220,120,.06)}
+  .screen svg{position:absolute;inset:0;width:100%;height:100%}
+  .legend{margin-top:34px;max-width:1140px;background:var(--panel);border:1px solid var(--line);
+    border-radius:12px;padding:18px 22px;font-size:13px;color:var(--dim);line-height:1.9}
+  .legend h3{font-size:13px;color:var(--txt);font-weight:500;margin-bottom:8px}
+  .legend .row{display:flex;gap:26px;flex-wrap:wrap}
+  .legend b{color:var(--green);font-weight:500}
+</style>
+</head>
+<body>
+  <h1>像素果园 · PIXEL ORCHARD</h1>
+  <div class="sub">应用中心第 5 格 · page 9 · 466×466 圆屏模拟（预览按 360px 缩放）<br>
+    体感瞄准 · 点屏投果 · 摇一摇翻盘 · 圆屏物理碰撞 · 11 级合成</div>
+
+  <div class="stage">
+    <!-- ============ 开始页 ============ -->
+    <div class="unit">
+      <div class="cap"><b>ST_TITLE</b> 开始页</div>
+      <div class="screen">
+        <svg viewBox="0 0 466 466">
+          <defs>
+            <radialGradient id="glow1"><stop offset="0" stop-color="#2A4A32" stop-opacity=".7"/><stop offset="1" stop-color="#0A130D" stop-opacity="0"/></radialGradient>
+          </defs>
+          <circle cx="233" cy="233" r="220" fill="url(#glow1)"/>
+          <!-- 装饰网格 -->
+          <g stroke="#1C3220" stroke-width="1" opacity=".7">
+            <path d="M60 233H406 M233 60V406"/>
+            <circle cx="233" cy="233" r="80" fill="none"/>
+            <circle cx="233" cy="233" r="150" fill="none" stroke-dasharray="3 9"/>
+          </g>
+          <!-- 标题 -->
+          <text x="233" y="140" text-anchor="middle" fill="#EAF6E9" font-size="42" font-weight="700" letter-spacing="4">像素果园</text>
+          <text x="233" y="178" text-anchor="middle" fill="#7C9A80" font-size="15" letter-spacing="1">把一个果园，装进圆屏里</text>
+          <line x1="203" y1="196" x2="263" y2="196" stroke="#9BE870" stroke-width="2"/>
+          <!-- 三颗装饰水果（像素脸） -->
+          <g transform="translate(170,232)">
+            <circle r="20" fill="#E008"/><rect x="-8" y="-6" width="4" height="5" fill="#0A130D"/><rect x="4" y="-6" width="4" height="5" fill="#0A130D"/><path d="M-5 5 Q0 10 5 5" stroke="#0A130D" stroke-width="2" fill="none"/>
+          </g>
+          <g transform="translate(233,222)">
+            <circle r="26" fill="#F818"/><rect x="-9" y="-8" width="5" height="4" fill="#0A130D"/><rect x="4" y="-8" width="5" height="4" fill="#0A130D"/><path d="M-7 4 Q0 12 7 4" stroke="#0A130D" stroke-width="2" fill="none"/>
+          </g>
+          <g transform="translate(298,236)">
+            <circle r="17" fill="#8010"/><rect x="-7" y="-4" width="4" height="4" fill="#0A130D"/><rect x="3" y="-4" width="4" height="4" fill="#0A130D"/><circle cx="0" cy="5" r="2" fill="#0A130D"/>
+          </g>
+          <!-- 按钮 -->
+          <rect x="168" y="292" width="130" height="34" rx="8" fill="#9BE870"/>
+          <text x="233" y="314" text-anchor="middle" fill="#0A130D" font-size="17" font-weight="700" letter-spacing="2">PLAY</text>
+          <rect x="168" y="334" width="130" height="30" rx="7" fill="none" stroke="#4E6B54" stroke-width="1.5"/>
+          <text x="233" y="354" text-anchor="middle" fill="#7C9A80" font-size="14" letter-spacing="2">SOUND · OFF</text>
+          <text x="233" y="394" text-anchor="middle" fill="#4E6B54" font-size="11">最高分  056780</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- ============ 游戏页 ============ -->
+    <div class="unit">
+      <div class="cap"><b>ST_PLAY</b> 游戏页</div>
+      <div class="screen">
+        <svg viewBox="0 0 466 466">
+          <defs>
+            <radialGradient id="glow2"><stop offset="0" stop-color="#1B3524" stop-opacity=".55"/><stop offset="1" stop-color="#0A130D" stop-opacity="0"/></radialGradient>
+          </defs>
+          <circle cx="233" cy="233" r="218" fill="url(#glow2)"/>
+          <!-- HUD -->
+          <text x="40" y="66" fill="#7C9A80" font-size="11">分数</text>
+          <text x="40" y="90" fill="#EAF6E9" font-size="22" font-weight="700" letter-spacing="1">012340</text>
+          <text x="40" y="110" fill="#4E6B54" font-size="10">最高 056780</text>
+          <!-- 下一颗预览 -->
+          <text x="426" y="66" text-anchor="end" fill="#7C9A80" font-size="11">下一颗</text>
+          <g transform="translate(410,90)">
+            <circle r="15" fill="#FD84"/><rect x="-6" y="-5" width="3" height="3" fill="#0A130D"/><rect x="3" y="-5" width="3" height="3" fill="#0A130D"/><path d="M-4 3 Q0 7 4 3" stroke="#0A130D" stroke-width="1.5" fill="none"/>
+          </g>
+          <!-- 警戒线 -->
+          <line x1="86" y1="140" x2="380" y2="140" stroke="#FF6B6B" stroke-width="1.5" stroke-dasharray="6 6" opacity=".55"/>
+          <!-- 果篮边界 -->
+          <circle cx="233" cy="250" r="192" fill="none" stroke="#2E5A38" stroke-width="2"/>
+          <circle cx="233" cy="250" r="192" fill="none" stroke="#9BE870" stroke-width="1" stroke-dasharray="2 12" opacity=".5"/>
+          <!-- 落点准星 -->
+          <line x1="288" y1="146" x2="288" y2="186" stroke="#9BE870" stroke-width="1" stroke-dasharray="4 4" opacity=".8"/>
+          <g transform="translate(288,172)" opacity=".45">
+            <circle r="17" fill="#F818"/><rect x="-6" y="-5" width="3" height="3" fill="#0A130D"/><rect x="3" y="-5" width="3" height="3" fill="#0A130D"/>
+          </g>
+          <polygon points="288,192 283,184 293,184" fill="#9BE870"/>
+          <!-- 果堆：从底部弧面堆积 -->
+          <g transform="translate(233,396)">
+            <circle r="30" fill="#F800"/><rect x="-10" y="-9" width="5" height="5" fill="#0A130D"/><rect x="5" y="-9" width="5" height="5" fill="#0A130D"/><path d="M-8 3 Q0 13 8 3" stroke="#0A130D" stroke-width="2.5" fill="none"/>
+          </g>
+          <g transform="translate(168,386)">
+            <circle r="26" fill="#8010"/><rect x="-9" y="-7" width="4" height="4" fill="#0A130D"/><rect x="5" y="-7" width="4" height="4" fill="#0A130D"/><circle cx="-2" cy="4" r="2.5" fill="#0A130D"/>
+          </g>
+          <g transform="translate(300,388)">
+            <circle r="25" fill="#FD84"/><rect x="-8" y="-7" width="4" height="4" fill="#0A130D"/><rect x="4" y="-7" width="4" height="4" fill="#0A130D"/><path d="M-6 4 Q0 10 6 4" stroke="#0A130D" stroke-width="2" fill="none"/>
+          </g>
+          <g transform="translate(205,344)">
+            <circle r="21" fill="#E008"/><rect x="-7" y="-6" width="4" height="4" fill="#0A130D"/><rect x="3" y="-6" width="4" height="4" fill="#0A130D"/><path d="M-5 3 Q0 9 5 3" stroke="#0A130D" stroke-width="2" fill="none"/>
+          </g>
+          <g transform="translate(262,344)">
+            <circle r="21" fill="#F818"/><rect x="-7" y="-6" width="4" height="4" fill="#0A130D"/><rect x="3" y="-6" width="4" height="4" fill="#0A130D"/><path d="M-5 3 Q0 9 5 3" stroke="#0A130D" stroke-width="2" fill="none"/>
+          </g>
+          <g transform="translate(233,306)">
+            <circle r="17" fill="#FC40"/><rect x="-6" y="-5" width="3" height="3" fill="#0A130D"/><rect x="3" y="-5" width="3" height="3" fill="#0A130D"/><circle cx="0" cy="4" r="2" fill="#0A130D"/>
+          </g>
+          <!-- 合成光环 -->
+          <circle cx="262" cy="344" r="29" fill="none" stroke="#FFD166" stroke-width="2" opacity=".8"/>
+          <text x="262" y="316" text-anchor="middle" fill="#FFD166" font-size="12">+40</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- ============ 结束页 ============ -->
+    <div class="unit">
+      <div class="cap"><b>ST_OVER</b> 结束页</div>
+      <div class="screen">
+        <svg viewBox="0 0 466 466">
+          <circle cx="233" cy="233" r="218" fill="#0A130D"/>
+          <!-- 背景残留果堆（暗） -->
+          <g opacity=".28">
+            <circle cx="233" cy="396" r="30" fill="#F800"/>
+            <circle cx="168" cy="386" r="26" fill="#8010"/>
+            <circle cx="300" cy="388" r="25" fill="#FD84"/>
+            <circle cx="205" cy="344" r="21" fill="#E008"/>
+            <circle cx="262" cy="344" r="21" fill="#F818"/>
+            <circle cx="233" cy="306" r="17" fill="#FC40"/>
+            <circle cx="233" cy="272" r="13" fill="#E008"/>
+          </g>
+          <!-- 遮罩 -->
+          <circle cx="233" cy="233" r="218" fill="#0A130D" opacity=".72"/>
+          <!-- 结束卡片 -->
+          <rect x="86" y="150" width="294" height="170" rx="16" fill="#14261A" stroke="#2E5A38" stroke-width="1.5"/>
+          <text x="233" y="196" text-anchor="middle" fill="#FF6B6B" font-size="24" font-weight="700" letter-spacing="2">果篮满了</text>
+          <line x1="173" y1="210" x2="293" y2="210" stroke="#2E5A38" stroke-width="1"/>
+          <text x="233" y="242" text-anchor="middle" fill="#7C9A80" font-size="12">本局分数</text>
+          <text x="233" y="272" text-anchor="middle" fill="#EAF6E9" font-size="32" font-weight="700">012340</text>
+          <text x="233" y="298" text-anchor="middle" fill="#FFD166" font-size="12">新纪录！</text>
+          <rect x="168" y="344" width="130" height="34" rx="8" fill="#9BE870"/>
+          <text x="233" y="366" text-anchor="middle" fill="#0A130D" font-size="17" font-weight="700" letter-spacing="2">再来一局</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <h3>设计说明（与方案 PLAN-087 对应）</h3>
+    <div class="row">
+      <div><b>体感瞄准</b>：倾斜机身 → 准星左右移动（一阶低通去抖）</div>
+      <div><b>点屏投放</b>：tap → 在准星 x、y≈96 生成水果</div>
+      <div><b>摇一摇</b>：果堆卡住时施加随机冲量重排</div>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <div><b>圆屏物理</b>：边界半径 200，弹性 0.25 / 切向摩擦 0.92，50Hz 步进</div>
+      <div><b>11 级合成</b>：樱桃→…→西瓜，同级碰撞升级</div>
+      <div><b>存档</b>：NVS orchardBest 保存最高分</div>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <div><b>字体</b>：板端全部 cn24（水果表情为纯图形）</div>
+      <div><b>音效</b>：SOUND 按钮占位，本期静音、预留扩展点</div>
+    </div>
+  </div>
+</body>
+</html>

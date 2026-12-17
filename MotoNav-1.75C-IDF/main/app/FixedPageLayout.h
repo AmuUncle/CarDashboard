@@ -27,8 +27,8 @@ inline Target move(int page, int detail, bool horizontal, int sign) {
 #endif
     if (page == 1 && detail == 0 && sign > 0) return {0, 0, true};
     // 子应用：右滑(sign>0)退出回应用中心。应用中心 page4 的返回已改为下滑（见垂直分支）。
-    // page5 资源监控 / page6 行车电脑 / page7 驾驶动态，统一右滑回应用中心（导航铁律）。
-    if ((page == 5 || page == 6 || page == 7) && sign > 0) return {4, 0, true};
+    // page5 资源监控 / page6 行车电脑 / page7 驾驶动态 / page8 答案之书 / page9 万年历，统一右滑回应用中心（导航铁律）。
+    if ((page == 5 || page == 6 || page == 7 || page == 8 || page == 9) && sign > 0) return {4, 0, true};
     return none;
   }
 #if G_INSTRUMENT_PAGE_ENABLED

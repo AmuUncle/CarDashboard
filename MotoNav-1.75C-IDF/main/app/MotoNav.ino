@@ -481,13 +481,16 @@ void loop() {
       deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
       idlePowerSupply.batteryOnly,navigating || interacting))controlSleep();
   screenSaverStateTick(millis());  // PLAN-066：闲时检测（读 idlePowerOffTimer.since，须在 idlePowerOffDue 之后）
-  // PLAN-082：驾驶动态 page7 需要 IMU 采样（G 值/轨迹），加入激活条件。
-  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3 || page==7));
+  // 驾驶动态 page7 需要 IMU 采样（G 值/轨迹）；答案之书 page8 需要 IMU 摇一摇检测。
+  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3 || page==7 || page==8));
   if(!deviceControls.asleep) {
   gInstrumentPageTick();
-  // PLAN-082：两个驾驶向 app 的低频驱动（内部自行节流，仅对应页生效）。
+  // 两个驾驶向 app 的低频驱动（内部自行节流，仅对应页生效）。
   TripComputer::tick(millis());          // 行车电脑：速度梯形积分
   DrivingDynamics::tick(millis());       // 驾驶动态：G 事件去抖计数
+  if(page==8) AnswerBook::shakeTick(millis());  // 答案之书：摇一摇检测（须在 IMU 采样后）
+  AnswerBook::tick(millis());            // 答案之书：翻页动画状态机（内部判 page）
+  Calendar::tick(millis());              // 万年历：每秒检测日期变化（内部判 page/节流）
   if(controlWakeFrame) {
     if(pairOn)drawPairScreen();
     else if(callOn)drawCallScreen();
