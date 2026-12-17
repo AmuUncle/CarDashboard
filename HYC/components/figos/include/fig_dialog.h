@@ -6,6 +6,7 @@
 #pragma once
 #include <stdbool.h>
 #include "fig_nav.h"
+#include "fig_text.h"
 
 struct fig_app;
 
@@ -16,6 +17,8 @@ typedef struct {
     void (*draw_icon)(const fig_xf_t *f, float a, float cx, float cy, float size, void *ctx);
     // the standard content: a title (titleMedium, 3 lines) and a text (bodyMedium) …
     const char *title, *text;
+    // NULL: the default Latin roles; set FIG_TYPE_CN_TITLE_MEDIUM / FIG_TYPE_CN_BODY_MEDIUM for Chinese copy.
+    const fig_text_style_t *title_style, *text_style;
     // … or the app's own block, x 39…427, content_h tall (it fits a 184 px slot), drawn at top with the scroll offset;
     // with scroll_max > 0 a vertical drag scrolls it (scroll_view: how much of it shows, for the indicator)
     float content_h;

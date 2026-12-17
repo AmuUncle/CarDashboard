@@ -53,9 +53,9 @@ static const char *ent_name(int i)
 {
     static char ph[2][16];                 // two: the A–Z sort compares two names
     static int w;
-    if (ent_ph(i)) { w ^= 1; snprintf(ph[w], sizeof ph[w], "Entry %02d", i - fig_app_count()); return ph[w]; }
+    if (ent_ph(i)) { w ^= 1; snprintf(ph[w], sizeof ph[w], "项目 %02d", i - fig_app_count()); return ph[w]; }
     const fig_app_t *a = ent_app(i);
-    return a ? a->name : "Settings";
+    return a ? a->name : "设置";
 }
 static const fig_theme_t *ent_theme(int i) { const fig_app_t *a = ent_app(i); return fig_theme_for_seed(a ? fig_app_seed(a) : fig_system_seed()); }
 
@@ -229,7 +229,7 @@ static void grid_draw(const fig_xf_t *f, float a)
     if (K.at >= 0 && K.ring.value > 0.01f) {                // its name, under it, at the glass's bottom
         geo_t g = geo(K.at);
         if (g.vis) {
-            const fig_text_layer_t *nl = fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, ent_name(K.at), 300, 1, FIG_TEXT_CENTER);
+            const fig_text_layer_t *nl = fig_text_layer(&FIG_TYPE_CN_TITLE_MEDIUM, ent_name(K.at), 300, 1, FIG_TEXT_CENTER);
             if (nl) {
                 float w = nl->box_w + 2 * FIG_PAD_BUTTON, h = nl->box_h + FIG_SPACE_M, y = FIG_REF_H - 64 - h;
                 fig_rrect(f, C - w / 2, y, w, h, h / 2, fig_theme()->surfaceContainerHigh, a * K.ring.value);
@@ -238,7 +238,7 @@ static void grid_draw(const fig_xf_t *f, float a)
         }
     }
     // "List view": the EdgeButton, its label above a three-bar icon (reference 3)
-    fig_edge_button_stacked(f, a, G.edgeH * (1 - K.ring.value), FIG_ICON_LIST, "List view", false, G.edgePressed);
+    fig_edge_button_stacked_styled(f, a, G.edgeH * (1 - K.ring.value), FIG_ICON_LIST, "列表视图", false, G.edgePressed, &FIG_TYPE_CN_TITLE_MEDIUM);
     float m = vmax();
     if (m > 0) {
         float pos = clamp01(G.v / m), size = FIG_REF_H / (m + FIG_REF_H);
@@ -287,11 +287,11 @@ static void list_item(fig_list_t *l, int i, const fig_xf_t *f, float a, float w,
     int b = app && app->badge ? app->badge() : 0;
     float p = app && app->progress ? app->progress() : -1;
     char st[32] = "";
-    if (b > 0) snprintf(st, sizeof st, b == 1 ? "1 needs you" : "%d need you", b);
-    else if (p >= 0) snprintf(st, sizeof st, "Running");
-    const fig_text_layer_t *nl = fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, ent_name(e), w - 140, 1, FIG_TEXT_LEFT);
+    if (b > 0) snprintf(st, sizeof st, b == 1 ? "有 1 项需要你处理" : "有 %d 项需要你处理", b);
+    else if (p >= 0) snprintf(st, sizeof st, "运行中");
+    const fig_text_layer_t *nl = fig_text_layer(&FIG_TYPE_CN_TITLE_MEDIUM, ent_name(e), w - 140, 1, FIG_TEXT_LEFT);
     float nh = nl ? nl->box_h : 30;
-    const fig_text_layer_t *sl = st[0] ? fig_text_layer(&FIG_TYPE_BODY_SMALL, st, w - 140, 1, FIG_TEXT_LEFT) : NULL;
+    const fig_text_layer_t *sl = st[0] ? fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, st, w - 140, 1, FIG_TEXT_LEFT) : NULL;
     float total = nh + (sl ? sl->box_h + 2 : 0), top = h / 2 - total / 2;
     if (nl) fig_layer(nl, f, 34 + 80 + 18, top, th->onSurface, a);
     if (sl) fig_layer(sl, f, 34 + 80 + 18, top + nh + 2, b > 0 ? th->tertiary : th->onSurfaceVariant, a);
@@ -352,7 +352,7 @@ static void l_draw(const fig_xf_t *f, float a)
     if (!listMode) { grid_draw(f, a); return; }
     if (!L) return;
     fig_list_draw(L, f, a);
-    fig_edge_button_stacked(f, a, listEdgeH, FIG_ICON_APPS, "Grid view", false, listEdgePressed);
+    fig_edge_button_stacked_styled(f, a, listEdgeH, FIG_ICON_APPS, "网格视图", false, listEdgePressed, &FIG_TYPE_CN_TITLE_MEDIUM);
 }
 
 static void l_press(float x, float y, bool down)

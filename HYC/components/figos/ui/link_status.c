@@ -53,21 +53,21 @@ void fig_link_status_draw(const fig_xf_t *f, float a, const fig_link_status_t *s
     }
     // the title on three lines at most (a Mac's name can be long), the body under it in the smaller type: both fit
     // the glass's chord between the disc and a screen's EdgeButton (cy 120: the body ends above y 340)
-    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, st->title, 372, 3, FIG_TEXT_CENTER);
+    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_TITLE_MEDIUM, st->title, 372, 3, FIG_TEXT_CENTER);
     float y = cy + 44, th_h = t ? t->box_h : 30;
     if (t) fig_layer(t, f, 233 - 186, y, th->onSurface, a);
     int tl = t ? t->lines : 1;
-    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_BODY_SMALL, st->body, 372, tl >= 3 ? 2 : 3, FIG_TEXT_CENTER);
+    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, st->body, 372, tl >= 3 ? 2 : 3, FIG_TEXT_CENTER);
     if (b) fig_layer(b, f, 233 - 186, y + th_h + FIG_SPACE_XXS, th->onSurfaceVariant, a);
 }
 
 static const char *tap_line(const fig_link_status_t *st)
 {
     if (!st->action) return NULL;
-    if (!strcmp(st->action, "Wake")) return "Tap to wake it";
-    if (!strcmp(st->action, "Retry")) return "Tap to try again";        // (steady: it tries again on its own meanwhile)
-    if (!strcmp(st->action, "Pair")) return "Tap to pair";
-    if (!strcmp(st->action, "Allow")) return "Tap to allow";
+    if (!strcmp(st->action, "Wake")) return "点按点亮";
+    if (!strcmp(st->action, "Retry")) return "点按重试";        // (steady: it tries again on its own meanwhile)
+    if (!strcmp(st->action, "Pair")) return "点按配对";
+    if (!strcmp(st->action, "Allow")) return "点按允许";
     return NULL;
 }
 
@@ -77,9 +77,9 @@ static const char *tap_line(const fig_link_status_t *st)
 int fig_link_status_card_h(const fig_link_status_t *st, int w)
 {
     float tw = (float)w - CARD_ICON - CARD_PAD;
-    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_TITLE_SMALL, st->title, tw, 3, FIG_TEXT_LEFT);
+    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, st->title, tw, 3, FIG_TEXT_LEFT);
     float h = CARD_PAD + (t ? t->box_h : 30);
-    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_BODY_SMALL, st->body, tw, 4, FIG_TEXT_LEFT);
+    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, st->body, tw, 4, FIG_TEXT_LEFT);
     h += FIG_SPACE_XXS + (b ? b->box_h : 40);
     if (tap_line(st)) h += FIG_SPACE_XS + 24;
     return (int)(h + CARD_PAD + 0.5f);
@@ -94,14 +94,14 @@ void fig_link_status_card(const fig_xf_t *f, float a, const fig_link_status_t *s
     if (pressed) fig_rrect(f, 0, 0, w, h, r, on, a * FIG_STATE_PRESSED);
     fig_icon(f, fig_link_status_icon(st), CARD_PAD + 22, CARD_PAD + 22, 32, on, a);
     float tw = w - CARD_ICON - CARD_PAD, y = CARD_PAD;
-    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_TITLE_SMALL, st->title, tw, 3, FIG_TEXT_LEFT);
+    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, st->title, tw, 3, FIG_TEXT_LEFT);
     if (t) { fig_layer(t, f, CARD_ICON, y, on, a); y += t->box_h; } else y += 30;
-    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_BODY_SMALL, st->body, tw, 4, FIG_TEXT_LEFT);
+    const fig_text_layer_t *b = fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, st->body, tw, 4, FIG_TEXT_LEFT);
     y += FIG_SPACE_XXS;
     if (b) { fig_layer(b, f, CARD_ICON, y, on, a); y += b->box_h; } else y += 40;
     const char *tl = tap_line(st);
     if (tl) {
-        const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_LABEL_SMALL, tl, 0, 1, FIG_TEXT_LEFT);
+        const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_CN_LABEL_SMALL, tl, 0, 1, FIG_TEXT_LEFT);
         if (l) fig_layer(l, f, CARD_ICON, y + FIG_SPACE_XS, bad ? on : th->primary, a);
     }
 }

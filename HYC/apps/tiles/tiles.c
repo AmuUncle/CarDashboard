@@ -305,12 +305,12 @@ static void game_draw(const fig_xf_t *f, float a)
     float o = overA.value;
     board_draw(f, a, 1 - 0.9f * o);                     // the board recedes to 10 % behind the result
     if (o > 0.01f) {
-        fig_text_c(&FIG_TYPE_TITLE_MEDIUM, "Game over", f, C, 120, th->onSurface, a * o);
+        fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, "游戏结束", f, C, 120, th->onSurface, a * o);
         char s[24], b[24];
         snprintf(s, sizeof s, "%d", score);
-        snprintf(b, sizeof b, "Best %d", best);
+        snprintf(b, sizeof b, "最高 %d", best);
         fig_text_c(&FIG_TYPE_NUMERAL_MEDIUM, s, f, C, 164, th->primary, a * o);
-        fig_text_c(&FIG_TYPE_BODY_MEDIUM, b, f, C, 256, th->onSurfaceVariant, a * o);
+        fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, b, f, C, 256, th->onSurfaceVariant, a * o);
     }
 }
 
@@ -320,7 +320,7 @@ static const char *game_edge(int *icon, bool *tonal)
     // the label alone: icon and label together don't fit the EdgeButton's content window (2026-10-17: the
     // icon and its spacing were cramped); the OS would drop the icon anyway (fig_edge_layout)
     *icon = -1; *tonal = false;
-    return "New game";
+    return "新游戏";
 }
 static void game_edge_tap(void) { new_game(); }
 
@@ -378,8 +378,9 @@ static bool game_top(void)
     fig_sfx(FIG_SFX_CLICK);
     if (over || score == 0) { new_game(); return true; }
     static char text[64];
-    snprintf(text, sizeof text, "This game's score, %d, won't be kept.", score);
-    fig_alert_open(&(fig_alert_t){ .app = &TILES_APP, .icon = FIG_ICON_RESTART, .title = "New game?", .text = text,
+    snprintf(text, sizeof text, "当前得分 %d 将不会保留。", score);
+    fig_alert_open(&(fig_alert_t){ .app = &TILES_APP, .icon = FIG_ICON_RESTART, .title = "开始新游戏？", .text = text,
+                                   .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                    .on_confirm = new_yes });
     return true;
 }

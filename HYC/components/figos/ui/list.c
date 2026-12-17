@@ -23,13 +23,16 @@ fig_list_t *fig_list_alloc(void) { return heap_caps_calloc(1, sizeof(fig_list_t)
 #define FOOT_H 112.0f                // EdgeButton Small (56 dp)
 #define FOOT_ROOM (8 + FOOT_H + 36)  // under the last item: the spacing, the button, its margin
 
-static void footer_set(fig_list_t *L, int icon, const char *label, bool tonal, bool stacked)
+static void footer_set(fig_list_t *L, int icon, const char *label, bool tonal, bool stacked, const fig_text_style_t *st)
 {
     L->footer.on = true; L->footer.icon = icon; L->footer.tonal = tonal; L->footer.stacked = stacked;
+    L->footer.label_style = st;
     snprintf(L->footer.label, sizeof L->footer.label, "%s", label ? label : "");
 }
-void fig_list_footer(fig_list_t *L, int icon, const char *label, bool tonal) { footer_set(L, icon, label, tonal, false); }
-void fig_list_footer_stacked(fig_list_t *L, int icon, const char *label, bool tonal) { footer_set(L, icon, label, tonal, true); }
+void fig_list_footer(fig_list_t *L, int icon, const char *label, bool tonal) { footer_set(L, icon, label, tonal, false, NULL); }
+void fig_list_footer_stacked(fig_list_t *L, int icon, const char *label, bool tonal) { footer_set(L, icon, label, tonal, true, NULL); }
+void fig_list_footer_styled(fig_list_t *L, int icon, const char *label, bool tonal, const fig_text_style_t *st) { footer_set(L, icon, label, tonal, false, st); }
+void fig_list_footer_stacked_styled(fig_list_t *L, int icon, const char *label, bool tonal, const fig_text_style_t *st) { footer_set(L, icon, label, tonal, true, st); }
 void fig_list_footer_off(fig_list_t *L) { L->footer.on = false; L->footer.h = 0; }
 
 /// The footer's height for where the list is: the room under the last item, less 26 px (as ScreenScaffold reveals an
@@ -195,8 +198,14 @@ void fig_list_draw(fig_list_t *L, const fig_xf_t *f, float a)
     if (total > L->sl.H) fig_scroll_indicator(f, a * clamp01(L->indA.value), pos, size);
     if (L->footer.on) {
         const char *lb = L->footer.label[0] ? L->footer.label : NULL;
-        if (L->footer.stacked) fig_edge_button_stacked(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER);
-        else fig_edge_button(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER);
+        const fig_text_style_t *st = L->footer.label_style;
+        if (L->footer.stacked) {
+            if (st) fig_edge_button_stacked_styled(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER, st);
+            else fig_edge_button_stacked(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER);
+        } else {
+            if (st) fig_edge_button_styled(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER, st);
+            else fig_edge_button(f, a, L->footer.h, L->footer.icon, lb, L->footer.tonal, L->pressed == FIG_LIST_FOOTER);
+        }
     }
 }
 

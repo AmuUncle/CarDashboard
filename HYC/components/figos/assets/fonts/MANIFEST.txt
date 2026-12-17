@@ -37,4 +37,6 @@ GoogleSansFlex-w540-wd100-op67-tnum-r0-digits.ttf  2768  17  1  59c7338571d446f4
 GoogleSansFlex-w760-wd100-op86-tnum-digits.ttf  2968  17  1  c0665715fbe8a26005a060229ecc06740bf063cdbc6b72a4f5c31ec2dc06d939
 GoogleSansFlex-w520-wd100-op59-tnum-r50-digits.ttf  2992  17  1  683e52bb40cc0d54a7c0695521db34af66e1eed344452d1333c2bc3117e5b89c
 GoogleSansFlex-w520-wd100-op52-tnum-r0-digits.ttf  2764  17  1  052b1623b249f9f8b7ee4700d004f0ac676892df758bb29696a44c49d8307c1c
-# total 989148 bytes in 35 instances
+# Chinese: HarmonyOS_Sans_SC_Regular.ttf subset to 3500+symbols.txt, 24 px role TF_CN_24
+HarmonyOSSansSC-24.ttf  838396  3734  -  dd4a6274ebce7b2fbc9028633a866285bc20a7bcd166a49b5bad322e5e96ea51
+# total 989148 bytes in 35 instances + 1 Chinese subset

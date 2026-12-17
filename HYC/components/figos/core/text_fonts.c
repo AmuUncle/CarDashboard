@@ -40,6 +40,7 @@ extern const uint8_t tf_gsf_w520_wd100_op52_tnum_r0_digits[] asm("_binary_Google
 extern const uint8_t tf_mono[] asm("_binary_MonaspaceNeon_Medium_otf_start");
 extern const uint8_t tf_mona_medium[] asm("_binary_MonaSans_Medium_ttf_start");
 extern const uint8_t tf_mona_semibold[] asm("_binary_MonaSans_SemiBold_ttf_start");
+extern const uint8_t tf_cn_24[] asm("_binary_HarmonyOSSansSC_24_ttf_start");
 
 const text_font_info text_fonts[TF_COUNT] = {
     [TF_GSF_W599_WD100_OP18] = { "GoogleSansFlex-w599-wd100-op18", tf_gsf_w599_wd100_op18 },
@@ -80,6 +81,7 @@ const text_font_info text_fonts[TF_COUNT] = {
     [TF_MONO] = { "MonaspaceNeon-Medium", tf_mono },
     [TF_MONA_MEDIUM] = { "MonaSans-Medium", tf_mona_medium },
     [TF_MONA_SEMIBOLD] = { "MonaSans-SemiBold", tf_mona_semibold },
+    [TF_CN_24] = { "HarmonyOSSansSC-24", tf_cn_24 },
 };
 
 // The Wear type scale at 2 px per sp: font, size (em) px, line height px, tracking px.
@@ -107,17 +109,23 @@ const fig_text_style_t FIG_TYPE_BODY_LARGE_PROMINENT = { TF_BODY_LARGE_PROMINENT
 const fig_text_style_t FIG_TYPE_BODY_MEDIUM = { TF_BODY_MEDIUM, 28, 32, 0.8f };
 const fig_text_style_t FIG_TYPE_BODY_MEDIUM_PROMINENT = { TF_BODY_MEDIUM_PROMINENT, 28, 32, 0.8f };
 #if FIG_W < 300
-// A small panel (the CrowPanel's 240 px, every screen drawn at 0.515 of the 466 reference): the smallest roles a step
-// larger, so none lands under 12 panel px (design/os/multi-size.md section 3.3's floor) on an LCD that shows them
-// softer than the AMOLED does. Lines grow with them; the larger roles are as they are.
 const fig_text_style_t FIG_TYPE_BODY_SMALL = { TF_BODY_SMALL, 26, 30, 0.6f };
-const fig_text_style_t FIG_TYPE_BODY_SMALL_PROMINENT = { TF_BODY_SMALL_PROMINENT, 26, 30, 0.6f };
-const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL = { TF_BODY_EXTRA_SMALL, 24, 28, 0.4f };
-const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL_PROMINENT = { TF_BODY_EXTRA_SMALL_PROMINENT, 24, 28, 0.4f };
 #else
 const fig_text_style_t FIG_TYPE_BODY_SMALL = { TF_BODY_SMALL, 24, 28, 0.8f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_BODY_SMALL_PROMINENT = { TF_BODY_SMALL_PROMINENT, 26, 30, 0.6f };
+#else
 const fig_text_style_t FIG_TYPE_BODY_SMALL_PROMINENT = { TF_BODY_SMALL_PROMINENT, 24, 28, 0.8f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL = { TF_BODY_EXTRA_SMALL, 24, 28, 0.4f };
+#else
 const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL = { TF_BODY_EXTRA_SMALL, 20, 24, 0.4f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL_PROMINENT = { TF_BODY_EXTRA_SMALL_PROMINENT, 24, 28, 0.4f };
+#else
 const fig_text_style_t FIG_TYPE_BODY_EXTRA_SMALL_PROMINENT = { TF_BODY_EXTRA_SMALL_PROMINENT, 20, 24, 0.4f };
 #endif
 const fig_text_style_t FIG_TYPE_NUMERAL_EXTRA_LARGE = { TF_NUMERAL_EXTRA_LARGE, 120, 120, 0.0f };
@@ -135,3 +143,64 @@ const fig_text_style_t FIG_TYPE_FACE_MODULAR = { TF_FACE_MODULAR, 134, 134, -1.0
 const fig_text_style_t FIG_TYPE_FACE_BOLD = { TF_FACE_BOLD, 172, 172, -4.0f };
 const fig_text_style_t FIG_TYPE_FACE_COMPANION = { TF_FACE_COMPANION, 118, 118, -1.0f };
 const fig_text_style_t FIG_TYPE_FACE_CARD = { TF_FACE_CARD, 104, 104, -1.0f };
+// Chinese text roles (PLAN-011): the same metrics as the Latin role above, font TF_CN_24.
+const fig_text_style_t FIG_TYPE_CN_ARC_LARGE = { TF_CN_24, 36, 44, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_ARC_LARGE_BOTTOM = { TF_CN_24, 36, 44, 3.2f };
+const fig_text_style_t FIG_TYPE_CN_ARC_MEDIUM = { TF_CN_24, 30, 36, 1.2f };
+const fig_text_style_t FIG_TYPE_CN_ARC_MEDIUM_BOTTOM = { TF_CN_24, 30, 36, 2.8f };
+const fig_text_style_t FIG_TYPE_CN_ARC_SMALL = { TF_CN_24, 28, 32, 1.2f };
+const fig_text_style_t FIG_TYPE_CN_ARC_SMALL_BOTTOM = { TF_CN_24, 28, 32, 2.8f };
+const fig_text_style_t FIG_TYPE_CN_DISPLAY_LARGE = { TF_CN_24, 80, 88, 0.4f };
+const fig_text_style_t FIG_TYPE_CN_DISPLAY_MEDIUM = { TF_CN_24, 60, 68, 0.4f };
+const fig_text_style_t FIG_TYPE_CN_DISPLAY_SMALL = { TF_CN_24, 48, 52, 0.4f };
+const fig_text_style_t FIG_TYPE_CN_TITLE_LARGE = { TF_CN_24, 36, 40, 0.4f };
+const fig_text_style_t FIG_TYPE_CN_TITLE_MEDIUM = { TF_CN_24, 32, 36, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_TITLE_SMALL = { TF_CN_24, 28, 32, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_LABEL_LARGE = { TF_CN_24, 40, 44, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_LABEL_MEDIUM = { TF_CN_24, 30, 36, 0.8f };
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_CN_LABEL_SMALL = { TF_CN_24, 27, 32, 0.6f };
+#else
+const fig_text_style_t FIG_TYPE_CN_LABEL_SMALL = { TF_CN_24, 26, 32, 0.8f };
+#endif
+const fig_text_style_t FIG_TYPE_CN_BODY_LARGE = { TF_CN_24, 32, 36, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_BODY_LARGE_PROMINENT = { TF_CN_24, 32, 36, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_BODY_MEDIUM = { TF_CN_24, 28, 32, 0.8f };
+const fig_text_style_t FIG_TYPE_CN_BODY_MEDIUM_PROMINENT = { TF_CN_24, 28, 32, 0.8f };
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_CN_BODY_SMALL = { TF_CN_24, 26, 30, 0.6f };
+#else
+const fig_text_style_t FIG_TYPE_CN_BODY_SMALL = { TF_CN_24, 24, 28, 0.8f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_CN_BODY_SMALL_PROMINENT = { TF_CN_24, 26, 30, 0.6f };
+#else
+const fig_text_style_t FIG_TYPE_CN_BODY_SMALL_PROMINENT = { TF_CN_24, 24, 28, 0.8f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_CN_BODY_EXTRA_SMALL = { TF_CN_24, 24, 28, 0.4f };
+#else
+const fig_text_style_t FIG_TYPE_CN_BODY_EXTRA_SMALL = { TF_CN_24, 20, 24, 0.4f };
+#endif
+#if FIG_W < 300
+const fig_text_style_t FIG_TYPE_CN_BODY_EXTRA_SMALL_PROMINENT = { TF_CN_24, 24, 28, 0.4f };
+#else
+const fig_text_style_t FIG_TYPE_CN_BODY_EXTRA_SMALL_PROMINENT = { TF_CN_24, 20, 24, 0.4f };
+#endif
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_EXTRA_LARGE = { TF_CN_24, 120, 120, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_EXTRA_LARGE_PROMINENT = { TF_CN_24, 120, 120, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_LARGE = { TF_CN_24, 100, 100, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_LARGE_PROMINENT = { TF_CN_24, 100, 100, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_MEDIUM = { TF_CN_24, 80, 80, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_MEDIUM_PROMINENT = { TF_CN_24, 80, 80, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_SMALL = { TF_CN_24, 60, 60, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_SMALL_PROMINENT = { TF_CN_24, 60, 60, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_EXTRA_SMALL = { TF_CN_24, 48, 48, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_EXTRA_SMALL_PROMINENT = { TF_CN_24, 48, 48, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_NUMERAL_DISPLAY = { TF_CN_24, 96, 96, 0.0f };
+const fig_text_style_t FIG_TYPE_CN_FACE_MODULAR = { TF_CN_24, 134, 134, -1.0f };
+const fig_text_style_t FIG_TYPE_CN_FACE_BOLD = { TF_CN_24, 172, 172, -4.0f };
+const fig_text_style_t FIG_TYPE_CN_FACE_COMPANION = { TF_CN_24, 118, 118, -1.0f };
+const fig_text_style_t FIG_TYPE_CN_FACE_CARD = { TF_CN_24, 104, 104, -1.0f };
+// Chinese text role (PLAN-003, legacy 24 px): prefer FIG_TYPE_CN_<ROLE> for UI copy.
+const fig_text_style_t FIG_TYPE_CN_24 = { TF_CN_24, 24, 28, 0.0f };

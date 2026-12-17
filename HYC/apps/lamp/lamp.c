@@ -24,8 +24,8 @@
 #define DISC_R 92.0f
 
 enum { M_COLOUR, M_LEVEL, M_EFFECT, M_COUNT };
-static const char *const MODE_NAME[M_COUNT] = { "Colour", "Brightness", "Effect" };
-static const char *const FX_NAME[] = { "Steady", "Breathe", "Candle", "Rainbow", "Comet" };
+static const char *const MODE_NAME[M_COUNT] = { "颜色", "亮度", "效果" };
+static const char *const FX_NAME[] = { "常亮", "呼吸", "烛光", "彩虹", "流星" };
 #define NFX 5
 
 static int hue = 2, level = 7, fx = FIG_LEDS_STEADY, mode = M_COLOUR;   // level 1…10
@@ -174,15 +174,15 @@ static void draw(const fig_xf_t *f, float a)
     fig_circle(f, mx, my, RING_W * 0.62f, fig_rgb(r, g, b), a);
     // what the knob does now, and its value
     char val[24];
-    static const char *const NAME[NHUE] = { "Red", "Scarlet", "Orange", "Amber", "Yellow", "Lime", "Chartreuse", "Green",
-        "Green", "Emerald", "Spring", "Mint", "Cyan", "Sky", "Azure", "Blue", "Blue", "Indigo", "Violet", "Purple",
-        "Magenta", "Fuchsia", "Pink", "Rose", "Warm white", "White", "Cool white" };
+    static const char *const NAME[NHUE] = { "红", "猩红", "橙", "橙黄", "黄", "青柠", "黄绿", "绿",
+        "绿", "翠绿", "春绿", "薄荷", "青", "天蓝", "蔚蓝", "蓝", "蓝", "深蓝", "紫罗兰", "紫",
+        "洋红", "紫红", "粉", "玫瑰", "暖白", "白", "冷白" };
     if (mode == M_COLOUR) snprintf(val, sizeof val, "%s", NAME[hue]);
     else if (mode == M_LEVEL) snprintf(val, sizeof val, "%d %%", level * 10);
     else snprintf(val, sizeof val, "%s", FX_NAME[fx]);
     float la = a * modeA.value;
-    fig_text_c(&FIG_TYPE_TITLE_SMALL, MODE_NAME[mode], f, C, 86, th->onSurfaceVariant, la);
-    fig_text_c(&FIG_TYPE_TITLE_MEDIUM, on ? val : "Off", f, C, 344, th->onSurface, la);
+    fig_text_c(&FIG_TYPE_CN_TITLE_SMALL, MODE_NAME[mode], f, C, 86, th->onSurfaceVariant, la);
+    fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, on ? val : "关闭", f, C, 344, th->onSurface, la);
 }
 
 /// The disc, the light itself (off: a dark disc with the power icon): the screen's moving part, so an effect's
@@ -303,6 +303,6 @@ static void on_open(void)
 extern const fig_app_icon_t LAMP_ICON;   // lamp_icon.c (tools/gen-app-icons.py, design/round-shell/icons/lamp.svg)
 const fig_app_t LAMP_APP = { .icon_image = &LAMP_ICON,
     .needs = FIG_HW_LEDS,                       // the CrowPanel: its five LEDs are the light
-    .id = "lamp", .name = "Lamp", .icon = FIG_ICON_LIGHT_MODE, .seed = 0xF3AE07,
+    .id = "lamp", .name = "灯光", .icon = FIG_ICON_LIGHT_MODE, .seed = 0xF3AE07,
     .on_start = on_start, .on_open = on_open, .on_frame = on_frame, .on_top_press = top_press, .on_hold = on_hold,
 };

@@ -1023,7 +1023,7 @@ void link_pair_decline(void)
 {
     if (!L || (L->pst != LP_DECIDE && L->pst != LP_CONFIRMING)) return;
     link_net_cmd(&(link_cmd_t){ .kind = NC_PAIR_ABORT, .reason = LK_AB_DECLINED });
-    snprintf(L->pair_why, sizeof L->pair_why, "Not allowed");
+    snprintf(L->pair_why, sizeof L->pair_why, "已拒绝");
     L->pst = LP_FAILED;
     link_net_cmd(&(link_cmd_t){ .kind = NC_PAIR_CLOSE });
 }
@@ -1158,7 +1158,7 @@ void fig__link_frame(void)
     // the pairing window
     if ((L->pst == LP_WAITING || L->pst == LP_DECIDE || L->pst == LP_CONFIRMING) && now() > L->pair_until) {
         link_net_cmd(&(link_cmd_t){ .kind = NC_PAIR_ABORT, .reason = LK_AB_TIMEOUT });
-        if (L->pst == LP_WAITING) { L->pst = LP_FAILED; snprintf(L->pair_why, sizeof L->pair_why, "No computer connected in 2 minutes."); link_net_cmd(&(link_cmd_t){ .kind = NC_PAIR_CLOSE }); }
+        if (L->pst == LP_WAITING) { L->pst = LP_FAILED; snprintf(L->pair_why, sizeof L->pair_why, "2 分钟内没有电脑连接。"); link_net_cmd(&(link_cmd_t){ .kind = NC_PAIR_CLOSE }); }
         else pair_fail("Pairing took too long. Try again.");
     }
     if (L->pst == LP_LOCKED && now() >= L->lock_until) L->pst = LP_CLOSED;

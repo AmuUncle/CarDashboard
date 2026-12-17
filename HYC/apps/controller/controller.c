@@ -173,7 +173,7 @@ static void take_deck(const void *body, int len)
         str(ic, sizeof ic, a, "icon");
         x->icon = icon_of(ic);
         x->confirm = cJSON_IsTrue(cJSON_GetObjectItem(a, "confirm"));
-        if (x->confirm && !x->sub[0]) snprintf(x->sub, sizeof x->sub, "Asks first");
+        if (x->confirm && !x->sub[0]) snprintf(x->sub, sizeof x->sub, "先询问");
         D.n++;
     }
     cJSON_Delete(j);
@@ -235,7 +235,8 @@ static void set_done(int status, const fig_link_msg_t *r, void *ctx)
     fig_sfx(FIG_SFX_FAILURE);
     char why[200];
     snprintf(why, sizeof why, "%.*s", r && r->len ? r->len : 0, r && r->body ? (const char *)r->body : "");
-    fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_CLOSE, .title = "Not done", .text = why[0] && why[0] != '{' ? why : "The Mac couldn't do it.",
+    fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_CLOSE, .title = "未完成", .text = why[0] && why[0] != '{' ? why : "Mac 没能完成该操作。",
+                                   .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                    .dismiss_only = true, .on_dismiss = alert_ok });
 }
 static void set_next(void)
@@ -269,7 +270,7 @@ static void acted(int status, const fig_link_msg_t *r, void *ctx)
     if (status == FIG_OK) {
         D.lastMs = ms;
         D.presses++;
-        snprintf(D.doneSub, sizeof D.doneSub, "Done · %.0f ms", ms);
+        snprintf(D.doneSub, sizeof D.doneSub, "已完成 · 耗时 %.0f 毫秒", ms);
         ESP_LOGI(TAG, "act %s: done in %.1f ms", row < D.n ? D.a[row].id : "?", ms);
         fig_sfx(FIG_SFX_SUCCESS);
     } else {
@@ -279,8 +280,10 @@ static void acted(int status, const fig_link_msg_t *r, void *ctx)
         char why[200];
         if (status == FIG_ERR_TIMEOUT) {
             ESP_LOGW(TAG, "act %s: no answer in %d ms", row < D.n ? D.a[row].id : "?", ACT_TIMEOUT_MS);
-            fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_LAPTOP, .title = "Didn't hear back from your Mac",
-                                           .text = "It may have done it or not. Check the Mac before you press again.", .dismiss_only = true, .on_dismiss = alert_ok });
+            fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_LAPTOP, .title = "没有收到 Mac 的回应",
+                                           .text = "操作可能已执行，也可能未执行。再次按下前请先查看 Mac。",
+                                           .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
+                                           .dismiss_only = true, .on_dismiss = alert_ok });
         } else if (r && r->len && ((const char *)r->body)[0] == '{') {
             // {"message", "needs": {"pane", "app", "message"}}: the Mac lacks a permission; the deck says so and offers
             // "Open on Mac" at its top
@@ -293,8 +296,10 @@ static void acted(int status, const fig_link_msg_t *r, void *ctx)
         } else {
             snprintf(why, sizeof why, "%.*s", r && r->len ? r->len : 0, r && r->body ? (const char *)r->body : "");
             ESP_LOGW(TAG, "act: %d %s", status, why);
-            fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_CLOSE, .title = "Not done",
-                                           .text = why[0] ? why : "The Mac couldn't do it.", .dismiss_only = true, .on_dismiss = alert_ok });
+            fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = FIG_ICON_CLOSE, .title = "未完成",
+                                           .text = why[0] ? why : "Mac 没能完成该操作。",
+                                           .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
+                                           .dismiss_only = true, .on_dismiss = alert_ok });
         }
     }
     D.ver++;
@@ -312,9 +317,10 @@ static void press(int row, bool confirmed)
         fig_link_status_t st;
         fig_link_status(&CONTROLLER_APP, target(), &st);
         char text[240];
-        snprintf(text, sizeof text, "Nothing was sent. %s", st.state == FIG_LINK_ST_CONNECTED ? "" : st.body);
+        snprintf(text, sizeof text, "未发送任何内容。%s", st.state == FIG_LINK_ST_CONNECTED ? "" : st.body);
         fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = fig_link_status_icon(&st),
-                                       .title = st.state == FIG_LINK_ST_CONNECTED ? "Mac busy" : st.title, .text = text,
+                                       .title = st.state == FIG_LINK_ST_CONNECTED ? "Mac 忙碌中" : st.title, .text = text,
+                                       .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                        .dismiss_only = true, .on_dismiss = alert_ok });
         return;
     }
@@ -330,8 +336,8 @@ static void opened(int status, const fig_link_msg_t *r, void *ctx)
 {
     D.settingsReq = 0;
     D.ver++;
-    if (status == FIG_OK) { fig_sfx(FIG_SFX_SUCCESS); fig_confirm_show(true, "Opened on Mac", &CONTROLLER_APP); }
-    else { fig_sfx(FIG_SFX_FAILURE); fig_confirm_show(false, "Not opened", &CONTROLLER_APP); }
+    if (status == FIG_OK) { fig_sfx(FIG_SFX_SUCCESS); fig_confirm_show(true, "已在 Mac 上打开", &CONTROLLER_APP); }
+    else { fig_sfx(FIG_SFX_FAILURE); fig_confirm_show(false, "未能打开", &CONTROLLER_APP); }
 }
 static void open_on_mac(void)
 {
@@ -358,7 +364,9 @@ static void ask_first(int row)
     char t[80];
     snprintf(t, sizeof t, "%s?", D.a[row].label);
     fig_alert_open(&(fig_alert_t){ .app = &CONTROLLER_APP, .icon = D.a[row].icon, .title = t,
-                                   .text = D.a[row].warn[0] ? D.a[row].warn : "This runs on your Mac.", .on_confirm = confirm_yes });
+                                   .text = D.a[row].warn[0] ? D.a[row].warn : "此操作将在你的 Mac 上运行。",
+                                   .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
+                                   .on_confirm = confirm_yes });
 }
 
 // ----- the top bar: one blind button, the Mac; its blind: the deck's parts, the Macs or Pair a Mac, then Settings -----
@@ -385,11 +393,11 @@ static void menu_item(int i, fig_menu_item_t *o)
     const fig_link_host_t *s = host_shown();
     o->icon = FIG_ICON_LAPTOP;
     o->label = hosts[i].computer[0] ? hosts[i].computer : hosts[i].name;
-    o->sub = !hosts[i].granted ? "Not allowed" : hosts[i].reachable ? "Connected" : "Not connected";
+    o->sub = !hosts[i].granted ? "未允许" : hosts[i].reachable ? "已连接" : "未连接";
     o->checked = s && s->id == hosts[i].id;
 }
 static void menu_pick(int i) { if (i < nhosts) { D.host = hosts[i].id; D.have = false; D.n = 0; D.nsec = 0; D.section = 0; D.ver++; ask_deck(); } }
-static const fig_menu_t MACS = { .app = &CONTROLLER_APP, .title = "Macs", .count = menu_count,
+static const fig_menu_t MACS = { .app = &CONTROLLER_APP, .title = "Mac 列表", .count = menu_count,
                                  .item = menu_item, .pick = menu_pick };
 
 /// A part of the deck by name: the deck's own actions are "Mac", an app's group its app's name.
@@ -400,7 +408,7 @@ static void deck_item(int i, fig_menu_item_t *o)
     static char sub[4][24];
     int n = 0;
     for (int k = 0; k < D.n; k++) n += !strcmp(D.a[k].group, D.secGroup[i]);
-    snprintf(sub[i], sizeof sub[i], "%d action%s", n, n == 1 ? "" : "s");
+    snprintf(sub[i], sizeof sub[i], "%d 个操作", n);
     o->label = section_name(i); o->sub = sub[i];
     o->icon = D.secGroup[i][0] ? FIG_ICON_APPS : FIG_ICON_LAPTOP;
     o->checked = i == D.section;
@@ -416,12 +424,12 @@ static const fig_top_bar_t *bar_now(void)
     hosts_now();
     const fig_link_host_t *s = host_shown();
     // the Mac's name without the owner's ("Sam's MacBook Pro" → "MacBook Pro"): the rim has room for a few words
-    const char *n = s ? (s->computer[0] ? s->computer : s->name) : "No Mac";
+    const char *n = s ? (s->computer[0] ? s->computer : s->name) : "没有 Mac";
     const char *q = strstr(n, "'s "), *q2 = strstr(n, "\xE2\x80\x99s ");
     if (q2 && (!q || q2 < q)) n = q2 + 5; else if (q) n = q + 3;
     snprintf(rimLabel, sizeof rimLabel, "%s", n);
     b = (fig_top_bar_t){ .n = 1, .slot = {        // one blind button: the Mac ("No Mac"); no clock
-        { .kind = FIG_SLOT_BLIND, .icon = nhosts ? FIG_ICON_LAPTOP : FIG_ICON_LAPTOP_OFF, .label = rimLabel, .a11y = "Mac", .menu = &BLIND } } };
+        { .kind = FIG_SLOT_BLIND, .icon = nhosts ? FIG_ICON_LAPTOP : FIG_ICON_LAPTOP_OFF, .label = rimLabel, .label_style = &FIG_TYPE_CN_ARC_SMALL, .a11y = "Mac", .menu = &BLIND } } };
     return &b;
 }
 
@@ -436,15 +444,15 @@ static int shownVer = -1;
 
 static void item(fig_list_t *l, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
-    if (i == 0) { fig_list_header(f, a, "Deck", w / 2, 32); return; }
+    if (i == 0) { fig_list_header_styled(f, a, "操作面板", w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     if (rowAction[i] == -2) {            // what the Mac needs, on a warning card
         const fig_theme_t *th = fig_theme();
         fig_rrect(f, 0, 0, w, h, r, th->warningContainer, a);
-        fig_text(&FIG_TYPE_TITLE_SMALL, D.needPane[0] == 'a' && D.needPane[1] == 'u' ? "Automation is off" : "Accessibility is off", f, FIG_PAD_SCREEN, FIG_PAD_SCREEN, th->onWarningContainer, a);
-        fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, D.needMsg, w - 2 * FIG_PAD_SCREEN, 4, FIG_TEXT_LEFT), f, FIG_PAD_SCREEN, FIG_PAD_SCREEN + 36 + FIG_SPACE_XXS, th->onWarningContainer, a);
+        fig_text(&FIG_TYPE_CN_TITLE_SMALL, D.needPane[0] == 'a' && D.needPane[1] == 'u' ? "自动化已关闭" : "辅助功能已关闭", f, FIG_PAD_SCREEN, FIG_PAD_SCREEN, th->onWarningContainer, a);
+        fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, D.needMsg, w - 2 * FIG_PAD_SCREEN, 4, FIG_TEXT_LEFT), f, FIG_PAD_SCREEN, FIG_PAD_SCREEN + 36 + FIG_SPACE_XXS, th->onWarningContainer, a);
         return;
     }
-    if (rowAction[i] == -1) { fig_list_subheader(f, a, rowGroup[i], 28, 32); return; }
+    if (rowAction[i] == -1) { fig_list_subheader_styled(f, a, rowGroup[i], 28, 32, &FIG_TYPE_CN_TITLE_SMALL); return; }
     fig_button_draw(f, a, &btn[i], 0, 0, w, h, r, 1, pressed);
 }
 
@@ -458,25 +466,26 @@ static void rows_build(void)
     int i = 1;
     if (D.needPane[0]) {                 // the permission card and "Open on Mac" (rowAction −2, −3)
         rowAction[i] = -2; L->w[i] = 414; L->r0[i] = 36;
-        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_BODY_MEDIUM, D.needMsg, 414 - 2 * FIG_PAD_SCREEN, 4, FIG_TEXT_LEFT);
+        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, D.needMsg, 414 - 2 * FIG_PAD_SCREEN, 4, FIG_TEXT_LEFT);
         L->h[i] = (int16_t)(FIG_PAD_SCREEN + 36 + FIG_SPACE_XXS + (t ? t->box_h : 60) + FIG_PAD_SCREEN);
         i++;
         rowAction[i] = -3;
-        btn[i] = (fig_button_t){ .icon = FIG_ICON_OPEN_IN_NEW, .label = "Open on Mac", .sub = D.settingsReq ? "Opening…" : NULL,
+        btn[i] = (fig_button_t){ .icon = FIG_ICON_OPEN_IN_NEW, .label = "在 Mac 上打开", .sub = D.settingsReq ? "正在打开…" : NULL,
+                                 .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL,
                                  .kind = FIG_BTN_FILLED };
         L->w[i] = 414; L->r0[i] = 52; L->h[i] = (int16_t)fig_button_height(&btn[i], 414);
         i++;
     }
     if (D.nctl >= 2) {                   // the Mac's levels: pages of their own (rowAction −4, −5)
         rowAction[i] = -4;
-        snprintf(D.soundLabel, sizeof D.soundLabel, "%s and %s", D.ctl[0].label, D.ctl[1].label);
-        btn[i] = (fig_button_t){ .icon = D.ctl[0].icon, .label = D.soundLabel };
+        snprintf(D.soundLabel, sizeof D.soundLabel, "%s 和 %s", D.ctl[0].label, D.ctl[1].label);
+        btn[i] = (fig_button_t){ .icon = D.ctl[0].icon, .label = D.soundLabel, .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
         L->w[i] = 414; L->r0[i] = 52; L->h[i] = (int16_t)fig_button_height(&btn[i], 414);
         i++;
     }
     if (D.nctl >= 1) {
         rowAction[i] = -5;
-        btn[i] = (fig_button_t){ .icon = FIG_ICON_TARGET, .label = "Dial" };
+        btn[i] = (fig_button_t){ .icon = FIG_ICON_TARGET, .label = "旋钮", .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
         L->w[i] = 414; L->r0[i] = 52; L->h[i] = (int16_t)fig_button_height(&btn[i], 414);
         i++;
     }
@@ -488,14 +497,15 @@ static void rows_build(void)
             rowAction[i] = -1;
             char g[sizeof D.a[k].group];
             memcpy(g, D.a[k].group, sizeof g);
-            snprintf(rowGroup[i], sizeof rowGroup[i], "In %s", g);
+            snprintf(rowGroup[i], sizeof rowGroup[i], "在 %s 中", g);
             L->w[i] = 414; L->r0[i] = 0; L->h[i] = 80;
             i++;
         }
         rowAction[i] = k;
         bool busy = D.actReq && D.actRow == k, done = D.doneRow == k;
         btn[i] = (fig_button_t){ .icon = D.a[k].icon, .label = D.a[k].label,
-                                 .sub = busy ? "Sending…" : done ? D.doneSub : D.a[k].sub[0] ? D.a[k].sub : NULL,
+                                 .sub = busy ? "正在发送…" : done ? D.doneSub : D.a[k].sub[0] ? D.a[k].sub : NULL,
+                                 .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL,
                                  .sub_role = done ? 1 : 0, .kind = k == 0 ? FIG_BTN_FILLED : FIG_BTN_CONTAINER,
                                  .trailing = done ? FIG_TRAIL_CHECK : FIG_TRAIL_NONE };
         L->w[i] = 414; L->r0[i] = 52;
@@ -503,7 +513,7 @@ static void rows_build(void)
     }
     L->n = i;
     fig_list_footer_off(L);
-    if (D.n) fig_list_footer(L, FIG_ICON_REFRESH, "Refresh", true);
+    if (D.n) fig_list_footer_styled(L, FIG_ICON_REFRESH, "刷新", true, &FIG_TYPE_CN_LABEL_MEDIUM);
     int n = L->n;
     bool keep = shownVer >= 0 && L->sl.anchor < n;
     int anchor = L->sl.anchor; float edge = L->sl.anchor_edge; bool up = L->sl.anchor_up;
@@ -571,8 +581,8 @@ static void empty(const fig_xf_t *f, float a, int icon, const char *title, const
         fig_circle(f, C, EMPTY_CY, EMPTY_D / 2, th->primaryContainer, a);
         fig_icon(f, icon, C, EMPTY_CY, 40, th->onPrimaryContainer, a);
     }
-    fig_text_c(&FIG_TYPE_TITLE_MEDIUM, title, f, C, 196, th->onSurface, a);
-    fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, body, 340, 4, FIG_TEXT_CENTER), f, C - 170, 238, th->onSurfaceVariant, a);
+    fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, title, f, C, 196, th->onSurface, a);
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, body, 340, 4, FIG_TEXT_CENTER), f, C - 170, 238, th->onSurfaceVariant, a);
 }
 
 static void main_draw(const fig_xf_t *f, float a)
@@ -582,15 +592,15 @@ static void main_draw(const fig_xf_t *f, float a)
     char body[200];
     switch (state()) {
     case S_NO_HOST:
-        empty(f, a, FIG_ICON_LAPTOP, "Control your Mac", "Run the Controller host on your Mac, then pair it.", false);
+        empty(f, a, FIG_ICON_LAPTOP, "控制你的 Mac", "先在 Mac 上运行 Controller 主机，然后配对。", false);
         break;
     case S_DENIED:
-        snprintf(body, sizeof body, "Let %s reach Controller in Connected devices.", h ? h->name : "the host app");
-        empty(f, a, FIG_ICON_LOCK, "Not allowed yet", body, false);
+        snprintf(body, sizeof body, "请在已连接的设备中允许 %s 访问 Controller。", h ? h->name : "主机应用");
+        empty(f, a, FIG_ICON_LOCK, "尚未允许", body, false);
         break;
     case S_LINK: fig_link_status_draw(f, a, &LS, LINK_CY); break;      // the OS's words for what's wrong, and its fix below
-    case S_LOADING: empty(f, a, FIG_ICON_LAPTOP, "Connected", "Getting the deck…", true); break;
-    case S_DISABLED: empty(f, a, FIG_ICON_LOCK, "Not turned on", D.why[0] ? D.why : "Turn on this device in the Controller host on the Mac.", false); break;
+    case S_LOADING: empty(f, a, FIG_ICON_LAPTOP, "已连接", "正在获取操作面板…", true); break;
+    case S_DISABLED: empty(f, a, FIG_ICON_LOCK, "未开启", D.why[0] ? D.why : "请在 Mac 上的 Controller 主机中开启此设备。", false); break;
     case S_DECK: if (L && shownVer >= 0) fig_list_draw(L, f, a); break;
     }
 }
@@ -615,8 +625,8 @@ static const char *main_edge(int *icon, bool *tonal)
 {
     *tonal = true;
     switch (state()) {
-    case S_NO_HOST: *tonal = false; return "Pair";
-    case S_DENIED: *tonal = false; return "Allow";
+    case S_NO_HOST: *tonal = false; return "配对";
+    case S_DENIED: *tonal = false; return "允许";
     case S_LINK: return LS.action;     // Retry, Wake, or none (connecting, waking)
     default: return NULL;
     }
@@ -776,14 +786,14 @@ static void blind_item(int i, fig_menu_item_t *o)
     rows_of(r);
     const fig_link_host_t *s = host_shown();
     switch (r[i]) {
-    case R_PAIR: o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_LAPTOP; o->label = "Pair a Mac"; o->sub = "Run the Controller host on your Mac first"; break;
+    case R_PAIR: o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_LAPTOP; o->label = "配对 Mac"; o->sub = "请先在 Mac 上运行 Controller 主机"; break;
     case R_PART: deck_item(i, o); break;                               // which part of the deck shows (a radio)
     case R_MACS:
         snprintf(macSub, sizeof macSub, "%s", s ? (s->computer[0] ? s->computer : s->name) : "");
         o->kind = FIG_MENU_SUBMENU; o->icon = FIG_ICON_LAPTOP; o->label = "Mac"; o->sub = macSub; o->submenu = &MACS; o->apart = i > 0; break;
     case R_MAC:
         if (s->granted && !s->reachable) { fig_link_status_t st; fig_link_status(&CONTROLLER_APP, s->id, &st); snprintf(macLine, sizeof macLine, "%.63s", st.title); }
-        else snprintf(macLine, sizeof macLine, "%s", !s->granted ? "Not allowed" : "Connected");
+        else snprintf(macLine, sizeof macLine, "%s", !s->granted ? "未允许" : "已连接");
         o->kind = FIG_MENU_INFO; o->icon = FIG_ICON_LAPTOP; o->label = s->computer[0] ? s->computer : s->name; o->sub = macLine; o->apart = i > 0; break;
     }
 }
@@ -800,12 +810,12 @@ static int set_count(void) { return SR_N; }
 static void set_item(int i, fig_menu_item_t *o)
 {
     if (i == SR_RELOAD) {
-        o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_REFRESH; o->label = "Reload the deck";
-        o->sub = fig_link_reachable(&CONTROLLER_APP) ? NULL : "Your Mac isn't connected";
+        o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_REFRESH; o->label = "重新加载操作面板";
+        o->sub = fig_link_reachable(&CONTROLLER_APP) ? NULL : "你的 Mac 未连接";
     } else {
-        if (D.presses) snprintf(lastLine, sizeof lastLine, "Last press: %.0f ms there and back", D.lastMs);
-        else snprintf(lastLine, sizeof lastLine, "No press yet");
-        o->kind = FIG_MENU_INFO; o->icon = FIG_ICON_TIMER; o->label = "Speed"; o->sub = lastLine;
+        if (D.presses) snprintf(lastLine, sizeof lastLine, "上次按下：往返 %.0f 毫秒", D.lastMs);
+        else snprintf(lastLine, sizeof lastLine, "尚未按下过");
+        o->kind = FIG_MENU_INFO; o->icon = FIG_ICON_TIMER; o->label = "速度"; o->sub = lastLine;
     }
 }
 static void set_pick(int i)
@@ -814,9 +824,9 @@ static void set_pick(int i)
     if (fig_link_reachable(&CONTROLLER_APP)) { D.have = false; D.ver++; ask_deck(); }
     else { fig_link_retry(&CONTROLLER_APP); D.ver++; }
 }
-static const fig_menu_t SETTINGS_M = { .app = &CONTROLLER_APP, .title = "Settings", .count = set_count,
+static const fig_menu_t SETTINGS_M = { .app = &CONTROLLER_APP, .title = "设置", .count = set_count,
                                        .item = set_item, .pick = set_pick, .version = deck_version };
-static const fig_menu_t BLIND = { .app = &CONTROLLER_APP, .title = "Controller", .count = blind_count,
+static const fig_menu_t BLIND = { .app = &CONTROLLER_APP, .title = "控制器", .count = blind_count,
                                   .item = blind_item, .pick = blind_pick, .version = deck_version, .settings_menu = &SETTINGS_M };
 
 // ----- the app -----
@@ -857,6 +867,6 @@ static void on_start(void)
 
 extern const fig_app_icon_t CONTROLLER_ICON;   // controller_icon.c (tools/gen-app-icons.py, design/round-shell/icons/controller.svg)
 const fig_app_t CONTROLLER_APP = { .icon_image = &CONTROLLER_ICON,
-    .id = "controller", .name = "Controller", .icon = FIG_ICON_PLAY, .seed = 0xFA674F,
+    .id = "controller", .name = "遥控器", .icon = FIG_ICON_PLAY, .seed = 0xFA674F,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open,
 };

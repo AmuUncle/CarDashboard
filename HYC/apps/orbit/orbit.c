@@ -159,7 +159,7 @@ static void turn(ball_t *b, float an, float k)
 /// A gem the ball b flew through.
 static void collect(ball_t *b)
 {
-    static const char *names[] = { "+5", "Wider paddle", "Two paddles", "Two balls", "Extra life" };
+    static const char *names[] = { "+5", "加宽球拍", "双球拍", "双球", "加一条命" };
     gem.on = false; fig_spring_snap(&scoreK, 1.25f); fig_spring_to(&scoreK, 1);
     fig_leds_flash(&ORBIT_APP, 0);
     fig_sfx(FIG_SFX_SUCCESS);
@@ -354,17 +354,17 @@ static void draw(const fig_xf_t *f, float a)
                 fig_circle(f, C + (i - 1) * 14, C - 66, 4, i < lives ? th->onSurfaceVariant : th->surfaceContainer, a);
     }
     if (state == S_READY) {
-        fig_text_c(&FIG_TYPE_TITLE_LARGE, "Orbit", f, C, 120, th->onSurface, a);
-        fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, fig_has(FIG_HW_KNOB) ? "Turn to guard the rim. Tap to slow time." : tiltMode ? "Turn the board to guard the rim. Tap to slow time." : "Drag round the rim to guard it. Tap to slow time.", 280, 3, FIG_TEXT_CENTER),
+        fig_text_c(&FIG_TYPE_CN_TITLE_LARGE, "轨道", f, C, 120, th->onSurface, a);
+        fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, fig_has(FIG_HW_KNOB) ? "转动守住边缘。轻点放慢时间。" : tiltMode ? "转动设备守住边缘。轻点放慢时间。" : "沿边缘拖动来守住它。轻点放慢时间。", 280, 3, FIG_TEXT_CENTER),
                   f, C - 140, 290, th->onSurfaceVariant, a);
-        if (best) fig_text_c(&FIG_TYPE_LABEL_SMALL, "BEST", f, C, 182, th->onSurfaceVariant, a);
+        if (best) fig_text_c(&FIG_TYPE_CN_LABEL_SMALL, "最高", f, C, 182, th->onSurfaceVariant, a);
     }
     if (state == S_OVER) {
-        fig_text_c(&FIG_TYPE_TITLE_MEDIUM, "Game over", f, C, 110, th->onSurfaceVariant, a);
+        fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, "游戏结束", f, C, 110, th->onSurfaceVariant, a);
         fig_text_mid(&FIG_TYPE_NUMERAL_MEDIUM, sc, f, C, C - 10, th->onSurface, a);
         char b[24];
-        snprintf(b, sizeof b, score >= best && score ? "New best" : "Best %d", best);
-        fig_text_c(&FIG_TYPE_BODY_MEDIUM, b, f, C, 290, score >= best && score ? th->tertiary : th->onSurfaceVariant, a);
+        snprintf(b, sizeof b, score >= best && score ? "新纪录" : "最高 %d", best);
+        fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, b, f, C, 290, score >= best && score ? th->tertiary : th->onSurfaceVariant, a);
     }
 }
 
@@ -396,7 +396,7 @@ static void draw_moving(const fig_xf_t *f, float a)
         if (gem.on && !(gem.age > 7 && (int)(gem.age * 4) % 2)) gem_draw(f, a);
         if (note.k > 0) {                                // a bonus's name, under the score, past the slow-down's ring
             float ang = tiltMode ? rot - rot0 : 0, nx = C - 106 * sinf(ang), ny = C + 106 * cosf(ang);
-            text_turned(&FIG_TYPE_LABEL_MEDIUM, note.s, f, nx, ny, th->onSurface, a * fminf(1, note.k * 3), ang);
+            text_turned(&FIG_TYPE_CN_LABEL_MEDIUM, note.s, f, nx, ny, th->onSurface, a * fminf(1, note.k * 3), ang);
         }
         if (lostK > 0) {                                 // where a ball went out: a red mark on the track
             float m = lostA + rot - PI_F / 2;
@@ -501,7 +501,7 @@ static int moving_boxes(int b[][4], int max)
         box_add(b, &n, max, C - sr, C - sy, C + sr, C + sy);
         if (note.k > 0) {                                // the bonus's name: its box, turned with it
             float ang = tiltMode ? rot - rot0 : 0, nx = C - 106 * sinf(ang), ny = C + 106 * cosf(ang);
-            float tw = fig_text_width(&FIG_TYPE_LABEL_MEDIUM, note.s) / 2 + 8, th2 = FIG_TYPE_LABEL_MEDIUM.size * 0.8f + 4;
+            float tw = fig_text_width(&FIG_TYPE_CN_LABEL_MEDIUM, note.s) / 2 + 8, th2 = FIG_TYPE_CN_LABEL_MEDIUM.size * 0.8f + 4;
             float hw = tw * fabsf(cosf(ang)) + th2 * fabsf(sinf(ang)), hh = tw * fabsf(sinf(ang)) + th2 * fabsf(cosf(ang));
             box_add(b, &n, max, nx - hw, ny - hh, nx + hw, ny + hh);
         }
@@ -557,7 +557,7 @@ static bool drag(int phase, int axis, float dx, float dy, float v)
     return true;
 }
 
-static const char *edge(int *icon, bool *tonal) { (void)icon; *tonal = false; return state == S_OVER ? "Again" : NULL; }
+static const char *edge(int *icon, bool *tonal) { (void)icon; *tonal = false; return state == S_OVER ? "再来一次" : NULL; }
 static void edge_tap(void) { start(); }
 
 static void enter(void)
@@ -624,6 +624,6 @@ static void on_lock(void) { if (imuH >= 0) { fig_imu_stop(imuH); imuH = -1; } }
 
 extern const fig_app_icon_t ORBIT_ICON;   // orbit_icon.c (tools/gen-app-icons.py, design/round-shell/icons/orbit.svg)
 const fig_app_t ORBIT_APP = { .icon_image = &ORBIT_ICON,
-    .id = "orbit", .name = "Orbit", .icon = FIG_ICON_TARGET, .seed = 0x9BC2E5,
+    .id = "orbit", .name = "轨道", .icon = FIG_ICON_TARGET, .seed = 0x9BC2E5,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open, .on_lock = on_lock,
 };

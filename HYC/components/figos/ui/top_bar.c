@@ -54,10 +54,11 @@ static void parts(const fig_slot_t *s, geo_t *g)
     bool status = s->kind == FIG_SLOT_STATUS;
     float lead = status ? 0 : s->draw_avatar ? AV : s->icon > 0 ? ICO : 0;   // a status is text alone
     bool label = s->label && s->label[0];
+    const fig_text_style_t *role = s->label_style ? s->label_style : &FIG_TYPE_ARC_SMALL;
     g->la = deg_of(lead);
     if (label) {
-        g->st = fig_curved_top(&FIG_TYPE_ARC_SMALL);
-        float cap = fig_text_cap_height(&FIG_TYPE_ARC_SMALL);
+        g->st = fig_curved_top(role);
+        float cap = fig_text_cap_height(role);
         g->st.radius = MID - cap / 2 + fig_curved_ascent(&g->st);              // the caps centred on the band's middle
         g->st.max_sweep = LABEL_MAX;
         g->lw = fminf(fig_curved_sweep(&g->st, s->label), LABEL_MAX);

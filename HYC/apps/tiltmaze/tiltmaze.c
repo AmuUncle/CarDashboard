@@ -209,7 +209,7 @@ static void generate(int diff, int level)
 // ===== the game =====
 
 enum { DIFF_EASY, DIFF_NORMAL, DIFF_HARD };
-static const char *const DIFF_NAME[3] = { "Easy", "Normal", "Hard" };
+static const char *const DIFF_NAME[3] = { "简单", "普通", "困难" };
 static int diff = DIFF_NORMAL, level = 1;
 static float zx, zy;                       // the calibration: gravity's x and y when held "level" (g)
 
@@ -409,23 +409,23 @@ static void on_frame(float dt) { (void)dt; if (M) sensor_follow(); }
 
 static void calibrate(void)
 {
-    if (!have) { fig_confirm_show(false, "No reading", &TILTMAZE_APP); return; }
+    if (!have) { fig_confirm_show(false, "没有读数", &TILTMAZE_APP); return; }
     zx = m.ax; zy = m.ay;
     char b[12];
     snprintf(b, sizeof b, "%d", (int)lroundf(zx * 1000)); fig_settings_set(&TILTMAZE_APP, "tmz.zx", b);
     snprintf(b, sizeof b, "%d", (int)lroundf(zy * 1000)); fig_settings_set(&TILTMAZE_APP, "tmz.zy", b);
-    fig_confirm_show(true, "Calibrated", &TILTMAZE_APP);
+    fig_confirm_show(true, "已校准", &TILTMAZE_APP);
     fig_sfx(FIG_SFX_SUCCESS);
 }
 
 static int menu_count(void) { return 5; }
 static void menu_item(int i, fig_menu_item_t *o)
 {
-    static char sub[24];
-    static const char *const DS[3] = { "3 to 4 rings", "4 to 5 rings", "5 to 6 rings" };
-    if (i == 0) { snprintf(sub, sizeof sub, "Level %d again", level); o->label = "Restart"; o->sub = sub; o->icon = FIG_ICON_RESTART; o->kind = FIG_MENU_ACTION; }
+    static char sub[32];
+    static const char *const DS[3] = { "3 到 4 环", "4 到 5 环", "5 到 6 环" };
+    if (i == 0) { snprintf(sub, sizeof sub, "重新开始第 %d 关", level); o->label = "重新开始"; o->sub = sub; o->icon = FIG_ICON_RESTART; o->kind = FIG_MENU_ACTION; }
     else if (i <= 3) { o->label = DIFF_NAME[i - 1]; o->sub = DS[i - 1]; o->icon = FIG_ICON_GRID; o->checked = diff == i - 1; o->apart = i == 1; }
-    else { o->label = "Calibrate"; o->sub = "Zero the tilt"; o->icon = FIG_ICON_CENTER_FOCUS; o->kind = FIG_MENU_ACTION; o->apart = true; }
+    else { o->label = "校准"; o->sub = "将倾斜归零"; o->icon = FIG_ICON_CENTER_FOCUS; o->kind = FIG_MENU_ACTION; o->apart = true; }
 }
 static void menu_pick(int i)
 {
@@ -435,7 +435,7 @@ static void menu_pick(int i)
     } else calibrate();
 }
 static int menu_version(void) { return diff * 1000 + level; }
-static const fig_menu_t MENU = { .app = &TILTMAZE_APP, .title = "Tilt Maze",
+static const fig_menu_t MENU = { .app = &TILTMAZE_APP, .title = "倾斜迷宫",
                                  .count = menu_count, .item = menu_item, .pick = menu_pick, .version = menu_version };
 
 /// The level as the top bar's blind button at 12 o'clock (no clock: not a time app); its blind: Restart, the difficulty,
@@ -444,9 +444,9 @@ static fig_top_bar_t bar;
 static const fig_top_bar_t *bar_now(void)
 {
     static char label[16];
-    snprintf(label, sizeof label, "Level %d", level);
+    snprintf(label, sizeof label, "第 %d 关", level);
     bar = (fig_top_bar_t){ .n = 1, .slot = {
-        { .kind = FIG_SLOT_BLIND, .icon = -1, .label = label, .menu = &MENU } } };
+        { .kind = FIG_SLOT_BLIND, .icon = -1, .label = label, .label_style = &FIG_TYPE_CN_ARC_SMALL, .menu = &MENU } } };
     return &bar;
 }
 
@@ -509,13 +509,13 @@ static void game_draw(const fig_xf_t *f, float a)
     }
     if (o > 0.01f) {
         char t[16], s[24];
-        snprintf(s, sizeof s, "Level %d", level);
-        fig_text_c(&FIG_TYPE_TITLE_MEDIUM, s, f, C, 128, th->onSurface, a * o);
+        snprintf(s, sizeof s, "第 %d 关", level);
+        fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, s, f, C, 128, th->onSurface, a * o);
         time_text(t, sizeof t, (int)(elapsed * 100 + 0.5f));
         fig_text_c(&FIG_TYPE_NUMERAL_MEDIUM, t, f, C, 170, th->tertiary, a * o);
-        if (newBest) snprintf(s, sizeof s, "New best");
-        else { char bt[16]; time_text(bt, sizeof bt, bestCs); snprintf(s, sizeof s, "Best %s", bt); }
-        fig_text_c(&FIG_TYPE_BODY_MEDIUM, s, f, C, 262, newBest ? th->success : th->onSurfaceVariant, a * o);
+        if (newBest) snprintf(s, sizeof s, "新纪录");
+        else { char bt[16]; time_text(bt, sizeof bt, bestCs); snprintf(s, sizeof s, "最佳 %s", bt); }
+        fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, s, f, C, 262, newBest ? th->success : th->onSurfaceVariant, a * o);
     }
 }
 
@@ -545,7 +545,7 @@ static const char *game_edge(int *icon, bool *tonal)
 {
     if (state != DONE || doneA.value < 0.5f) return NULL;
     *icon = -1; *tonal = false;            // the label alone (an icon beside it wouldn't fit: fig_edge_layout)
-    return "Next level";
+    return "下一关";
 }
 static void game_edge_tap(void)
 {
@@ -618,6 +618,6 @@ static void on_start(void)
 extern const fig_app_icon_t TILTMAZE_ICON;   // tiltmaze_icon.c (tools/gen-app-icons.py, design/round-shell/icons/tiltmaze.svg)
 const fig_app_t TILTMAZE_APP = {
     .needs = FIG_HW_IMU, /* left out on a board without a motion sensor */ .icon_image = &TILTMAZE_ICON,
-    .id = "tiltmaze", .name = "Tilt Maze", .icon = FIG_ICON_GRID, .seed = 0x9BC2E5,
+    .id = "tiltmaze", .name = "倾斜迷宫", .icon = FIG_ICON_GRID, .seed = 0x9BC2E5,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open, .on_lock = on_lock,
 };

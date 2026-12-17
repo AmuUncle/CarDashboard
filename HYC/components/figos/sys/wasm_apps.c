@@ -473,7 +473,7 @@ static void t_step(slot_t *s, float dt) { uint32_t a[1] = { fbits(dt) }; call(s,
 static void t_draw(slot_t *s, const fig_xf_t *f, float a)
 {
     if (!s->inst || s->trapped) {                     // (a damaged module, or the frame before it closes)
-        fig_text_c(&FIG_TYPE_BODY_MEDIUM, s->damaged ? "This app is damaged. Install it again." : "", f, 233, 220, fig_theme()->onSurfaceVariant, a);
+        fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, s->damaged ? "此应用已损坏，请重新安装。" : "", f, 233, 220, fig_theme()->onSurfaceVariant, a);
         return;
     }
     curF = f; curA = a;

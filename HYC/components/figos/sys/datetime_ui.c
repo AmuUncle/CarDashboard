@@ -22,7 +22,7 @@ extern const fig_screen_t FIG_SCREEN_DATETIME, FIG_SCREEN_SET_TIME, FIG_SCREEN_S
 #define NYEARS 17                       // 2024…2040
 #define MAXR 24
 
-static const char *const MON[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+static const char *const MON[12] = { "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月" };
 
 // ----- a list of rows (the Settings screens' look): a header, a card of facts, buttons, radio rows -----
 
@@ -60,24 +60,24 @@ static void card_draw(const fig_xf_t *f, float a, float w, float h, float r)
     bool known = fig__clock_known();
     fig_rrect(f, 0, 0, w, h, r, th->surfaceContainer, a);
     float y = 22;
-    const fig_text_style_t *big = known ? &FIG_TYPE_NUMERAL_SMALL : &FIG_TYPE_TITLE_LARGE;
+    const fig_text_style_t *big = known ? &FIG_TYPE_NUMERAL_SMALL : &FIG_TYPE_CN_TITLE_LARGE;
     fig_text(big, D->big, f, 28, y, known ? th->onSurface : th->tertiary, a);
     y += big->line + 4;
-    if (D->date[0]) { fig_text(&FIG_TYPE_BODY_LARGE, D->date, f, 28, y, th->onSurface, a); y += FIG_TYPE_BODY_LARGE.line + 6; }
-    fig_layer(fig_text_layer(&FIG_TYPE_BODY_SMALL, D->facts, w - 56, 6, FIG_TEXT_LEFT), f, 28, y, th->onSurfaceVariant, a);
+    if (D->date[0]) { fig_text(&FIG_TYPE_CN_BODY_LARGE, D->date, f, 28, y, th->onSurface, a); y += FIG_TYPE_CN_BODY_LARGE.line + 6; }
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, D->facts, w - 56, 6, FIG_TEXT_LEFT), f, 28, y, th->onSurfaceVariant, a);
 }
 static float card_h(float w)
 {
     bool known = fig__clock_known();
-    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_BODY_SMALL, D->facts, w - 56, 6, FIG_TEXT_LEFT);
-    return 22 + (known ? FIG_TYPE_NUMERAL_SMALL.line : FIG_TYPE_TITLE_LARGE.line) + 4 + (D->date[0] ? FIG_TYPE_BODY_LARGE.line + 6 : 0)
+    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, D->facts, w - 56, 6, FIG_TEXT_LEFT);
+    return 22 + (known ? FIG_TYPE_NUMERAL_SMALL.line : FIG_TYPE_CN_TITLE_LARGE.line) + 4 + (D->date[0] ? FIG_TYPE_CN_BODY_LARGE.line + 6 : 0)
            + (l ? l->box_h : 40) + 26;
 }
 
 static void rows_item(fig_list_t *L, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
     rows_t *R = L->ctx;
-    if (i == 0) { fig_list_header(f, a, R->head, w / 2, 32); return; }
+    if (i == 0) { fig_list_header_styled(f, a, R->head, w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     if (R->kind[i] == K_CARD) { card_draw(f, a, w, h, r); return; }
     fig_button_draw(f, a, &R->b[i], 0, 0, w, h, r, 1, pressed);
 }
@@ -101,7 +101,8 @@ static int rows_add(rows_t *R, int kind, const char *label, const char *sub, int
     R->kind[i] = kind;
     snprintf(R->label[i], sizeof R->label[i], "%s", label ? label : "");
     snprintf(R->sub[i], sizeof R->sub[i], "%s", sub ? sub : "");
-    R->b[i] = (fig_button_t){ .icon = icon, .label = R->label[i], .sub = sub ? R->sub[i] : NULL, .trailing = FIG_TRAIL_NONE };
+    R->b[i] = (fig_button_t){ .icon = icon, .label = R->label[i], .sub = sub ? R->sub[i] : NULL, .trailing = FIG_TRAIL_NONE,
+                              .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     return i;
 }
 
@@ -120,7 +121,7 @@ static void zone_line(char *out, size_t n)
         snprintf(out, n, "%s \xC2\xB7 %s", fig__zone_name(), o);
     } else if (z == 0) snprintf(out, n, "UTC");
     else if (strcmp(fig__zone_name(), "UTC")) snprintf(out, n, "%s", fig__zone_name());
-    else snprintf(out, n, "UTC \xC2\xB7 none chosen");
+    else snprintf(out, n, "UTC \xC2\xB7 未选择");
 }
 
 /// The card's lines and the rows' values, from the clock's state now.
@@ -132,20 +133,20 @@ static void dt_fill(void)
     char hm[16] = "", when[16] = "";
     if (known) { fig__clock_hm(&tm, hm, sizeof hm, true); fig__clock_date(&tm, D->date, sizeof D->date); }
     else D->date[0] = 0;
-    snprintf(D->big, sizeof D->big, "%s", known ? hm : "Not set");
+    snprintf(D->big, sizeof D->big, "%s", known ? hm : "未设置");
     time_t at = fig__clock_set_at();
     if (at >= FIG_CLOCK_MIN) { struct tm st; localtime_r(&at, &st); fig__clock_hm(&st, when, sizeof when, true); }
     bool k = fig__clock_kept();
-    const char *kept = k ? "Kept through a restart. " : "", *POWER = k ? " A power loss clears it." : " A restart keeps it; a power loss clears it.";
+    const char *kept = k ? "重启后保留。" : "", *POWER = k ? "断电后会清除。" : "重启后保留，断电后会清除。";
     switch (fig__clock_source()) {
-    case FIG_CLOCK_WIFI: snprintf(D->facts, sizeof D->facts, "%sFrom the internet over Wi-Fi, checked every hour.%s", kept, POWER); break;
-    case FIG_CLOCK_COMPUTER: snprintf(D->facts, sizeof D->facts, "%sFrom the computer on USB. Wi-Fi replaces it when it connects.%s", kept, POWER); break;
-    case FIG_CLOCK_HAND: snprintf(D->facts, sizeof D->facts, "%sSet by hand at %s. It can drift; Wi-Fi replaces it when it connects.%s", kept, when, POWER); break;
-    case FIG_CLOCK_UNKNOWN: snprintf(D->facts, sizeof D->facts, "Kept through a restart. A power loss clears it."); break;
-    default: snprintf(D->facts, sizeof D->facts, "This device has no clock battery, so a power loss clears the time. Wi-Fi sets it again, or set it below.");
+    case FIG_CLOCK_WIFI: snprintf(D->facts, sizeof D->facts, "%s通过 Wi-Fi 从网络获取，每小时校准一次。%s", kept, POWER); break;
+    case FIG_CLOCK_COMPUTER: snprintf(D->facts, sizeof D->facts, "%s通过 USB 从电脑获取，连接 Wi-Fi 后由网络取代。%s", kept, POWER); break;
+    case FIG_CLOCK_HAND: snprintf(D->facts, sizeof D->facts, "%s于 %s 手动设置，可能走时不准，连接 Wi-Fi 后由网络取代。%s", kept, when, POWER); break;
+    case FIG_CLOCK_UNKNOWN: snprintf(D->facts, sizeof D->facts, "重启后保留，断电后会清除。"); break;
+    default: snprintf(D->facts, sizeof D->facts, "本设备没有时钟电池，断电后时间会清除。连接 Wi-Fi 会自动校时，也可在下方手动设置。");
     }
-    snprintf(R->sub[ROW_TIME], sizeof R->sub[ROW_TIME], "%s", known ? hm : "Not set");
-    snprintf(R->sub[ROW_DATE], sizeof R->sub[ROW_DATE], "%s", known ? D->date : "Not set");
+    snprintf(R->sub[ROW_TIME], sizeof R->sub[ROW_TIME], "%s", known ? hm : "未设置");
+    snprintf(R->sub[ROW_DATE], sizeof R->sub[ROW_DATE], "%s", known ? D->date : "未设置");
     R->b[ROW_TIME].sub_role = R->b[ROW_DATE].sub_role = known ? 0 : 1;
     zone_line(R->sub[ROW_ZONE], sizeof R->sub[ROW_ZONE]);
     bool on = fig__clock_24h();
@@ -158,13 +159,13 @@ static void dt_enter(void)
     if (!alloc()) return;
     rows_t *R = &D->dt;
     memset(R, 0, sizeof *R);
-    R->head = "Date & time";
+    R->head = "日期和时间";
     R->L.n = 1;
     rows_add(R, K_CARD, NULL, NULL, -1);
-    rows_add(R, K_BUTTON, "Time", "", -1);
-    rows_add(R, K_BUTTON, "Date", "", -1);
-    rows_add(R, K_BUTTON, "Time zone", "", -1);
-    rows_add(R, K_BUTTON, "24-hour clock", NULL, -1);
+    rows_add(R, K_BUTTON, "时间", "", -1);
+    rows_add(R, K_BUTTON, "日期", "", -1);
+    rows_add(R, K_BUTTON, "时区", "", -1);
+    rows_add(R, K_BUTTON, "24 小时制", NULL, -1);
     dt_fill();
     rows_layout(R, ROWS_DT);
 }
@@ -197,10 +198,10 @@ const fig_screen_t FIG_SCREEN_DATETIME = { .name = "date & time", .time = true, 
 void fig__datetime_row_line(char *out, size_t n)
 {
     struct tm tm;
-    if (!fig__clock_now(&tm)) { snprintf(out, n, "Not set"); return; }
+    if (!fig__clock_now(&tm)) { snprintf(out, n, "未设置"); return; }
     char hm[16];
     fig__clock_hm(&tm, hm, sizeof hm, true);
-    static const char *const SRC[] = { "", "Wi-Fi", "Computer", "By hand", "Kept" };
+    static const char *const SRC[] = { "", "Wi-Fi", "电脑", "手动", "已保留" };
     int s = fig__clock_source();
     snprintf(out, n, "%s \xC2\xB7 %s", hm, SRC[s >= 0 && s <= FIG_CLOCK_UNKNOWN ? s : 0]);
 }
@@ -260,7 +261,7 @@ static void time_label(int side, int k, char *out, int n, void *ctx)
 static int ampm_count(void) { return 2; }
 static void ampm_item(int i, fig_menu_item_t *o) { o->label = i ? "PM" : "AM"; o->icon = -1; o->checked = D && D->pm == i; }
 static void ampm_pick(int i) { if (D) D->pm = i; }
-static const fig_menu_t AMPM = { .title = "AM or PM", .count = ampm_count, .item = ampm_item, .pick = ampm_pick };
+static const fig_menu_t AMPM = { .title = "上午或下午", .count = ampm_count, .item = ampm_item, .pick = ampm_pick };
 static const fig_top_bar_t *time_bar(void)
 {
     if (!D || D->h24) return NULL;
@@ -287,9 +288,9 @@ static void time_step(float dt) { if (D) fig_wheels_step(&D->tw, dt); }
 static void title(const fig_xf_t *f, float a, const char *s)
 {
     const fig_theme_t *th = fig_theme();
-    fig_text_c(&FIG_TYPE_TITLE_MEDIUM, s, f, 233, 60, th->onSurface, a);
+    fig_text_c(&FIG_TYPE_CN_TITLE_MEDIUM, s, f, 233, 60, th->onSurface, a);
 }
-static void time_draw(const fig_xf_t *f, float a) { if (D && D->h24) title(f, a, "Time"); }
+static void time_draw(const fig_xf_t *f, float a) { if (D && D->h24) title(f, a, "时间"); }
 static void time_moving(const fig_xf_t *f, float a) { if (D) fig_wheels_draw(f, a, &D->tw); }
 static bool time_box(int b[4]) { return D && fig_wheels_moving_box(&D->tw, b); }
 static void time_press(float x, float y, bool d) { if (D) fig_wheels_press(&D->tw, x, y, d); }
@@ -297,7 +298,7 @@ static void time_tap(float x, float y) { if (D) fig_wheels_tap(&D->tw, x, y); }
 static bool time_drag(int p, int axis, float dx, float dy, float v) { return D && fig_wheels_drag(&D->tw, p, axis, dx, dy, v); }
 /// Next while the date isn't known (and wasn't set on the way here), else Set.
 static bool time_next(void) { return !fig__clock_known() && !D->dateDone; }
-static const char *time_edge(int *icon, bool *tonal) { (void)icon; (void)tonal; return D && time_next() ? "Next" : "Set"; }
+static const char *time_edge(int *icon, bool *tonal) { (void)icon; (void)tonal; return D && time_next() ? "下一步" : "完成"; }
 static void time_edge_tap(void)
 {
     if (!D) return;
@@ -313,10 +314,7 @@ const fig_screen_t FIG_SCREEN_SET_TIME = { .name = "set time", .enter = time_ent
 static void date_label(int side, int k, char *out, int n, void *ctx)
 {
     if (side == 0) snprintf(out, n, "%d", k + 1);
-    else {                                          // upper case: no descenders (Sep, Aug) reaching into the box
-        static const char *const UP[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
-        snprintf(out, n, "%s", UP[k % 12]);
-    }
+    else snprintf(out, n, "%d", k % 12 + 1);        // the month as a number: the numeral wheel's style has no CJK glyphs
 }
 static void date_changed(void *ctx)
 {
@@ -331,7 +329,7 @@ static void year_item(int i, fig_menu_item_t *o)
     o->label = D->yearLabel[i]; o->icon = -1; o->checked = D->year == YEAR0 + i;
 }
 static void year_pick(int i) { if (D) { D->year = YEAR0 + i; date_changed(NULL); } }
-static const fig_menu_t YEARS = { .title = "Year", .count = year_count, .item = year_item, .pick = year_pick };
+static const fig_menu_t YEARS = { .title = "年份", .count = year_count, .item = year_item, .pick = year_pick };
 static const fig_top_bar_t *date_bar(void)
 {
     if (!D) return NULL;
@@ -361,7 +359,7 @@ static void date_press(float x, float y, bool d) { if (D) fig_wheels_press(&D->d
 static void date_tap(float x, float y) { if (D) fig_wheels_tap(&D->dw, x, y); }
 static bool date_drag(int p, int axis, float dx, float dy, float v) { return D && fig_wheels_drag(&D->dw, p, axis, dx, dy, v); }
 static bool date_next(void) { return !fig__clock_known() && !D->timeDone; }
-static const char *date_edge(int *icon, bool *tonal) { (void)icon; (void)tonal; return D && date_next() ? "Next" : "Set"; }
+static const char *date_edge(int *icon, bool *tonal) { (void)icon; (void)tonal; return D && date_next() ? "下一步" : "完成"; }
 static void date_edge_tap(void)
 {
     if (!D) return;
@@ -384,11 +382,11 @@ static void rg_fill(void)
         int i = r + 1;
         if (r == FIG_REGION_UTC) {
             bool on = cur == 0;
-            snprintf(R->sub[i], sizeof R->sub[i], "No daylight saving");
+            snprintf(R->sub[i], sizeof R->sub[i], "无夏令时");
             R->b[i].kind = on ? FIG_BTN_TONAL : FIG_BTN_CONTAINER;
             R->b[i].trailing = on ? FIG_TRAIL_RADIO_ON : FIG_TRAIL_RADIO_OFF;
         } else if (cz && cz->region == r) snprintf(R->sub[i], sizeof R->sub[i], "%s", cz->city);
-        else snprintf(R->sub[i], sizeof R->sub[i], "%d zones", region_count(r));
+        else snprintf(R->sub[i], sizeof R->sub[i], "%d 个时区", region_count(r));
     }
 }
 static void rg_enter(void)
@@ -396,7 +394,7 @@ static void rg_enter(void)
     if (!alloc()) return;
     rows_t *R = &D->rg;
     memset(R, 0, sizeof *R);
-    R->head = "Time zone";
+    R->head = "时区";
     R->L.n = 1;
     for (int r = 0; r < FIG_REGION_N; r++) rows_add(R, K_BUTTON, fig__zone_region_name(r), "", -1);
     rg_fill();

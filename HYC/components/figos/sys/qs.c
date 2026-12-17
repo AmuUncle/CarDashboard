@@ -96,9 +96,9 @@ static void qs_draw(const fig_xf_t *f, float a)
     }
     char ssid[40] = "", line[80];
     settings_get("ssid", ssid, sizeof ssid);
-    if (!net_up()) snprintf(line, sizeof line, "Wi-Fi not connected");
-    else snprintf(line, sizeof line, "%s · connected", ssid[0] ? ssid : "Wi-Fi");
-    fig_layer(fig_text_layer(&FIG_TYPE_BODY_SMALL, line, 300, 2, FIG_TEXT_CENTER), f, 83, 338, th->onSurfaceVariant, a);
+    if (!net_up()) snprintf(line, sizeof line, "Wi-Fi 未连接");
+    else snprintf(line, sizeof line, "%s · 已连接", ssid[0] ? ssid : "Wi-Fi");
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, line, 300, 2, FIG_TEXT_CENTER), f, 83, 338, th->onSurfaceVariant, a);
     // the grabber
     fig_rrect(f, 213, 438, 40, 6, 3, th->outlineVariant, a);
 }

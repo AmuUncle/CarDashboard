@@ -813,7 +813,7 @@ static void draw(const fig_screen_t *s, fig_xf_t f, float a)
         int icon; bool tonal;
         const char *l = edge_label(s, &icon, &tonal);
         FIG_SEM(host_sem_part(SEM_PART_CHROME));
-        if (l || icon > 0) fig_edge_button(&g, a, FIG_EDGE_ACTION_H, icon, l, tonal, edgePressed && s == fig_nav_top() && T.k == T_NONE);
+        if (l || icon > 0) fig_edge_button_styled(&g, a, FIG_EDGE_ACTION_H, icon, l, tonal, edgePressed && s == fig_nav_top() && T.k == T_NONE, &FIG_TYPE_CN_LABEL_MEDIUM);
         FIG_SEM(host_sem_part(SEM_PART_SCREEN));
     }
     const fig_top_bar_t *bar = fig__nav_bar(s);

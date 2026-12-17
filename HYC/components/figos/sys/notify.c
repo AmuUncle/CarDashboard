@@ -89,9 +89,9 @@ void fig_note_when(const fig_note_t *n, char *out, int len)
         return;
     }
     int s = (int)(fig_now() - n->t);
-    if (s < 60) snprintf(out, len, "now");
-    else if (s < 3600) snprintf(out, len, "%d min", s / 60);
-    else snprintf(out, len, "%d h", s / 3600);
+    if (s < 60) snprintf(out, len, "刚刚");
+    else if (s < 3600) snprintf(out, len, "%d 分钟前", s / 60);
+    else snprintf(out, len, "%d 小时前", s / 3600);
 }
 
 // ----- the arriving card -----
@@ -140,7 +140,7 @@ void fig_notify_step(float dt)
 // the card: x 39, 388 wide, under the TimeText, its top at 60 when down
 static float card_h(void)
 {
-    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_BODY_MEDIUM, N.text, 388 - 56 - 64, 2, FIG_TEXT_LEFT);
+    const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, N.text, 388 - 56 - 64, 2, FIG_TEXT_LEFT);
     return fmaxf(112, 22 + 32 + (t ? t->box_h : 32) + 22);
 }
 
@@ -157,8 +157,8 @@ void fig_notify_draw(void)
     if (N.app && (N.app->icon_image || N.app->draw_icon)) fig_app_icon(&f, 1, N.app, 39 + 28 + 24, top + h / 2, 48);
     else { fig_circle(&f, 39 + 28 + 24, top + h / 2, 24, th->primaryContainer, 1); fig_icon(&f, N.app ? N.app->icon : FIG_ICON_INFO, 39 + 52, top + h / 2, 28, th->onPrimaryContainer, 1); }
     float tx = 39 + 28 + 48 + 16;
-    fig_layer(fig_text_layer(&FIG_TYPE_TITLE_SMALL, N.title, 388 - 56 - 64, 1, FIG_TEXT_LEFT), &f, tx, top + 22, th->tertiary, 1);
-    fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, N.text, 388 - 56 - 64, 2, FIG_TEXT_LEFT), &f, tx, top + 22 + 32, th->onSurface, 1);
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, N.title, 388 - 56 - 64, 1, FIG_TEXT_LEFT), &f, tx, top + 22, th->tertiary, 1);
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, N.text, 388 - 56 - 64, 2, FIG_TEXT_LEFT), &f, tx, top + 22 + 32, th->onSurface, 1);
     fig__set_theme(NULL);
 }
 

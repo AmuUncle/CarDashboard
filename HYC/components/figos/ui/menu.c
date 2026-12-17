@@ -32,7 +32,8 @@ static bool has_sub_settings(const fig_menu_t *m) { return m && m->settings_menu
 static fig_button_t row_button(const fig_menu_item_t *it, int kind)
 {
     fig_button_t b = { .icon = it->draw_avatar ? -1 : it->icon, .draw_avatar = it->draw_avatar, .ctx = it->ctx, .label = it->label,
-                       .sub = it->sub && it->sub[0] ? it->sub : NULL, .sub_role = it->sub_role, .kind = FIG_BTN_CONTAINER };
+                       .sub = it->sub && it->sub[0] ? it->sub : NULL, .sub_role = it->sub_role, .kind = FIG_BTN_CONTAINER,
+                       .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     if (kind == RK_BACK) return b;
     if (kind == RK_SUBSET) return b;                                     // (no chevrons: 2026-10-19)
     if (it->kind == FIG_MENU_SWITCH) b.trailing = it->on ? FIG_TRAIL_SWITCH_ON : FIG_TRAIL_SWITCH_OFF;
@@ -44,12 +45,12 @@ static fig_button_t row_button(const fig_menu_item_t *it, int kind)
 static float header_top;                     // where the header's title sits in its row (the screen's: 32; the blind's: less)
 static void item_draw(fig_list_t *l, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
-    if (rk[i] == RK_HEADER) { fig_list_header(f, a, M && M->title ? M->title : "", w / 2, header_top); return; }
+    if (rk[i] == RK_HEADER) { fig_list_header_styled(f, a, M && M->title ? M->title : "", w / 2, header_top, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     if (rk[i] == RK_SPACER) return;
     if (rk[i] == RK_BACK) {                                              // the header's look, a chevron before it
         const fig_theme_t *th = fig_theme();
         if (pressed) fig_rrect(f, 0, 0, w, h, h / 2, th->onSurface, a * FIG_STATE_PRESSED);
-        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_TITLE_SMALL, "Back", 0, 1, FIG_TEXT_LEFT);
+        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, "返回", 0, 1, FIG_TEXT_LEFT);
         float tw = t ? t->box_w : 60, x0 = w / 2 - (28 + FIG_SPACE_XXS + tw) / 2;
         fig_icon(f, FIG_ICON_CHEVRON_LEFT, x0 + 14, h / 2, 28, th->onSurfaceVariant, a);
         if (t) fig_layer(t, f, x0 + 28 + FIG_SPACE_XXS, h / 2 - t->box_h / 2, th->onSurfaceVariant, a);
@@ -87,7 +88,7 @@ static void build_list(fig_list_t *L, bool back)
     if (back) {                                                 // "‹ Back": a header-sized row at the top (the glass
         int k = L->n++;                                                  // is narrow there: no container), the title under it
         rk[k] = RK_BACK; ri[k] = -1; L->h[k] = 52; L->w[k] = 320; L->r0[k] = 0;
-        items[k] = (fig_menu_item_t){ .label = "Back", .icon = FIG_ICON_CHEVRON_LEFT };
+        items[k] = (fig_menu_item_t){ .label = "返回", .icon = FIG_ICON_CHEVRON_LEFT };
     }
     int hk = L->n++;
     L->h[hk] = 52; L->w[hk] = 320; L->r0[hk] = 0; rk[hk] = RK_HEADER;
@@ -100,7 +101,7 @@ static void build_list(fig_list_t *L, bool back)
     fig_list_footer_off(L);
     if (has_sub_settings(M) && L->n < FIG_LIST_MAX - 1) {
         add_row(L, RK_SPACER, NULL, -1);
-        add_row(L, RK_SUBSET, &(fig_menu_item_t){ .label = "Settings", .icon = FIG_ICON_SETTINGS }, -1);
+        add_row(L, RK_SUBSET, &(fig_menu_item_t){ .label = "设置", .icon = FIG_ICON_SETTINGS }, -1);
     }
     L->draw = item_draw;
     ver = M->version ? M->version() : 0;

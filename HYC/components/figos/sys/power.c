@@ -37,8 +37,8 @@ static void draw_content(const fig_xf_t *f, float a, float top, float scroll, vo
 {
     float px, py;
     int down = fig_alert_pressed(&px, &py) ? btn_at(px, py, top) : -1;
-    static const char *labels[NB] = { "Change face", "Restart", "Turn off" };
-    static const char *safeLabels[NB] = { "Leave safe mode", "Restart", "Turn off" };
+    static const char *labels[NB] = { "更换表盘", "重启", "关机" };
+    static const char *safeLabels[NB] = { "退出安全模式", "重启", "关机" };
     extern bool fig_safe_mode(void);
     const char *const *L = fig_safe_mode() ? safeLabels : labels;
     static const int icons[NB] = { FIG_ICON_WATCH, FIG_ICON_RESTART, FIG_ICON_POWER };
@@ -47,7 +47,8 @@ static void draw_content(const fig_xf_t *f, float a, float top, float scroll, vo
     bool noOff = !fig_has(FIG_HW_POWER_OFF);     // (the CrowPanel runs while it has 5 V: Lock instead of Turn off)
     for (int i = 0; i < NB; i++) {
         fig_button_t b = { .icon = i == 0 && fig_safe_mode() ? FIG_ICON_RESTART : i == 2 && noOff ? FIG_ICON_LOCK : icons[i],
-                           .label = i == 2 && noOff ? "Lock" : L[i], .kind = i == 2 ? FIG_BTN_FILLED : FIG_BTN_TONAL };
+                           .label = i == 2 && noOff ? "锁定" : L[i], .kind = i == 2 ? FIG_BTN_FILLED : FIG_BTN_TONAL,
+                           .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
         fig_button_draw(f, a, &b, BX, btn_y(i, top), BW, BH, BH / 2, 1, down == i);
     }
 }
@@ -67,7 +68,7 @@ static void content_tap(float x, float y, void *ctx)
     pending = i == 2 ? PW_OFF : PW_RESTART;
     at = fig_now() + 1.2;
     open_ = false;
-    fig_confirm_show(true, i == 2 ? "Turning off" : "Restarting", NULL);
+    fig_confirm_show(true, i == 2 ? "正在关机" : "正在重启", NULL);
 }
 
 void fig_power_menu(void)

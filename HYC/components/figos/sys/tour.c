@@ -75,38 +75,38 @@ static bool d_turned(void) { return fig__rotary_turns() != turns0 && still(); }
 static bool d_qs_turned(void) { return fig_nav_top() == &FIG_SCREEN_QS && d_turned(); }
 enum { K_TILES = 4 };
 static const step_t KSTEPS[] = {
-    { "Press the knob for apps", { 0 }, B_TOP, d_apps },
-    { "Turn the knob to pick one", { 0 }, B_KNOB, d_focus },
-    { "Press the knob to open it", { 0 }, B_TOP, d_app },
-    { "Press it again for the face", { 0 }, B_TOP, d_home },
-    { "Turn the knob for tiles", { 0 }, B_KNOB, d_tiles },
-    { "Turn back for notifications", { 0 }, B_KNOB, d_notes },
-    { "Turn to the face again", { 0 }, B_KNOB, d_face },
-    { "Swipe down from the top", { 233, 20, 233, 260 }, B_NONE, d_qs },
-    { "Turn the knob for brightness", { 0 }, B_KNOB, d_qs_turned },
-    { "Swipe up to close", { 233, 330, 233, 120 }, B_NONE, d_qs_closed },
-    { "Hold the knob for power", { 0 }, B_TOP, d_power, true },
-    { "Tap Cancel", { 0 }, B_NONE, d_cancel, true },
+    { "按旋钮打开应用", { 0 }, B_TOP, d_apps },
+    { "转动旋钮选择", { 0 }, B_KNOB, d_focus },
+    { "按旋钮打开", { 0 }, B_TOP, d_app },
+    { "再按一次回表盘", { 0 }, B_TOP, d_home },
+    { "转动旋钮看卡片", { 0 }, B_KNOB, d_tiles },
+    { "反向转动看通知", { 0 }, B_KNOB, d_notes },
+    { "转回表盘", { 0 }, B_KNOB, d_face },
+    { "从顶部下滑", { 233, 20, 233, 260 }, B_NONE, d_qs },
+    { "转动旋钮调亮度", { 0 }, B_KNOB, d_qs_turned },
+    { "上滑关闭", { 233, 330, 233, 120 }, B_NONE, d_qs_closed },
+    { "长按旋钮关机", { 0 }, B_TOP, d_power, true },
+    { "点按取消", { 0 }, B_NONE, d_cancel, true },
 };
 #define NKSTEPS (int)(sizeof KSTEPS / sizeof KSTEPS[0])
 
 enum { S_TILES = 10 };
 static const step_t STEPS[] = {
-    { "Swipe up for apps", { 233, 330, 233, 120 }, B_NONE, d_apps },
-    { "Tap an app", { 233, 233, 233, 233 }, B_NONE, d_app, true },       // the ghost taps the middle app
-    { "Swipe right to go back", { 60, 270, 360, 270 }, B_NONE, d_back },
-    { "Press here", { 0 }, B_TOP, d_home },          // (the top button sits at 48°: the capsule must end before it)
-    { "Press this button", { 0 }, B_BOTTOM, d_apps },
-    { "Press here", { 0 }, B_TOP, d_home },
-    { "Swipe down from the top", { 233, 20, 233, 260 }, B_NONE, d_qs },
-    { "Swipe up to close", { 233, 330, 233, 120 }, B_NONE, d_qs_closed, true },   // (Skip would sit on quick settings)
-    { "Swipe right for notifications", { 120, 270, 380, 270 }, B_NONE, d_notes },
-    { "Swipe left for the face", { 380, 270, 120, 270 }, B_NONE, d_face },
-    { "Swipe left for tiles", { 380, 270, 120, 270 }, B_NONE, d_tiles },
-    { "Press this button twice", { 0 }, B_BOTTOM, d_locked },
-    { "Press a button to wake it", { 0 }, B_NONE, d_woke },
-    { "Hold this button", { 0 }, B_BOTTOM, d_power, true },
-    { "Tap Cancel", { 0 }, B_NONE, d_cancel, true },
+    { "上滑打开应用", { 233, 330, 233, 120 }, B_NONE, d_apps },
+    { "点按应用", { 233, 233, 233, 233 }, B_NONE, d_app, true },       // the ghost taps the middle app
+    { "右滑返回", { 60, 270, 360, 270 }, B_NONE, d_back },
+    { "点按这里", { 0 }, B_TOP, d_home },          // (the top button sits at 48°: the capsule must end before it)
+    { "点按此键", { 0 }, B_BOTTOM, d_apps },
+    { "点按这里", { 0 }, B_TOP, d_home },
+    { "从顶部下滑", { 233, 20, 233, 260 }, B_NONE, d_qs },
+    { "上滑关闭", { 233, 330, 233, 120 }, B_NONE, d_qs_closed, true },   // (Skip would sit on quick settings)
+    { "右滑看通知", { 120, 270, 380, 270 }, B_NONE, d_notes },
+    { "左滑回表盘", { 380, 270, 120, 270 }, B_NONE, d_face },
+    { "左滑看卡片", { 380, 270, 120, 270 }, B_NONE, d_tiles },
+    { "连按此键两次", { 0 }, B_BOTTOM, d_locked },
+    { "按键点亮屏幕", { 0 }, B_NONE, d_woke },
+    { "长按此键", { 0 }, B_BOTTOM, d_power, true },
+    { "点按取消", { 0 }, B_NONE, d_cancel, true },
 };
 #define NSTEPS (int)(sizeof STEPS / sizeof STEPS[0])
 #define SKIP_ARM_S 0.8f              // Skip answers only this long after a step begins
@@ -201,8 +201,8 @@ static bool ghost(const step_t *s, float *x, float *y, float *o)
 /// The instruction's capsule: curved text in the top bar's band, centred on 12 o'clock (degrees: −90 at 12).
 static void instruction(const step_t *s, const fig_theme_t *th)
 {
-    fig_curved_style_t st = fig_curved_top(&FIG_TYPE_ARC_SMALL);              // the top bar's capsule labels
-    float cap = fig_text_cap_height(&FIG_TYPE_ARC_SMALL);
+    fig_curved_style_t st = fig_curved_top(&FIG_TYPE_CN_ARC_SMALL);            // the top bar's capsule labels
+    float cap = fig_text_cap_height(&FIG_TYPE_CN_ARC_SMALL);
     st.radius = BAND_MID - cap / 2 + fig_curved_ascent(&st);                  // the caps centred on the band's middle
     st.max_sweep = 0;
     float px2deg = 180 / (FIG_PI * BAND_MID);
@@ -256,7 +256,7 @@ void fig_tour_draw(void)
         fig_gfx_arc(gx, gy, 32, 3, 0, 6.2832f, th->onSurface, 0.55f * go);
     }
     fig__edge_hidden = false;
-    if (skip_shown()) fig_edge_button(&f, 1, SKIP_H, -1, "Skip", true, T.skipDown);
+    if (skip_shown()) fig_edge_button_styled(&f, 1, SKIP_H, -1, "跳过", true, T.skipDown, &FIG_TYPE_CN_LABEL_MEDIUM);
     own_bottom();
     fig__set_theme(NULL);
 }
@@ -269,8 +269,9 @@ static void skip_no(void *ctx) { (void)ctx; T.asking = false; }
 static void skip_ask(void)
 {
     T.asking = true;
-    fig_alert_open(&(fig_alert_t){ .icon = FIG_ICON_CLOSE, .title = "End the tour?",
-                                   .text = "Settings \xE2\x80\xBA Gestures runs it again.",
+    fig_alert_open(&(fig_alert_t){ .icon = FIG_ICON_CLOSE, .title = "结束教程？",
+                                   .text = "可在「设置 › 手势」中重新运行。",
+                                   .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                    .on_confirm = skip_yes, .on_dismiss = skip_no, .on_swiped = skip_no });
 }
 

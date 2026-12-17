@@ -1,6 +1,6 @@
 {
   "id": "timer",
-  "name": "Timer",
+  "name": "计时器",
   "symbol": "TIMER_APP",
   "seed": "0xFACD35"
 }

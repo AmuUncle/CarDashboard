@@ -47,7 +47,7 @@ static double nextTry;                    // fig_now() of the next fetch
 static int fails;
 static int placeVer = -1;
 static bool fahrenheit;
-static char status[48] = "Updating";
+static char status[48] = "更新中";
 static int dataVer;                       // bumps with each answer (the face, the lists)
 
 static bool fresh(void) { return wx.have && fig_now() - wx.fetchedAt < EXPIRY_S; }
@@ -91,18 +91,18 @@ static int code_icon(int c, bool day)
 }
 static const char *code_word(int c)
 {
-    if (c == 0) return "Clear";
-    if (c == 1) return "Mostly clear";
-    if (c == 2) return "Partly cloudy";
-    if (c == 3) return "Cloudy";
-    if (c == 45 || c == 48) return "Fog";
-    if (c >= 51 && c <= 57) return "Drizzle";
-    if (c >= 61 && c <= 67) return "Rain";
-    if (c >= 71 && c <= 77) return "Snow";
-    if (c >= 80 && c <= 82) return "Showers";
-    if (c == 85 || c == 86) return "Snow showers";
-    if (c >= 95) return "Thunderstorm";
-    return "Cloudy";
+    if (c == 0) return "晴";
+    if (c == 1) return "大部晴朗";
+    if (c == 2) return "多云";
+    if (c == 3) return "阴";
+    if (c == 45 || c == 48) return "雾";
+    if (c >= 51 && c <= 57) return "毛毛雨";
+    if (c >= 61 && c <= 67) return "雨";
+    if (c >= 71 && c <= 77) return "雪";
+    if (c >= 80 && c <= 82) return "阵雨";
+    if (c == 85 || c == 86) return "阵雪";
+    if (c >= 95) return "雷暴";
+    return "阴";
 }
 
 static double num(const cJSON *o, const char *k, double def) { const cJSON *v = cJSON_GetObjectItem(o, k); return cJSON_IsNumber(v) ? v->valuedouble : def; }
@@ -113,7 +113,7 @@ static void stamp_status(void)
     time_t now = time(NULL) + wx.offset;     // the place's clock
     struct tm tm;
     gmtime_r(&now, &tm);
-    snprintf(status, sizeof status, "Updated %d:%02d", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min);   // as TimeText writes it
+    snprintf(status, sizeof status, "%d:%02d 已更新", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min);   // as TimeText writes it
 }
 
 static void got(const fig_http_result_t *r, void *ctx)
@@ -126,7 +126,7 @@ static void got(const fig_http_result_t *r, void *ctx)
         fails++;
         static const int BACKOFF[] = { 60, 120, 300, 600 };
         nextTry = fig_now() + BACKOFF[fails < 4 ? fails - 1 : 3];
-        snprintf(status, sizeof status, "%s", r->error == FIG_ERR_OFFLINE ? "No Wi-Fi" : r->error == FIG_ERR_TIMEOUT ? "It took too long" : r->status ? "The weather service had a problem" : "Can't get the weather");
+        snprintf(status, sizeof status, "%s", r->error == FIG_ERR_OFFLINE ? "无 Wi-Fi" : r->error == FIG_ERR_TIMEOUT ? "用时太长" : r->status ? "天气服务出问题" : "无法获取天气");
         ESP_LOGW("weather", "HTTP %d; again in %.0f s", r->status, nextTry - fig_now());
         return;
     }
@@ -173,7 +173,7 @@ static void fetch(void)
              "&daily=temperature_2m_max,temperature_2m_min&forecast_hours=%d&forecast_days=1&timezone=auto", p.lat, p.lon, HOURS);
     req = fig_http_get(url, 15000, got, NULL);
     if (req < 0) nextTry = fig_now() + 60;
-    else if (!wx.have) snprintf(status, sizeof status, "Updating");
+    else if (!wx.have) snprintf(status, sizeof status, "更新中");
 }
 
 static void on_frame(float dt)
@@ -181,14 +181,14 @@ static void on_frame(float dt)
     (void)dt;
     int v = fig_place_version();
     if (v != placeVer) {                  // a new place: the old data isn't for it
-        if (placeVer >= 0) { wx.have = false; snprintf(status, sizeof status, "Updating"); fig_comp_changed("weather.now"); dataVer++; }
+        if (placeVer >= 0) { wx.have = false; snprintf(status, sizeof status, "更新中"); fig_comp_changed("weather.now"); dataVer++; }
         placeVer = v;
         nextTry = 0;
         if (req >= 0) { fig_http_cancel(req); req = -1; }
     }
     if (req < 0 && fig_now() >= nextTry) {
         if (fig_http_online()) fetch();
-        else { nextTry = fig_now() + 10; if (!wx.have) snprintf(status, sizeof status, "No Wi-Fi"); }
+        else { nextTry = fig_now() + 10; if (!wx.have) snprintf(status, sizeof status, "无 Wi-Fi"); }
     }
     // expiry: the face's slot has valid_until; the screens read fresh() as they draw
     static bool wasFresh;
@@ -251,10 +251,10 @@ static void menu_item(int i, fig_menu_item_t *o)
 {
     o->icon = FIG_ICON_LOCATION;
     if (i < fig_place_count()) { o->label = fig_place_at(i)->name; o->checked = fig_place_index() == i; }
-    else { static fig_place_t p; fig_place_get(&p); o->label = p.name; o->sub = "Set by latitude and longitude"; o->checked = true; }
+    else { static fig_place_t p; fig_place_get(&p); o->label = p.name; o->sub = "由经纬度设定"; o->checked = true; }
 }
 static void menu_pick(int i) { if (i < fig_place_count()) fig_place_set(fig_place_at(i)); }
-static const fig_menu_t MENU = { .app = &WEATHER_APP, .title = "Places", .count = menu_count,
+static const fig_menu_t MENU = { .app = &WEATHER_APP, .title = "地点", .count = menu_count,
                                  .item = menu_item, .pick = menu_pick, .settings_menu = &SETTINGS_M };   // the places, then Settings
 
 // ===== the main screen: one reading, then the next hours =====
@@ -280,13 +280,13 @@ static void main_draw(const fig_xf_t *f, float a)
     char hl[40], h[8], l[8];
     temp_text(h, sizeof h, wx.hi, ok); temp_text(l, sizeof l, wx.lo, ok);
     snprintf(hl, sizeof hl, "H %s  L %s", h, l);
-    fig_text_mid(&FIG_TYPE_TITLE_SMALL, ok ? code_word(wx.code) : req >= 0 ? "Getting the weather" : wx.have ? "Out of date" : "No data yet",
+    fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, ok ? code_word(wx.code) : req >= 0 ? "正在获取天气" : wx.have ? "已过期" : "暂无数据",
                  f, FIG_REF_C, 222, ok ? th->onSurface : th->onSurfaceVariant, a);
     if (ok) {
         fig_text_mid(&FIG_TYPE_BODY_MEDIUM, hl, f, FIG_REF_C, 258, th->onSurfaceVariant, a);
         fig_divider(f, a, FIG_REF_C - 130, 287, 260);
         draw_forecast(f, a, 318, 100);
-    } else if (req < 0) fig_text_mid(&FIG_TYPE_BODY_MEDIUM, status, f, FIG_REF_C, 258, th->tertiary, a);
+    } else if (req < 0) fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, status, f, FIG_REF_C, 258, th->tertiary, a);
 }
 // while a fetch runs and there's nothing fresh to show: the loading indicator under the words, the screen's moving part
 // (only there: the still frame is hashed without it)
@@ -303,10 +303,10 @@ static char refreshSub[48];
 static int more_count(void) { return MR_N; }
 static void more_item(int i, fig_menu_item_t *o)
 {
-    if (i == MR_UNIT) { o->kind = FIG_MENU_SWITCH; o->label = "Fahrenheit"; o->on = fahrenheit; }
+    if (i == MR_UNIT) { o->kind = FIG_MENU_SWITCH; o->label = "华氏度"; o->on = fahrenheit; }
     else if (i == MR_REFRESH) {
-        snprintf(refreshSub, sizeof refreshSub, "%s", req >= 0 ? "Updating" : status);
-        o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_REFRESH; o->label = "Refresh now"; o->sub = refreshSub;
+        snprintf(refreshSub, sizeof refreshSub, "%s", req >= 0 ? "更新中" : status);
+        o->kind = FIG_MENU_ACTION; o->icon = FIG_ICON_REFRESH; o->label = "立即刷新"; o->sub = refreshSub;
     } else { o->kind = FIG_MENU_INFO; o->icon = -1; o->label = "Open-Meteo"; o->sub = "CC BY 4.0"; }
 }
 static void more_pick(int i)
@@ -314,7 +314,7 @@ static void more_pick(int i)
     if (i == MR_UNIT) { fahrenheit = !fahrenheit; fig_settings_set(&WEATHER_APP, "wx.unit", fahrenheit ? "f" : "c"); fig_comp_changed("weather.now"); }
     else if (i == MR_REFRESH && req < 0) { fails = 0; nextTry = 0; }
 }
-static const fig_menu_t SETTINGS_M = { .app = &WEATHER_APP, .title = "Settings", .count = more_count,
+static const fig_menu_t SETTINGS_M = { .app = &WEATHER_APP, .title = "设置", .count = more_count,
                                  .item = more_item, .pick = more_pick };
 
 // ===== the face: weather.now; the tile =====
@@ -324,8 +324,9 @@ static bool now_get(fig_comp_type_t type, fig_comp_data_t *d)
     d->icon = wx.have ? code_icon(wx.code, wx.day) : FIG_ICON_CLOUD;
     if (!wx.have) return false;                                 // "--" with the icon
     temp_text(d->text, sizeof d->text, wx.temp, true);
-    snprintf(d->long_text, sizeof d->long_text, "%s %s, %s", d->text, code_word(wx.code), wx.place);
+    snprintf(d->long_text, sizeof d->long_text, "%s %s，%s", d->text, code_word(wx.code), wx.place);
     snprintf(d->desc, sizeof d->desc, "%s %s", d->text, code_word(wx.code));
+    d->text_style = &FIG_TYPE_CN_TITLE_SMALL;
     d->valid_until = wx.fetchedAt + EXPIRY_S;                   // past it the face shows "--", never an old value
     (void)type;
     return true;
@@ -342,7 +343,7 @@ static void tile_draw(const fig_xf_t *f, float a)
     char hl[48], h[8], l[8];
     temp_text(h, sizeof h, wx.hi, ok); temp_text(l, sizeof l, wx.lo, ok);
     snprintf(hl, sizeof hl, "H %s  L %s", h, l);
-    fig_text_mid(&FIG_TYPE_TITLE_SMALL, ok ? code_word(wx.code) : status, f, FIG_REF_C, 250, th->onSurface, a);
+    fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, ok ? code_word(wx.code) : status, f, FIG_REF_C, 250, th->onSurface, a);
     if (ok) fig_text_mid(&FIG_TYPE_BODY_MEDIUM, hl, f, FIG_REF_C, 286, th->onSurfaceVariant, a);
 }
 static void tile_tap(float x, float y) { fig_sfx(FIG_SFX_CLICK); fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120); fig_nav_push(&MAIN, FIG_ENTER_PUSH); }
@@ -375,6 +376,6 @@ static void on_start(void)
 
 extern const fig_app_icon_t WEATHER_ICON;      // weather_icon.c (tools/gen-app-icons.py, design/round-shell/icons/weather.svg)
 const fig_app_t WEATHER_APP = { .icon_image = &WEATHER_ICON,
-    .id = "weather", .name = "Weather", .icon = FIG_ICON_PARTLY_CLOUDY_DAY, .seed = 0x9BC2E5,
+    .id = "weather", .name = "天气", .icon = FIG_ICON_PARTLY_CLOUDY_DAY, .seed = 0x9BC2E5,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open, .tile = &TILE, .complications = WX_COMPS,
 };

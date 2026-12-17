@@ -186,18 +186,18 @@ enum { F_MODULAR, F_BOLD, F_COMPANION, F_CARD, NFACES };
 #define ST FIG_COMP_SHORT_TEXT
 #define SI FIG_COMP_SMALL_IMAGE
 static const face_t FACES[NFACES] = {
-    { "md", "Modular", 3, {
-        { "l", "Left", SH_CIRCLE, 118, 306, 92, { RV, ST, SI }, { "sys.battery" } },
-        { "b", "Middle", SH_CIRCLE, 233, 306, 92, { ST, SI, RV }, { "stopwatch.time" } },
-        { "r", "Right", SH_CIRCLE, 348, 306, 92, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
-    { "bd", "Bold", 1, { { "m", "Middle", SH_INLINE, 0, 227, 150, { ST, RV, SI }, { "sys.battery" } } } },
-    { "co", "Companion", 2, {
-        { "l", "Left", SH_CIRCLE, 76, 300, 88, { RV, ST, SI }, { "sys.battery" } },
-        { "r", "Right", SH_CIRCLE, 390, 300, 88, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } }, true },
-    { "cd", "Card", 3, {
-        { "c", "In the card", SH_CHIP, 233, 262, 200, { ST, RV, SI }, { "sys.battery" } },
-        { "l", "Left", SH_CIRCLE, 140, 362, 84, { ST, SI, RV }, { "stopwatch.time" } },
-        { "r", "Right", SH_CIRCLE, 326, 362, 84, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
+    { "md", "模块", 3, {
+        { "l", "左", SH_CIRCLE, 118, 306, 92, { RV, ST, SI }, { "sys.battery" } },
+        { "b", "中", SH_CIRCLE, 233, 306, 92, { ST, SI, RV }, { "stopwatch.time" } },
+        { "r", "右", SH_CIRCLE, 348, 306, 92, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
+    { "bd", "醒目", 1, { { "m", "中", SH_INLINE, 0, 227, 150, { ST, RV, SI }, { "sys.battery" } } } },
+    { "co", "伴侣", 2, {
+        { "l", "左", SH_CIRCLE, 76, 300, 88, { RV, ST, SI }, { "sys.battery" } },
+        { "r", "右", SH_CIRCLE, 390, 300, 88, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } }, true },
+    { "cd", "卡片", 3, {
+        { "c", "卡片内", SH_CHIP, 233, 262, 200, { ST, RV, SI }, { "sys.battery" } },
+        { "l", "左", SH_CIRCLE, 140, 362, 84, { ST, SI, RV }, { "stopwatch.time" } },
+        { "r", "右", SH_CIRCLE, 326, 362, 84, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
 };
 #define HERO_X 135.0f
 #define HERO_Y 214.0f
@@ -636,6 +636,8 @@ static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float
         g = fig_xf_in(f0, (fig_xf_t){ k, (cx - C) * (1 - k), (cy - C) * (1 - k) });
     }
     const fig_xf_t *f = &g;
+    const fig_text_style_t *num_role = D->text_style ? D->text_style : &FIG_TYPE_NUMERAL_SMALL;
+    const fig_text_style_t *ttl_role = D->text_style ? D->text_style : &FIG_TYPE_TITLE_SMALL;
     fig_text_style_t st;
     switch (D->type) {
     case FIG_COMP_EMPTY: return;
@@ -647,7 +649,7 @@ static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float
         fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, sw * f->k, a0, a1, FC[FC_TRACK], a);
         if (fr > 0.004f) fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, sw * f->k, a0, a0 + (a1 - a0) * fr, col, a);
         else fig_circle(f, cx + r * cosf(a0), cy + r * sinf(a0), sw / 2, col, a);
-        const fig_text_layer_t *l = fit_layer(&FIG_TYPE_NUMERAL_SMALL, SZ_RANGED, NSZ(SZ_RANGED), D->text, inner - 2, &st);
+        const fig_text_layer_t *l = fit_layer(num_role, SZ_RANGED, NSZ(SZ_RANGED), D->text, inner - 2, &st);
         layer_c(f, a, l, &st, cx, cy - 2, FC[FC_INK]);
         if (D->icon > 0) fig_icon(f, D->icon, cx, cy + c - 18, 24, col, a);
         return;
@@ -678,17 +680,17 @@ static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float
         float icy = cy - 4 - isz / 2;
         if (img) D->draw_image(f, a, cx, icy, isz, D->image_ctx);
         else fig_icon(f, D->icon, cx, icy, isz, accent_of(D), a);
-        const fig_text_layer_t *l = fit_layer(&FIG_TYPE_NUMERAL_SMALL, SZ_SHORT_ICON, NSZ(SZ_SHORT_ICON), txt, inner + 6, &st);
+        const fig_text_layer_t *l = fit_layer(num_role, SZ_SHORT_ICON, NSZ(SZ_SHORT_ICON), txt, inner + 6, &st);
         layer_c(f, a, l, &st, cx, cy + 15, ink);
     } else if ((img || ic) && D->title[0]) {
         if (img) D->draw_image(f, a, cx, cy - 26, 28, D->image_ctx);
         else fig_icon(f, D->icon, cx, cy - 26, 28, FC[FC_ACCENT], a);
-        const fig_text_layer_t *l = fit_layer(&FIG_TYPE_NUMERAL_SMALL, SZ_SHORT_TITLED, NSZ(SZ_SHORT_TITLED), txt, inner, &st);
+        const fig_text_layer_t *l = fit_layer(num_role, SZ_SHORT_TITLED, NSZ(SZ_SHORT_TITLED), txt, inner, &st);
         layer_c(f, a, l, &st, cx, cy + 4, ink);
-        l = fit_layer(&FIG_TYPE_TITLE_SMALL, SZ_TITLE, NSZ(SZ_TITLE), D->title, inner, &st);
+        l = fit_layer(ttl_role, SZ_TITLE, NSZ(SZ_TITLE), D->title, inner, &st);
         layer_c(f, a, l, &st, cx, cy + 27, FC[FC_DIM]);
     } else {
-        const fig_text_layer_t *l = fit_layer(&FIG_TYPE_NUMERAL_SMALL, SZ_SHORT, NSZ(SZ_SHORT), txt, inner, &st);
+        const fig_text_layer_t *l = fit_layer(num_role, SZ_SHORT, NSZ(SZ_SHORT), txt, inner, &st);
         layer_c(f, a, l, &st, cx, cy, ink);
     }
 }
@@ -707,7 +709,8 @@ static float render_inline(const fig_xf_t *f, float a, float x, float cy, float 
     else snprintf(txt, sizeof txt, "%s%s%s", D->text, D->title[0] ? " " : "", D->title);
     const float sizes[4] = { size, size - 2, size - 4, size - 6 };
     fig_text_style_t st;
-    const fig_text_layer_t *l = txt[0] ? fit_layer(&FIG_TYPE_TITLE_SMALL, sizes, 4, txt, max_w - iw - gap, &st) : NULL;
+    const fig_text_style_t *role = D->text_style ? D->text_style : &FIG_TYPE_TITLE_SMALL;
+    const fig_text_layer_t *l = txt[0] ? fit_layer(role, sizes, 4, txt, max_w - iw - gap, &st) : NULL;
     float w = iw + (l ? gap + l->box_w : 0);
     if (!draw) return w;
     if (img) D->draw_image(f, a * (nd ? 0.5f : 1), x + iw / 2, cy, iw, D->image_ctx);
@@ -799,8 +802,8 @@ static void draw_date(const fig_xf_t *f, float a, float top)
 {
     time_t t = time(NULL);
     if (t < FIG_CLOCK_MIN) {                        // no time: the date's place says so, in tertiary (needs you)
-        fig_text_style_t st = fig_text_scaled(&FIG_TYPE_TITLE_SMALL, 26.0f / 28);
-        const fig_text_layer_t *l = fig_text_layer(&st, "Time not set", 0, 1, FIG_TEXT_LEFT);
+        fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_TITLE_SMALL, 26.0f / 28);
+        const fig_text_layer_t *l = fig_text_layer(&st, "未设置时间", 0, 1, FIG_TEXT_LEFT);
         float dt, dh;
         digit_box(&st, &dt, &dh);
         if (l) fig_layer(l, f, C - l->box_w / 2, top + 18 - dt - dh / 2, TER, a);
@@ -1057,13 +1060,13 @@ void fig__face_draw(const fig_xf_t *f, float a)
         int i = (int)roundf(clamp01(M.pos.value / fmaxf(1, n - 1)) * (n - 1));
         if (i >= 0 && i < n) {
             fig__set_theme(th);
-            fig_text_c(&FIG_TYPE_TITLE_SMALL, entry_name(off[i]), f, C, 10, th->onSurface, a * (1 - z));
+            fig_text_c(&FIG_TYPE_CN_TITLE_SMALL, entry_name(off[i]), f, C, 10, th->onSurface, a * (1 - z));
             fig__set_theme(NULL);
         }
     }
     if (ek > 0.004f) {
         fig__set_theme(th);
-        fig_text_c(&FIG_TYPE_BODY_MEDIUM, "Tap a slot", f, C, 412, th->onSurfaceVariant, a * ek);
+        fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, "点按一个位置", f, C, 412, th->onSurfaceVariant, a * ek);
         fig__set_theme(NULL);
     }
 }
@@ -1373,7 +1376,7 @@ void fig__face_reload(void) { asgVer = (uint32_t)-1; dirtyAll = true; heroVer++;
 typedef struct { fig_list_t *L; const void *prov[FIG_LIST_MAX]; char head[32]; const void *cur; } plist_t;   // providers (or apps, for the hero): pointers, not indices
 static plist_t *PL;                // PSRAM
 
-static const char *slot_label(void) { return M.listSlot < 0 ? "Hero" : FACES[M.listFace].s[M.listSlot].label; }
+static const char *slot_label(void) { return M.listSlot < 0 ? "主角" : FACES[M.listFace].s[M.listSlot].label; }
 
 static const fig_app_t *owner_of(const fig_comp_provider_t *p)
 {
@@ -1384,18 +1387,19 @@ static const fig_app_t *owner_of(const fig_comp_provider_t *p)
 
 static void pl_item(fig_list_t *L, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
-    if (i == 0) { fig_list_header(f, a, PL->head, w / 2, 32); return; }
+    if (i == 0) { fig_list_header_styled(f, a, PL->head, w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     const void *p = PL->prov[i];
-    const char *name = "Nothing", *by = NULL;
+    const char *name = "无", *by = NULL;
     if (M.listSlot < 0) { if (p) name = ((const fig_app_t *)p)->name; }
     else if (p) {
         const fig_comp_provider_t *pr = p;
         const fig_app_t *ap = owner_of(pr);
-        name = pr->name; by = ap ? ap->name : "System";
+        name = pr->name; by = ap ? ap->name : "系统";
         if (!strcmp(by, name)) by = NULL;                       // (Timer by Timer: once)
     }
     bool cur = PL->cur == p;
-    fig_button_t b = { .icon = -1, .label = name, .sub = by, .kind = cur ? FIG_BTN_TONAL : FIG_BTN_CONTAINER, .trailing = cur ? FIG_TRAIL_CHECK : FIG_TRAIL_NONE };
+    fig_button_t b = { .icon = -1, .label = name, .sub = by, .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL,
+                       .kind = cur ? FIG_BTN_TONAL : FIG_BTN_CONTAINER, .trailing = cur ? FIG_TRAIL_CHECK : FIG_TRAIL_NONE };
     fig_button_draw(f, a, &b, 0, 0, w, h, r, 1, pressed);
 }
 
@@ -1407,9 +1411,9 @@ static void pl_enter(void)
     if (!PL->L) return;
     resolve();                                                  // (the registry as it is now)
     fig_list_t *L = PL->L;
-    snprintf(PL->head, sizeof PL->head, "%s slot", slot_label());
+    snprintf(PL->head, sizeof PL->head, "%s位置", slot_label());
     L->n = 1; L->h[0] = FIG_LIST_HEADER_H; L->w[0] = FIG_LIST_HEADER_W; L->r0[0] = 0;
-    fig_button_t b = { .icon = -1, .label = "Battery", .sub = "System" };
+    fig_button_t b = { .icon = -1, .label = "电池", .sub = "系统", .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     int16_t rowH = (int16_t)fig_button_height(&b, FIG_ROW_W);
     if (M.listSlot < 0) {
         PL->cur = heroId[M.listFace][0] ? hero_app(heroId[M.listFace]) : NULL;

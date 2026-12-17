@@ -49,6 +49,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "fig_nav.h"
+#include "fig_text.h"
 
 enum { FIG_SLOT_NONE = 0, FIG_SLOT_STATUS, FIG_SLOT_BLIND, FIG_SLOT_TIME };
 enum { FIG_TONE_NORMAL = 0, FIG_TONE_NEEDS_YOU = 1, FIG_TONE_ERROR = 2 };
@@ -66,6 +67,7 @@ typedef struct {
     void (*draw_avatar)(const fig_xf_t *f, float a, float cx, float cy, float size, void *ctx);   // … or an avatar (32 px)
     void *ctx;
     const char *label;                   // curved along the rim; NULL: the icon alone (a 44 px circle for a button)
+    const fig_text_style_t *label_style; // NULL: the default Latin ARC role; set FIG_TYPE_CN_ARC_SMALL for Chinese
     const char *a11y;                    // what an icon-only button or a status is or does ("More", "Mac")
     int count;                           // a badge after the label (buttons only; 0: none)
     // BLIND

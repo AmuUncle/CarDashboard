@@ -1047,7 +1047,7 @@ void fig_run(void)
         { extern void fig__face_boot(void); fig__face_boot(); }   // an app the user made the face: the root
         // the gesture tour, once, on the first start (Settings › Gestures starts it again)
         { char tv[4]; if (!settings_get("tour.done", tv, sizeof tv)) fig_tour_start(); }
-        if (regError[0]) fig_notify(NULL, "An app wasn't added", regError, NULL, NULL);
+        if (regError[0]) fig_notify(NULL, "有应用未能添加", regError, NULL, NULL);
     }
     ESP_LOGI(TAG, "internal RAM left %u, largest block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));

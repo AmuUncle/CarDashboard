@@ -259,9 +259,9 @@ static lay_t layout(void)
         else L.top = 48 + (216 - h) / 2;
         return L;
     }
-    const fig_text_layer_t *t = A.title ? fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, A.title, 302, 3, FIG_TEXT_CENTER) : NULL;
+    const fig_text_layer_t *t = A.title ? fig_text_layer(A.title_style ? A.title_style : &FIG_TYPE_TITLE_MEDIUM, A.title, 302, 3, FIG_TEXT_CENTER) : NULL;
     L.titleH = t ? t->box_h : 0;
-    const fig_text_layer_t *x = A.text ? fig_text_layer(&FIG_TYPE_BODY_MEDIUM, A.text, 374, 4, FIG_TEXT_CENTER) : NULL;
+    const fig_text_layer_t *x = A.text ? fig_text_layer(A.text_style ? A.text_style : &FIG_TYPE_BODY_MEDIUM, A.text, 374, 4, FIG_TEXT_CENTER) : NULL;
     L.textH = x ? x->box_h + 8 : 0;
     float top0 = icon ? 6 : 48, h = (icon ? 56 + 8 : 0) + L.titleH + (L.textH ? 8 + L.textH : 0);
     L.iconTop = top0 + (264 - top0 - h) / 2;
@@ -282,11 +282,11 @@ static void draw_alert(const fig_xf_t *f, float a)
             fig_scroll_indicator(f, a, clamp01(scroll / A.scroll_max), frac < 0.3f ? 0.3f : frac > 0.7f ? 0.7f : frac);
         }
     } else {
-        if (A.title) fig_layer(fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, A.title, 302, 3, FIG_TEXT_CENTER), f, 82, L.top, th->onBackground, a);
-        if (A.text) fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, A.text, 374, 4, FIG_TEXT_CENTER), f, 46, L.top + L.titleH + 16, th->onBackground, a);
+        if (A.title) fig_layer(fig_text_layer(A.title_style ? A.title_style : &FIG_TYPE_TITLE_MEDIUM, A.title, 302, 3, FIG_TEXT_CENTER), f, 82, L.top, th->onBackground, a);
+        if (A.text) fig_layer(fig_text_layer(A.text_style ? A.text_style : &FIG_TYPE_BODY_MEDIUM, A.text, 374, 4, FIG_TEXT_CENTER), f, 46, L.top + L.titleH + 16, th->onBackground, a);
     }
     if (A.dismiss_only) {                // the dismiss alone: at the bottom edge, so an EdgeButton ("Cancel")
-        fig_edge_button(f, a, 112, FIG_ICON_CLOSE, "Cancel", true, pressed < 0);
+        fig_edge_button_styled(f, a, 112, FIG_ICON_CLOSE, "取消", true, pressed < 0, &FIG_TYPE_CN_LABEL_MEDIUM);
         return;
     }
     // the pair: dismiss (CornerMedium 120 × 120) and confirm (a 126 × 108 stadium turned −45°)
@@ -313,7 +313,7 @@ static void draw_confirm(const fig_xf_t *f, float a)
         fig_rrect(f, 108 + sx, 108, 250, 250, confCorner.value, th->errorDim, a);
         fig_icon(f, FIG_ICON_CLOSE, C + sx, C, 104, th->onError, a);
     }
-    fig_curved_style_t st = fig_curved_bottom(&FIG_TYPE_ARC_LARGE_BOTTOM);
+    fig_curved_style_t st = fig_curved_bottom(&FIG_TYPE_CN_ARC_LARGE_BOTTOM);
     st.max_sweep = 120;
     fig_curved_draw(&st, confText, th->onBackground, a);
 }

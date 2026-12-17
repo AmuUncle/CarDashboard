@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "fig_nav.h"
+#include "fig_text.h"
 
 struct fig_app;
 
@@ -38,6 +39,7 @@ typedef struct fig_comp_data {
                              // shortens. Empty with count_to / count_from set: the face writes the time (m:ss, 1h15)
     char title[12];          // optional second line (SHORT_TEXT in a circle)
     char long_text[48];      // LONG_TEXT
+    const fig_text_style_t *text_style;  // NULL: default Latin roles; set FIG_TYPE_CN_* for Chinese text/long_text/title
     int icon;                // FIG_ICON_* or −1
     /// SMALL_IMAGE, or SHORT_TEXT's / LONG_TEXT's / NO_DATA's image: drawn inside the circle (cx, cy) of diameter d,
     /// with image_ctx (a copy, so the face can keep the data).

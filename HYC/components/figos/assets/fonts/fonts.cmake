@@ -37,4 +37,5 @@ set(FIGOS_FONT_FILES
     "assets/fonts/GoogleSansFlex-w520-wd100-op52-tnum-r0-digits.ttf"
     "assets/MonaspaceNeon-Medium.otf"
     "assets/MonaSans-Medium.ttf"
-    "assets/MonaSans-SemiBold.ttf")
+    "assets/MonaSans-SemiBold.ttf"
+    "assets/fonts/HarmonyOSSansSC-24.ttf")

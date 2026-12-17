@@ -1,6 +1,6 @@
 {
   "id": "level",
-  "name": "Level",
+  "name": "水平仪",
   "symbol": "LEVEL_APP",
   "seed": "0xD97757",
   "needs": [

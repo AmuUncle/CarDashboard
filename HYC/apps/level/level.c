@@ -100,24 +100,24 @@ static void save_zero(void)
 }
 static bool zeroed(void) { return zx != 0 || zy != 0 || ze != 0; }
 
-static void clear_yes(void *ctx) { (void)ctx; zx = zy = ze = 0; save_zero(); fig_confirm_show(true, "Zero cleared", &LEVEL_APP); }
+static void clear_yes(void *ctx) { (void)ctx; zx = zy = ze = 0; save_zero(); fig_confirm_show(true, "零点已清除", &LEVEL_APP); }
 static void zero_yes(void *ctx)
 {
     (void)ctx;
-    if (!have) { fig_confirm_show(false, "No reading", &LEVEL_APP); return; }
+    if (!have) { fig_confirm_show(false, "没有读数", &LEVEL_APP); return; }
     // the zero is what it reads now (plus the old zero): this surface is level from now on
     if (edgeNow) ze += fold45(rawEdge); else { zx += tx; zy += ty; }
     save_zero();
     frozen = false;
-    fig_confirm_show(true, "Zero set", &LEVEL_APP);
+    fig_confirm_show(true, "零点已设置", &LEVEL_APP);
     fig_sfx(FIG_SFX_SUCCESS);
 }
 
 static int menu_count(void) { return zeroed() ? 5 : 4; }
 static void menu_item(int i, fig_menu_item_t *o)
 {
-    static const char *const L[] = { "Auto", "Flat", "Edge", "Set zero", "Clear zero" };
-    static const char *const S[] = { "As you hold it", "Bubble level", "Edge angle", "On a level surface", "Factory zero" };
+    static const char *const L[] = { "自动", "平面", "边缘", "设置零点", "清除零点" };
+    static const char *const S[] = { "随握持方向", "气泡水平仪", "边缘角度", "在水平面上", "恢复出厂零点" };
     static const int I[] = { FIG_ICON_REFRESH, FIG_ICON_TARGET, FIG_ICON_STRAIGHTEN, FIG_ICON_CENTER_FOCUS, FIG_ICON_RESTART };
     o->label = L[i]; o->sub = S[i]; o->icon = I[i];
     o->checked = i == mode;
@@ -130,16 +130,19 @@ static void menu_pick(int i)
         char b[12]; snprintf(b, sizeof b, "%d", mode); fig_settings_set(&LEVEL_APP, "lvl.mode", b);
         if (mode != MODE_AUTO) edgeNow = mode == MODE_EDGE;
     } else if (i == 3) {
-        fig_alert_open(&(fig_alert_t){ .app = &LEVEL_APP, .icon = FIG_ICON_CENTER_FOCUS, .title = "Set zero?",
-                                       .text = edgeNow ? "Stand the device on an edge you know is level."
-                                                       : "Lay the device on a surface you know is level.",
+        fig_alert_open(&(fig_alert_t){ .app = &LEVEL_APP, .icon = FIG_ICON_CENTER_FOCUS, .title = "设置零点？",
+                                       .text = edgeNow ? "把设备竖立在一条你确定水平的边缘上。"
+                                                       : "把设备平放在你确定水平的表面上。",
+                                       .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                        .on_confirm = zero_yes });
     } else {
-        fig_alert_open(&(fig_alert_t){ .app = &LEVEL_APP, .icon = FIG_ICON_CENTER_FOCUS, .title = "Clear zero?",
-                                       .text = "Level reads against the device's own flat again.", .on_confirm = clear_yes });
+        fig_alert_open(&(fig_alert_t){ .app = &LEVEL_APP, .icon = FIG_ICON_CENTER_FOCUS, .title = "清除零点？",
+                                       .text = "水平仪将重新以设备自身的平面为基准。",
+                                       .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
+                                       .on_confirm = clear_yes });
     }
 }
-static const fig_menu_t MENU = { .app = &LEVEL_APP, .title = "Modes", .count = menu_count,
+static const fig_menu_t MENU = { .app = &LEVEL_APP, .title = "模式", .count = menu_count,
                                  .item = menu_item, .pick = menu_pick };
 /// The top bar, as every app's (Pomodoro's is the reference): one blind button at 12 o'clock, the mode; no clock (only
 /// time-related apps show it); its blind (fit: four rows take the whole screen, the handle kept): the modes and the zero. The OS draws, presses
@@ -149,7 +152,7 @@ static const fig_top_bar_t *bar_now(void)
 {
     bool edge = frozen ? fEdge : edgeNow;
     bar = (fig_top_bar_t){ .n = 1, .slot = {
-        { .kind = FIG_SLOT_BLIND, .label = frozen ? "Held" : edge ? "Edge" : "Flat", .menu = &MENU } } };
+        { .kind = FIG_SLOT_BLIND, .label = frozen ? "已锁定" : edge ? "边缘" : "平面", .label_style = &FIG_TYPE_CN_ARC_SMALL, .menu = &MENU } } };
     return &bar;
 }
 
@@ -187,7 +190,7 @@ static void deg_text(char *b, size_t n, float d)
 // nothing.
 static fig_pad_t P;
 static float padX, padY;
-static char reading[24];
+static char reading[32];
 static bool readingLv;                     // the reading is "Level": in the field's orange
 static int readingChg;
 static fig_spring_t edgeK;                 // 0 flat … 1 on an edge: the vertical line out, the marks in
@@ -220,10 +223,10 @@ static void pad_follow(float dt)
     fig_spring_to(&edgeK, edge ? 1 : 0);
     fig_spring_step(&edgeK, dt);
     fig_pad_step(&P, dt);
-    char t[24], d[16];
-    if (!have && !frozen) snprintf(t, sizeof t, "%s", fig_imu_present() ? "Reading the sensor" : "No motion sensor");
-    else if (lv) snprintf(t, sizeof t, "%sLevel", frozen ? "Held " : "");
-    else { deg_text(d, sizeof d, edge ? fabsf(fold45(r)) : sqrtf(x * x + y * y)); snprintf(t, sizeof t, "%s%s", frozen ? "Held " : "", d); }
+    char t[32], d[16];
+    if (!have && !frozen) snprintf(t, sizeof t, "%s", fig_imu_present() ? "正在读取传感器" : "无运动传感器");
+    else if (lv) snprintf(t, sizeof t, "%s水平", frozen ? "已锁定 " : "");
+    else { deg_text(d, sizeof d, edge ? fabsf(fold45(r)) : sqrtf(x * x + y * y)); snprintf(t, sizeof t, "%s%s", frozen ? "已锁定 " : "", d); }
     if (strcmp(t, reading) || lv != readingLv) { strcpy(reading, t); readingLv = lv; readingChg = 2; } else if (readingChg) readingChg--;
 }
 
@@ -238,7 +241,7 @@ static void main_moving(const fig_xf_t *f, float a)
         fig_gfx_line(FIG_X(f, C + 188), FIG_Y(f, C), FIG_X(f, C + 206), FIG_Y(f, C), 3 * f->k, F->vivid, a * e);   // figos-lint: allow (through FIG_X/FIG_Y and f->k)
         fig_gfx_line(FIG_X(f, C - 206), FIG_Y(f, C), FIG_X(f, C - 188), FIG_Y(f, C), 3 * f->k, F->vivid, a * e);   // figos-lint: allow (through FIG_X/FIG_Y and f->k)
     }
-    fig_circ_text(&FIG_TYPE_TITLE_SMALL, reading, f, C, 436, 1, readingLv ? F->vivid : F->onSurface, a);
+    fig_circ_text(&FIG_TYPE_CN_TITLE_SMALL, reading, f, C, 436, 1, readingLv ? F->vivid : F->onSurface, a);
 }
 
 static bool main_box(int b[4])
@@ -301,6 +304,6 @@ static void on_start(void)
 extern const fig_app_icon_t LEVEL_ICON;      // level_icon.c (tools/gen-app-icons.py, design/round-shell/icons/level.svg)
 const fig_app_t LEVEL_APP = {
     .needs = FIG_HW_IMU, /* left out on a board without a motion sensor */ .icon_image = &LEVEL_ICON,
-    .id = "level", .name = "Level", .icon = FIG_ICON_TARGET, .seed = 0xD97757,
+    .id = "level", .name = "水平仪", .icon = FIG_ICON_TARGET, .seed = 0xD97757,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open, .on_lock = on_lock,
 };

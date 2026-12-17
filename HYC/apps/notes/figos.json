@@ -1,6 +1,6 @@
 {
   "id": "notes",
-  "name": "Notes",
+  "name": "备忘录",
   "symbol": "NOTES_APP",
   "seed": "0xFACD35",
   "needs": [

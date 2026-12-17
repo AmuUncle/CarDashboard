@@ -1,6 +1,6 @@
 {
   "id": "lamp",
-  "name": "Lamp",
+  "name": "灯光",
   "symbol": "LAMP_APP",
   "seed": "0xF3AE07",
   "needs": [

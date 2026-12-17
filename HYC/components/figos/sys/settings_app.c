@@ -92,11 +92,11 @@ typedef struct { fig_list_t L; fig_button_t b[MAXROWS]; char sub[MAXROWS][48]; c
 static void rows_item(fig_list_t *L, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
     rows_t *R = L->ctx;
-    if (i == 0) { fig_list_header(f, a, R->head, w / 2, 32); return; }
-    if (R->kind[i] == 1) { fig_list_subheader(f, a, R->b[i].label, 28, 32); return; }
+    if (i == 0) { fig_list_header_styled(f, a, R->head, w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
+    if (R->kind[i] == 1) { fig_list_subheader_styled(f, a, R->b[i].label, 28, 32, &FIG_TYPE_CN_TITLE_SMALL); return; }
     if (R->kind[i] == 3) { pill_row_at(f, a); return; }      // the slider's own row (draw_moving draws it)
     if (R->kind[i] == 2) {          // a note
-        fig_layer(fig_text_layer(&FIG_TYPE_BODY_SMALL, R->b[i].label, w - 48, 4, FIG_TEXT_CENTER), f, 24, 10, fig_theme()->onSurfaceVariant, a);
+        fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, R->b[i].label, w - 48, 4, FIG_TEXT_CENTER), f, 24, 10, fig_theme()->onSurfaceVariant, a);
         return;
     }
     fig_button_draw(f, a, &R->b[i], 0, 0, w, h, r, 1, pressed);
@@ -120,7 +120,7 @@ static rows_t *Sp;                        // PSRAM
 #define S (*Sp)
 extern const fig_screen_t FIG_SCREEN_WIFI, FIG_SCREEN_VOLUME, FIG_SCREEN_BRIGHTNESS, FIG_SCREEN_BATTERY, FIG_SCREEN_ABOUT, FIG_SCREEN_APPS,
                           FIG_SCREEN_LINK, FIG_SCREEN_DISPLAY;
-static void off_after_name(char *out, size_t n, int sec) { if (sec >= 60) snprintf(out, n, "%d min", (sec / 60) % 100); else snprintf(out, n, "%d s", sec % 100); }
+static void off_after_name(char *out, size_t n, int sec) { if (sec >= 60) snprintf(out, n, "%d 分钟", (sec / 60) % 100); else snprintf(out, n, "%d 秒", sec % 100); }
 extern int link_host_count(void);
 
 // The rows this board shows (fig_hw.h): Volume is Lights on a board with LEDs and no speaker; Battery only with one.
@@ -137,7 +137,7 @@ static void settings_rows(void)
     }
     sRow[sN++] = 11;                                     // Date & time, last (sys/datetime_ui.c)
 }
-static const char *const LIGHTS_NAME[4] = { "Off", "Low", "Medium", "High" };
+static const char *const LIGHTS_NAME[4] = { "关", "低", "中", "高" };
 extern int fig__leds_strength(void);
 extern void fig__leds_strength_set(int s);
 
@@ -147,34 +147,35 @@ static void settings_fill(void)
     settings_get("ssid", ssid, sizeof ssid);
     int bat = board_battery(NULL, NULL);
     memset(S.kind, 0, sizeof S.kind);
-    S.head = "Settings";
-    snprintf(S.sub[1], sizeof S.sub[1], "%s", net_up() ? (ssid[0] ? ssid : "Connected") : "Not connected");
+    S.head = "设置";
+    snprintf(S.sub[1], sizeof S.sub[1], "%s", net_up() ? (ssid[0] ? ssid : "已连接") : "未连接");
     int nh = link_host_count();
-    if (nh) snprintf(S.sub[2], sizeof S.sub[2], nh == 1 ? "1 app on a computer" : "%d apps on computers", nh);
-    else snprintf(S.sub[2], sizeof S.sub[2], "None paired");
-    snprintf(S.sub[3], sizeof S.sub[3], volume ? "%d of 10" : "Muted", volume);
-    char off[12];
+    if (nh) snprintf(S.sub[2], sizeof S.sub[2], nh == 1 ? "电脑上有 1 个应用" : "电脑上有 %d 个应用", nh);
+    else snprintf(S.sub[2], sizeof S.sub[2], "未配对设备");
+    snprintf(S.sub[3], sizeof S.sub[3], volume ? "%d / 10" : "已静音", volume);
+    char off[16];
     off_after_name(off, sizeof off, fig_screen_off_after());
-    if (fig_screen_off_after() > 0) snprintf(S.sub[4], sizeof S.sub[4], "%d of 8 · off after %s", brightness, off);
-    else snprintf(S.sub[4], sizeof S.sub[4], "%d of 8", brightness);
+    if (fig_screen_off_after() > 0) snprintf(S.sub[4], sizeof S.sub[4], "%d / 8 · %s后息屏", brightness, off);
+    else snprintf(S.sub[4], sizeof S.sub[4], "%d / 8", brightness);
     snprintf(S.sub[5], sizeof S.sub[5], "%d%%", bat < 0 ? 0 : bat);
-    const struct { int icon; const char *label; } rows[] = { { 0 }, { FIG_ICON_WIFI, "Wi-Fi" }, { FIG_ICON_DEVICES, "Connected devices" },
-        { FIG_ICON_VOLUME, "Volume" }, { FIG_ICON_LIGHT_MODE, "Display" }, { FIG_ICON_BATTERY, "Battery" }, { FIG_ICON_PLAY, "Gestures" },
-        { FIG_ICON_INFO, "About" }, { FIG_ICON_WATCH, "Face" }, { FIG_ICON_APPS, "Apps" }, { FIG_ICON_SETTINGS, "System" },
-        { FIG_ICON_SCHEDULE, "Date & time" } };
+    const struct { int icon; const char *label; } rows[] = { { 0 }, { FIG_ICON_WIFI, "Wi-Fi" }, { FIG_ICON_DEVICES, "已连接设备" },
+        { FIG_ICON_VOLUME, "音量" }, { FIG_ICON_LIGHT_MODE, "显示" }, { FIG_ICON_BATTERY, "电池" }, { FIG_ICON_PLAY, "手势" },
+        { FIG_ICON_INFO, "关于" }, { FIG_ICON_WATCH, "表盘" }, { FIG_ICON_APPS, "应用" }, { FIG_ICON_SETTINGS, "系统" },
+        { FIG_ICON_SCHEDULE, "日期和时间" } };
     { extern void fig__datetime_row_line(char *out, size_t n); fig__datetime_row_line(S.sub[11], sizeof S.sub[11]); }
-    snprintf(S.sub[6], sizeof S.sub[6], "Take the tour");
+    snprintf(S.sub[6], sizeof S.sub[6], "查看使用教程");
     snprintf(S.sub[8], sizeof S.sub[8], "%s", fig__face_name());            // Face: the current one (an app's name too)
     const fig_app_t *fa = fig_face_app();
-    if (fa) snprintf(S.sub[9], sizeof S.sub[9], "%s is the face", fa->name);
-    snprintf(S.sub[10], sizeof S.sub[10], "Safe mode, reset");
+    if (fa) snprintf(S.sub[9], sizeof S.sub[9], "当前表盘：%s", fa->name);
+    snprintf(S.sub[10], sizeof S.sub[10], "安全模式、恢复出厂");
     if (lightsRow()) snprintf(S.sub[3], sizeof S.sub[3], "%s", LIGHTS_NAME[fig__leds_strength()]);
     settings_rows();
     for (int k = 1; k < sN; k++) {
         int i = sRow[k];
         bool lights = i == 3 && lightsRow();
-        S.b[k] = (fig_button_t){ .icon = lights ? FIG_ICON_LIGHTBULB : rows[i].icon, .label = lights ? "Lights" : rows[i].label,
-                                 .sub = i < 7 || i == 8 || (i == 9 && fa) || i >= 10 ? S.sub[i] : NULL, .trailing = FIG_TRAIL_NONE };
+        S.b[k] = (fig_button_t){ .icon = lights ? FIG_ICON_LIGHTBULB : rows[i].icon, .label = lights ? "灯光" : rows[i].label,
+                                 .sub = i < 7 || i == 8 || (i == 9 && fa) || i >= 10 ? S.sub[i] : NULL, .trailing = FIG_TRAIL_NONE,
+                                 .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     }
 }
 static void settings_enter(void)
@@ -224,15 +225,16 @@ static void bright_changed(float v, bool done, void *ctx)
 static void display_fill(void)
 {
     memset(Dsp.kind, 0, sizeof Dsp.kind);
-    Dsp.head = "Display";
-    Dsp.kind[1] = 1; Dsp.b[1].label = "Brightness";
+    Dsp.head = "显示";
+    Dsp.kind[1] = 1; Dsp.b[1].label = "亮度";
     Dsp.kind[ROW_PILL] = 3;
-    Dsp.kind[3] = 1; Dsp.b[3].label = "Screen off after";
+    Dsp.kind[3] = 1; Dsp.b[3].label = "息屏时间";
     for (int k = 0; k < NOFF; k++) {
         bool on = fig_screen_off_after() == OFF_AFTER[k];
         off_after_name(Dsp.sub[ROW_OFF + k], sizeof Dsp.sub[ROW_OFF + k], OFF_AFTER[k]);
         Dsp.b[ROW_OFF + k] = (fig_button_t){ .icon = -1, .label = Dsp.sub[ROW_OFF + k], .kind = on ? FIG_BTN_TONAL : FIG_BTN_CONTAINER,
-                                     .trailing = on ? FIG_TRAIL_RADIO_ON : FIG_TRAIL_RADIO_OFF };
+                                     .trailing = on ? FIG_TRAIL_RADIO_ON : FIG_TRAIL_RADIO_OFF,
+                                     .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
     }
 }
 static void display_enter(void)
@@ -279,7 +281,7 @@ const fig_screen_t FIG_SCREEN_DISPLAY = { .name = "display", .time = true, .ente
 
 static void still(const fig_xf_t *f, float a) { (void)f; (void)a; }
 
-static void vol_format(float v, char *out, int n) { int i = (int)roundf(v * 10); if (i) snprintf(out, n, "%d", i); else snprintf(out, n, "Off"); }
+static void vol_format(float v, char *out, int n) { int i = (int)roundf(v * 10); if (i) snprintf(out, n, "%d", i); else snprintf(out, n, "关"); }
 static void vol_changed(float v, bool done, void *ctx)
 {
     int i = (int)roundf(v * 10);
@@ -291,7 +293,8 @@ static void volume_enter(void)
     if (!Pl) return;
     Pl->volV = volume / 10.0f;
     Pl->vol = (fig_pill_t){ .axis = FIG_PILL_V, .size = FIG_PILL_DISC, .value = &Pl->volV, .stops = VOL_AT, .n = VOL_STOPS,
-                            .icon = FIG_ICON_VOLUME, .icon_off = FIG_ICON_VOLUME_OFF, .format = vol_format, .changed = vol_changed };
+                            .icon = FIG_ICON_VOLUME, .icon_off = FIG_ICON_VOLUME_OFF, .format = vol_format, .changed = vol_changed,
+                            .value_role = &FIG_TYPE_CN_NUMERAL_SMALL };
     fig_pill_init(&Pl->vol);
 }
 static void volume_step(float dt) { if (!Pl) return; if (!Pl->vol.st.dragging) Pl->volV = volume / 10.0f; fig_pill_step(&Pl->vol, dt); }
@@ -332,7 +335,8 @@ static void lights_enter(void)
 {
     lightsV = fig__leds_strength() / 3.0f;
     lightsP = (fig_pill_t){ .axis = FIG_PILL_V, .size = FIG_PILL_DISC, .value = &lightsV, .stops = LIGHTS_AT, .n = 4,
-                            .icon = FIG_ICON_LIGHTBULB, .format = lights_format, .changed = lights_changed };
+                            .icon = FIG_ICON_LIGHTBULB, .format = lights_format, .changed = lights_changed,
+                            .value_role = &FIG_TYPE_CN_NUMERAL_SMALL };
     fig_pill_init(&lightsP);
 }
 static void lights_step(float dt) { fig_pill_step(&lightsP, dt); }
@@ -367,8 +371,8 @@ static void battery_draw(const fig_xf_t *f, float a)
     char b[16];
     snprintf(b, sizeof b, "%d%%", bat < 0 ? 0 : bat);
     fig_text_c(&FIG_TYPE_NUMERAL_LARGE, b, f, C, 186, th->onSurface, a);
-    fig_text_c(&FIG_TYPE_BODY_MEDIUM, usb ? "On USB power" : "On battery", f, C, 282, th->onSurface, a);
-    fig_text_c(&FIG_TYPE_BODY_SMALL, charging ? "Charging" : "Not charging", f, C, 318, th->onSurfaceVariant, a);
+    fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, usb ? "USB 供电中" : "电池供电中", f, C, 282, th->onSurface, a);
+    fig_text_c(&FIG_TYPE_CN_BODY_SMALL, charging ? "充电中" : "未充电", f, C, 318, th->onSurfaceVariant, a);
 }
 const fig_screen_t FIG_SCREEN_BATTERY = { .name = "battery", .time = true, .enter = battery_enter, .step = battery_step, .draw = battery_draw };
 
@@ -378,11 +382,11 @@ static fig_list_t *abp;
 #define ab (*abp)
 static char nameLine[40], systemLine[48];
 static const char *const AB[][2] = {
-    { "Name", "" },
-    { "Device", "" },
-    { "Screen", "" },
-    { "System", "" },
-    { "Apps", "" },
+    { "名称", "" },
+    { "设备", "" },
+    { "屏幕", "" },
+    { "系统", "" },
+    { "应用", "" },
 };
 static char appsLine[16], screenLine[48];
 /// Row i's value (the board's own: board.h)
@@ -400,10 +404,10 @@ static const char *about_value(int i)
 static void about_item(fig_list_t *L, int i, const fig_xf_t *f, float a, float w, float h, float r, bool pressed)
 {
     const fig_theme_t *th = fig_theme();
-    if (i == 0) { fig_list_header(f, a, "About", w / 2, 32); return; }
+    if (i == 0) { fig_list_header_styled(f, a, "关于", w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     fig_rrect(f, 0, 0, w, h, r, th->surfaceContainer, a);
-    fig_text(&FIG_TYPE_TITLE_MEDIUM, AB[i - 1][0], f, 28, 24, th->onSurface, a);
-    fig_layer(fig_text_layer(&FIG_TYPE_BODY_LARGE, about_value(i), 358, 4, FIG_TEXT_LEFT), f, 28, 24 + 36 + 4, th->onSurfaceVariant, a);
+    fig_text(&FIG_TYPE_CN_TITLE_MEDIUM, AB[i - 1][0], f, 28, 24, th->onSurface, a);
+    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_LARGE, about_value(i), 358, 4, FIG_TEXT_LEFT), f, 28, 24 + 36 + 4, th->onSurfaceVariant, a);
 }
 static void about_enter(void)
 {
@@ -418,7 +422,7 @@ static void about_enter(void)
     ab.n = 6; ab.draw = about_item;
     ab.h[0] = FIG_LIST_HEADER_H; ab.w[0] = FIG_LIST_HEADER_W; ab.r0[0] = 0;
     for (int i = 1; i < 6; i++) {
-        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_BODY_LARGE, about_value(i), 358, 4, FIG_TEXT_LEFT);
+        const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_BODY_LARGE, about_value(i), 358, 4, FIG_TEXT_LEFT);
         ab.h[i] = (int16_t)(24 + 36 + 4 + (t ? t->box_h : 36) + 24); ab.w[i] = FIG_ROW_W; ab.r0[i] = FIG_RADIUS_L;
     }
     fig_list_reset(&ab, FIG_LIST_PAD_TOP, FIG_LIST_PAD_BOTTOM, false);
@@ -449,13 +453,14 @@ static void apps_enter(void)
     if (!Ap) Ap = heap_caps_calloc(1, sizeof(rows_t), MALLOC_CAP_SPIRAM);
     if (!Ap) return;
     memset(Ap->kind, 0, sizeof Ap->kind);
-    Ap->head = "Apps";
+    Ap->head = "应用";
     int n = 1;
     const fig_app_t *fa = fig_face_app();
     for (int i = 0; i < fig_app_count() && n < MAXROWS; i++, n++) {
         const fig_app_t *a = fig_app_at(i);
         appRow[n] = a;
-        Ap->b[n] = (fig_button_t){ .icon = -1, .draw_avatar = app_avatar, .ctx = (void *)a, .label = a->name, .sub = a == fa ? "Face" : NULL };
+        Ap->b[n] = (fig_button_t){ .icon = -1, .draw_avatar = app_avatar, .ctx = (void *)a, .label = a->name, .sub = a == fa ? "表盘" : NULL,
+                                   .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     }
     rows_layout(Ap, n);
 }
@@ -486,15 +491,17 @@ static void app_fill(void)
     if (a->face_screen) {
         bool on = fig_face_app() == a;
         rowFace = n;
-        Pp->b[n++] = (fig_button_t){ .icon = -1, .label = "Use as face", .sub = on ? "Home opens it" : NULL, .trailing = on ? FIG_TRAIL_SWITCH_ON : FIG_TRAIL_SWITCH_OFF };
+        Pp->b[n++] = (fig_button_t){ .icon = -1, .label = "用作表盘", .sub = on ? "主屏将打开它" : NULL, .trailing = on ? FIG_TRAIL_SWITCH_ON : FIG_TRAIL_SWITCH_OFF,
+                                     .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     }
     fig_perm_t mic = fig_permission(a, FIG_PERM_MIC);
     if (mic != FIG_PERM_ASK) {           // it asked: the answer, and the switch to change it
         rowMic = n;
-        Pp->b[n++] = (fig_button_t){ .icon = FIG_ICON_MIC, .label = "Microphone", .sub = mic == FIG_PERM_ALLOWED ? "Allowed while you use it" : "Not allowed",
-                                     .trailing = mic == FIG_PERM_ALLOWED ? FIG_TRAIL_SWITCH_ON : FIG_TRAIL_SWITCH_OFF };
+        Pp->b[n++] = (fig_button_t){ .icon = FIG_ICON_MIC, .label = "麦克风", .sub = mic == FIG_PERM_ALLOWED ? "使用期间允许" : "不允许",
+                                     .trailing = mic == FIG_PERM_ALLOWED ? FIG_TRAIL_SWITCH_ON : FIG_TRAIL_SWITCH_OFF,
+                                     .label_style = &FIG_TYPE_CN_LABEL_MEDIUM, .sub_style = &FIG_TYPE_CN_LABEL_SMALL };
     }
-    if (a->on_open) { rowOpen = n; Pp->b[n++] = (fig_button_t){ .icon = FIG_ICON_PLAY, .label = "Open" }; }
+    if (a->on_open) { rowOpen = n; Pp->b[n++] = (fig_button_t){ .icon = FIG_ICON_PLAY, .label = "打开", .label_style = &FIG_TYPE_CN_LABEL_MEDIUM }; }
     Pp->L.n = n;
 }
 static void app_enter(void)

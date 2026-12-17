@@ -1,6 +1,6 @@
 {
   "id": "tiltmaze",
-  "name": "Tilt Maze",
+  "name": "倾斜迷宫",
   "symbol": "TILTMAZE_APP",
   "seed": "0x9BC2E5",
   "needs": [

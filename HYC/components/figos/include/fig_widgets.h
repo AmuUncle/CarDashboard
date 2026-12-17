@@ -47,6 +47,7 @@ typedef struct {
     void (*draw_avatar)(const fig_xf_t *f, float a, float cx, float cy, float size, void *ctx);   // or a 72 px avatar
     void *ctx;
     const char *label, *sub;
+    const fig_text_style_t *label_style, *sub_style;  // NULL: default Latin role; set FIG_TYPE_CN_* for Chinese copy
     int sub_role;                        // 0 onSurfaceVariant, 1 tertiary, 2 error
     int kind, trailing;
 } fig_button_t;
@@ -63,6 +64,9 @@ void fig_scrim(const fig_xf_t *f, float a, float y_black, float y_clear);
 
 void fig_list_header(const fig_xf_t *f, float a, const char *s, float cx, float top);
 void fig_list_subheader(const fig_xf_t *f, float a, const char *s, float x, float top);
+/// Explicit-style variants for Chinese copy (FIG_TYPE_CN_TITLE_MEDIUM / FIG_TYPE_CN_TITLE_SMALL).
+void fig_list_header_styled(const fig_xf_t *f, float a, const char *s, float cx, float top, const fig_text_style_t *st);
+void fig_list_subheader_styled(const fig_xf_t *f, float a, const char *s, float x, float top, const fig_text_style_t *st);
 
 // ----- indicators -----
 /// ScrollIndicator: 50 dp at 3 o'clock, 6 dp wide, 2 dp in; pos and size 0…1 of the track.
@@ -85,6 +89,9 @@ void fig_stepper(const fig_xf_t *f, float a, const char *value, const char *labe
 int fig_stepper_hit(float x, float y);
 /// An EdgeButton (EdgeButton.kt) h px tall at the bottom edge, with an icon and/or a label (labelMedium, centred).
 void fig_edge_button(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed);
+/// Explicit-style variants for Chinese copy (FIG_TYPE_CN_LABEL_MEDIUM / FIG_TYPE_CN_TITLE_MEDIUM).
+void fig_edge_button_styled(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed, const fig_text_style_t *st);
+void fig_edge_button_stacked_styled(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed, const fig_text_style_t *st);
 bool fig_edge_button_hit(float h, float x, float y);
 /// The EdgeButton's content rules (Wear's EdgeButton): an icon alone (64 px), or a short label alone (labelMedium, one
 /// line), or the icon (48 px), FIG_SPACE_S and the label only when the three fit the content window (Compose's: the
@@ -97,6 +104,7 @@ typedef struct { int icon; float icon_size, label_w, w, window; bool fits; } fig
 float fig_edge_content_width(float h);
 /// What fig_edge_button shows for that icon and label: icon −1 when it's dropped; fits false when the label is too long.
 void fig_edge_layout(float h, int icon, const char *label, fig_edge_content_t *out);
+void fig_edge_layout_styled(float h, int icon, const char *label, fig_edge_content_t *out, const fig_text_style_t *st);
 /// The same EdgeButton with its label above its icon (the launcher's "List view" / "Grid view"), filled in
 /// primary (or tonal). h shrinks it as it's revealed (0…140 for Medium); the content fades in over h 60…120.
 void fig_edge_button_stacked(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed);

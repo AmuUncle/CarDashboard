@@ -8,6 +8,7 @@
 #pragma once
 #include <stdbool.h>
 #include "fig_nav.h"
+#include "fig_text.h"
 #include "fig_list_detail.h"
 #include "fig_spring.h"
 
@@ -36,7 +37,7 @@ struct fig_list {
     fig_spring_t indA;
     int pressed;
     double t;
-    struct { bool on, tonal, stacked; int icon; char label[40]; float h; } footer;
+    struct { bool on, tonal, stacked; int icon; char label[40]; float h; const fig_text_style_t *label_style; } footer;
     float clip_top;               // > 0: rows are cut above this y (a sheet's top band: FIG_SHEET_CLIP); taps there miss
     float view_bottom;            // > 0: the list's viewport ends here (y px; its top is the glass's): items shrink and
                                   //   fade toward it as toward the screen's bottom; no ScrollAway (it isn't the screen's)
@@ -55,6 +56,9 @@ fig_list_t *fig_list_alloc(void);
 /// fig_list_reset; fig_list_footer_off removes it. Don't draw an action as a last row: a list's action is its footer.
 void fig_list_footer(fig_list_t *L, int icon, const char *label, bool tonal);
 void fig_list_footer_stacked(fig_list_t *L, int icon, const char *label, bool tonal);
+/// Explicit-style variants for Chinese copy (FIG_TYPE_CN_LABEL_MEDIUM / FIG_TYPE_CN_TITLE_MEDIUM).
+void fig_list_footer_styled(fig_list_t *L, int icon, const char *label, bool tonal, const fig_text_style_t *st);
+void fig_list_footer_stacked_styled(fig_list_t *L, int icon, const char *label, bool tonal, const fig_text_style_t *st);
 void fig_list_footer_off(fig_list_t *L);
 /// After setting n, h[], w[], r0[]: lays it out from the top (or scrolled to the end).
 void fig_list_reset(fig_list_t *L, float pad_top, float pad_bottom, bool atEnd);

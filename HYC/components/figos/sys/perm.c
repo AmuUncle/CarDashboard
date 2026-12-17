@@ -92,9 +92,10 @@ void fig_permission_request(const fig_app_t *app, fig_perm_kind_t kind, void (*a
     if (p->asking) { if (answer) answer(false, ctx); return; }
     p->asking = true; p->ask_app = app; p->ask_kind = kind; p->answer = answer; p->ctx = ctx;
     char title[96];
-    snprintf(title, sizeof title, "Allow %s to use the microphone?", app->name);
+    snprintf(title, sizeof title, "允许 %s 使用麦克风？", app->name);
     fig_alert_open(&(fig_alert_t){ .app = app, .icon = FIG_ICON_MIC, .title = title,
-                                   .text = "Only while you ask it to, with the mic shown at the top.",
+                                   .text = "仅在你主动使用时，顶部会显示麦克风图标。",
+                                   .title_style = &FIG_TYPE_CN_TITLE_MEDIUM, .text_style = &FIG_TYPE_CN_BODY_MEDIUM,
                                    .on_confirm = ask_yes, .on_dismiss = ask_no, .on_swiped = ask_swiped });
 }
 

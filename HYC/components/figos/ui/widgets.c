@@ -184,6 +184,12 @@ void fig_time_text_at(const fig_xf_t *f, float alpha, const char *leads, float f
 
 // ----- Button -----
 
+// Chinese copy is drawn with an explicit FIG_TYPE_CN_* role set by the caller; Latin keeps the default role.
+static const fig_text_style_t *btn_label_style(const fig_button_t *b)
+{ return b->label_style ? b->label_style : &FIG_TYPE_LABEL_MEDIUM; }
+static const fig_text_style_t *btn_sub_style(const fig_button_t *b)
+{ return b->sub_style ? b->sub_style : &FIG_TYPE_LABEL_SMALL; }
+
 static float text_w(const fig_button_t *b, float w)
 {
     float tw = w - 2 * 28 - (b->draw_avatar ? 72 + 12 : b->icon > 0 ? 52 + 12 : 0);
@@ -195,9 +201,9 @@ static float text_w(const fig_button_t *b, float w)
 float fig_button_height(const fig_button_t *b, float w)
 {
     float tw = text_w(b, w), h = 0;
-    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_LABEL_MEDIUM, b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
+    const fig_text_layer_t *l = fig_text_layer(btn_label_style(b), b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
     h += l ? l->box_h : 36;
-    if (b->sub && b->sub[0]) { const fig_text_layer_t *s = fig_text_layer(&FIG_TYPE_LABEL_SMALL, b->sub, tw, 2, FIG_TEXT_LEFT); h += 2 + (s ? s->box_h : 32); }
+    if (b->sub && b->sub[0]) { const fig_text_layer_t *s = fig_text_layer(btn_sub_style(b), b->sub, tw, 2, FIG_TEXT_LEFT); h += 2 + (s ? s->box_h : 32); }
     float pad = b->trailing == FIG_TRAIL_SWITCH_OFF || b->trailing == FIG_TRAIL_SWITCH_ON ? 16 : 12;
     return fmaxf(104, h + 2 * pad);
 }
@@ -218,15 +224,15 @@ void fig_button_draw(const fig_xf_t *f, float a, const fig_button_t *b, float x,
     if (b->draw_avatar) { b->draw_avatar(&ci, a, cx + 36, h / 2, 72, b->ctx); cx += 72 + 12; }
     else if (b->icon > 0) { fig_icon(&ci, b->icon, cx + 26, h / 2, 52, on, a); cx += 52 + 12; }
     float tw = text_w(b, w);
-    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_LABEL_MEDIUM, b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
+    const fig_text_layer_t *l = fig_text_layer(btn_label_style(b), b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
     float lh = l ? l->box_h : 36, sh = 0;
     const fig_text_layer_t *s = NULL;
-    if (b->sub && b->sub[0]) { s = fig_text_layer(&FIG_TYPE_LABEL_SMALL, b->sub, tw, 2, FIG_TEXT_LEFT); sh = 2 + (s ? s->box_h : 32); }
+    if (b->sub && b->sub[0]) { s = fig_text_layer(btn_sub_style(b), b->sub, tw, 2, FIG_TEXT_LEFT); sh = 2 + (s ? s->box_h : 32); }
     float ty = (h - lh - sh) / 2;
-    l = fig_text_layer(&FIG_TYPE_LABEL_MEDIUM, b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
+    l = fig_text_layer(btn_label_style(b), b->label ? b->label : "", tw, 3, FIG_TEXT_LEFT);
     fig_layer(l, &ci, cx, ty, on, a);
     if (s) {
-        s = fig_text_layer(&FIG_TYPE_LABEL_SMALL, b->sub, tw, 2, FIG_TEXT_LEFT);
+        s = fig_text_layer(btn_sub_style(b), b->sub, tw, 2, FIG_TEXT_LEFT);
         bool neutral = b->kind == FIG_BTN_CONTAINER || b->kind == FIG_BTN_PLAIN;
         fig_color_t sc = b->sub_role == 1 ? th->tertiary : b->sub_role == 2 ? th->error : neutral ? th->onSurfaceVariant : on;
         fig_layer(s, &ci, cx, ty + lh + 2, sc, a * (!neutral && !b->sub_role ? 0.8f : 1));
@@ -245,14 +251,18 @@ void fig_button_draw(const fig_xf_t *f, float a, const fig_button_t *b, float x,
 
 // ----- headers -----
 
-void fig_list_header(const fig_xf_t *f, float a, const char *s, float cx, float top)
+void fig_list_header_styled(const fig_xf_t *f, float a, const char *s, float cx, float top, const fig_text_style_t *st)
 {
-    fig_text_c(&FIG_TYPE_TITLE_MEDIUM, s, f, cx, top, fig_theme()->onBackground, a);
+    fig_text_c(st, s, f, cx, top, fig_theme()->onBackground, a);
+}
+void fig_list_header(const fig_xf_t *f, float a, const char *s, float cx, float top)
+{ fig_list_header_styled(f, a, s, cx, top, &FIG_TYPE_TITLE_MEDIUM); }
+void fig_list_subheader_styled(const fig_xf_t *f, float a, const char *s, float x, float top, const fig_text_style_t *st)
+{
+    fig_text(st, s, f, x, top, fig_theme()->onSurface, a);
 }
 void fig_list_subheader(const fig_xf_t *f, float a, const char *s, float x, float top)
-{
-    fig_text(&FIG_TYPE_TITLE_SMALL, s, f, x, top, fig_theme()->onSurface, a);
-}
+{ fig_list_subheader_styled(f, a, s, x, top, &FIG_TYPE_TITLE_SMALL); }
 
 // ----- indicators -----
 
@@ -384,12 +394,12 @@ float fig_edge_content_width(float h)
     return fmaxf(0, W - 2 * side - 2 * r);
 }
 
-void fig_edge_layout(float h, int icon, const char *label, fig_edge_content_t *out)
+void fig_edge_layout_styled(float h, int icon, const char *label, fig_edge_content_t *out, const fig_text_style_t *st)
 {
     float win = fig_edge_content_width(h);
     *out = (fig_edge_content_t){ .icon = icon, .window = win };
     if (!label || !label[0]) { out->icon_size = icon > 0 ? FIG_EDGE_ICON_ALONE : 0; return; }
-    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_LABEL_MEDIUM, label, 0, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *l = fig_text_layer(st, label, 0, 1, FIG_TEXT_LEFT);
     float lw = l ? l->box_w : 0;
     out->label_w = lw;
     out->fits = lw <= win;
@@ -398,7 +408,10 @@ void fig_edge_layout(float h, int icon, const char *label, fig_edge_content_t *o
     else { out->icon = -1; out->icon_size = 0; out->w = lw < win ? lw : win; }
 }
 
-void fig_edge_button(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed)
+void fig_edge_layout(float h, int icon, const char *label, fig_edge_content_t *out)
+{ fig_edge_layout_styled(h, icon, label, out, &FIG_TYPE_LABEL_MEDIUM); }
+
+void fig_edge_button_styled(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed, const fig_text_style_t *st)
 {
     if (h <= 1 || fig__edge_hidden) return;
     const fig_theme_t *th = fig_theme();
@@ -410,7 +423,7 @@ void fig_edge_button(const fig_xf_t *f, float a, float h, int icon, const char *
     edge_bowl(f, a, h, bg, on, pressed);
     float cy = top + h / 2 - 4;
     fig_edge_content_t L;
-    fig_edge_layout(h, icon, label, &L);
+    fig_edge_layout_styled(h, icon, label, &L, st);
     if (label && label[0] && !L.fits && !gfx_probing()) {          // too long for one line in the window: an error
         static char said[48];
         if (strncmp(said, label, sizeof said - 1)) {
@@ -421,13 +434,16 @@ void fig_edge_button(const fig_xf_t *f, float a, float h, int icon, const char *
     }
     if (ca <= 0.004f) return;
     if (!label || !label[0]) { if (icon > 0) fig_icon(f, icon, C, cy, FIG_EDGE_ICON_ALONE, on, ca); return; }
-    const fig_text_layer_t *l = fig_text_layer(&FIG_TYPE_LABEL_MEDIUM, label, L.fits ? 0 : L.window, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *l = fig_text_layer(st, label, L.fits ? 0 : L.window, 1, FIG_TEXT_LEFT);
     float x = C - L.w / 2;
     if (L.icon > 0) { fig_icon(f, L.icon, x + FIG_EDGE_ICON / 2, cy, FIG_EDGE_ICON, on, ca); x += FIG_EDGE_ICON + FIG_SPACE_S; }
     if (l) fig_layer(l, f, x, cy - l->box_h / 2, on, ca);
 }
 
-void fig_edge_button_stacked(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed)
+void fig_edge_button(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed)
+{ fig_edge_button_styled(f, a, h, icon, label, tonal, pressed, &FIG_TYPE_LABEL_MEDIUM); }
+
+void fig_edge_button_stacked_styled(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed, const fig_text_style_t *st)
 {
     if (h <= 1 || fig__edge_hidden) return;
     const fig_theme_t *th = fig_theme();
@@ -436,10 +452,13 @@ void fig_edge_button_stacked(const fig_xf_t *f, float a, float h, int icon, cons
     edge_bowl(f, a, h, bg, on, pressed);
     float ca = a * (h < 60 ? 0 : h > 120 ? 1 : (h - 60) / 60);
     if (ca <= 0.004f) return;
-    const fig_text_layer_t *l = label ? fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, label, 0, 1, FIG_TEXT_LEFT) : NULL;
+    const fig_text_layer_t *l = label ? fig_text_layer(st, label, 0, 1, FIG_TEXT_LEFT) : NULL;
     if (l) fig_layer(l, f, C - l->box_w / 2, top + 26, on, ca);
     if (icon > 0) fig_icon(f, icon, C, top + 26 + 40 + 22, 40, on, ca);
 }
+
+void fig_edge_button_stacked(const fig_xf_t *f, float a, float h, int icon, const char *label, bool tonal, bool pressed)
+{ fig_edge_button_stacked_styled(f, a, h, icon, label, tonal, pressed, &FIG_TYPE_TITLE_MEDIUM); }
 
 // from the same outline as the drawing, grown by 12 px (6 dp) for the finger
 bool fig_edge_button_hit(float h, float x, float y) { return !fig__edge_hidden && shape_edge_contains(h, 6, 12, x, y); }

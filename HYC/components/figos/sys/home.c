@@ -148,7 +148,7 @@ static void app_icon(const fig_app_t *app, const fig_xf_t *f, float a, float cx,
 static void note_item(fig_list_t *L, int i, const fig_xf_t *f0, float a, float w, float h, float r, bool pressed)
 {
     const fig_theme_t *th = fig_theme();
-    if (i == 0) { fig_list_header(f0, a, "Notifications", w / 2, 32); return; }
+    if (i == 0) { fig_list_header_styled(f0, a, "通知", w / 2, 32, &FIG_TYPE_CN_TITLE_MEDIUM); return; }
     int k = fig_note_find(nid[i]);
     const fig_note_t *n = fig_note_at(k);
     if (!n) return;
@@ -165,10 +165,10 @@ static void note_item(fig_list_t *L, int i, const fig_xf_t *f0, float a, float w
     app_icon(n->app, f, a, CARD_IN + 18, 24 + 18, 36);
     char when[16];
     fig_note_when(n, when, sizeof when);
-    const fig_text_layer_t *wl = fig_text_layer(&FIG_TYPE_BODY_MEDIUM, when, 0, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *wl = fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, when, 0, 1, FIG_TEXT_LEFT);
     float ww = wl ? wl->box_w : 0;
     if (wl) fig_layer(wl, f, w - CARD_IN - ww, 24 + 18 - wl->box_h / 2, th->onSurfaceVariant, a);
-    const fig_text_layer_t *an = fig_text_layer(&FIG_TYPE_TITLE_SMALL, n->app ? n->app->name : "System", w - 2 * CARD_IN - 46 - ww - 12, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *an = fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, n->app ? n->app->name : "系统", w - 2 * CARD_IN - 46 - ww - 12, 1, FIG_TEXT_LEFT);
     if (an) fig_layer(an, f, CARD_IN + 46, 24 + 18 - an->box_h / 2, th->onSurface, a);
     // the title and the text
     float y = 24 + 36 + 8;
@@ -200,7 +200,7 @@ static void notes_build(bool keep)
         int it = NL->n++;
         nid[it] = no->id; NL->h[it] = (int16_t)card_height(no); NL->w[it] = FIG_ROW_W; NL->r0[it] = FIG_RADIUS_L;
     }
-    fig_list_footer(NL, -1, "Clear all", true);                 // the list's action: its footer (EdgeButton)
+    fig_list_footer_styled(NL, -1, "全部清除", true, &FIG_TYPE_CN_LABEL_MEDIUM);   // the list's action: its footer (EdgeButton)
     NL->draw = note_item;
     fig_list_reset(NL, FIG_LIST_PAD_TOP, 0, false);
     if (keepId) {
@@ -233,7 +233,7 @@ static void notes_draw(const fig_xf_t *f, float a)
     const fig_theme_t *th = fig_theme();
     if (!fig_notes_count() || !NL) {
         fig_icon(f, FIG_ICON_NOTIFICATIONS, C, 198, 56, th->onSurfaceVariant, a);
-        fig_text_c(&FIG_TYPE_BODY_LARGE, "No notifications", f, C, 242, th->onSurfaceVariant, a);
+        fig_text_c(&FIG_TYPE_CN_BODY_LARGE, "暂无通知", f, C, 242, th->onSurfaceVariant, a);
         return;
     }
     fig_list_draw(NL, f, a);
