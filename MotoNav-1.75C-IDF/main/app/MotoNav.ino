@@ -43,6 +43,7 @@
 #include "src/pages/WeatherPage.h"
 #include "src/pages/PageNavigation.h"
 #include "src/pages/AppCenter.h"   // 应用中心：依赖 PageNavigation 的 touchVectorToCanvas；实现 draw/tap/选中缩放
+                                   //   AppCenter.h 间接包含 TripComputer.h(page6)/DrivingDynamics.h(page7)
 #include "src/power/ScreenSaver.h"  // PLAN-066/T-089：闲时屏保（依赖上面的页面状态变量，故放在 PageNavigation.h 之后）
 #include "src/map/MapState.h"
 #include "src/map/VectorMapReceiver.h"
@@ -480,9 +481,13 @@ void loop() {
       deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
       idlePowerSupply.batteryOnly,navigating || interacting))controlSleep();
   screenSaverStateTick(millis());  // PLAN-066：闲时检测（读 idlePowerOffTimer.since，须在 idlePowerOffDue 之后）
-  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3));
+  // PLAN-082：驾驶动态 page7 需要 IMU 采样（G 值/轨迹），加入激活条件。
+  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3 || page==7));
   if(!deviceControls.asleep) {
   gInstrumentPageTick();
+  // PLAN-082：两个驾驶向 app 的低频驱动（内部自行节流，仅对应页生效）。
+  TripComputer::tick(millis());          // 行车电脑：速度梯形积分
+  DrivingDynamics::tick(millis());       // 驾驶动态：G 事件去抖计数
   if(controlWakeFrame) {
     if(pairOn)drawPairScreen();
     else if(callOn)drawCallScreen();
@@ -492,6 +497,16 @@ void loop() {
   if(page == 5 && !sliding) {
     static uint32_t resDrawAt = 0;
     if(millis() - resDrawAt >= 1000) { resDrawAt = millis(); renderPage(5, 0); }
+  }
+  // PLAN-082：行车电脑（page 6）每秒重绘，跟进速度积分变化。
+  if(page == 6 && !sliding) {
+    static uint32_t tripDrawAt = 0;
+    if(millis() - tripDrawAt >= 1000) { tripDrawAt = millis(); renderPage(6, 0); }
+  }
+  // PLAN-082：驾驶动态（page 7）每 100ms 重绘，跟进 G 轨迹/峰值/事件。
+  if(page == 7 && !sliding) {
+    static uint32_t dynDrawAt = 0;
+    if(millis() - dynDrawAt >= 100) { dynDrawAt = millis(); renderPage(7, 0); }
   }
   // 3. 进度环动画；小地图模式下连续刷新（v2.2 不再限制帧间隔）
   animateRing();

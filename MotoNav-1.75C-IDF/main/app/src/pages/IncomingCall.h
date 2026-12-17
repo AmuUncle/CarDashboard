@@ -47,6 +47,7 @@ namespace AppCenter {
   inline void setSelected(int x, int y);
   inline void clearSelection();
 }  // 完整定义在 AppCenter.h
+namespace TripComputer { inline void tap(int x, int y); }  // 完整定义在 TripComputer.h（清零区点按）
 
 // 读触摸：按下 → 报坐标；来电时按住够久 → 接听；拖动 → 跟手换页（v5.5）
 // 手指离开超过 0.15 秒才算松开（防止读数偶尔丢一下）
@@ -161,6 +162,7 @@ void touchPoll() {
       if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
       if (page == 4 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) AppCenter::tap(touchX0, touchY0);
+      if (page == 6 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) TripComputer::tap(touchX0, touchY0);
       dragEnd();
     }
     pickerOpenedThisTouch = false;

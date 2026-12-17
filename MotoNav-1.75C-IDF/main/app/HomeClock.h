@@ -57,8 +57,19 @@ public:
   bool format(uint32_t now,char (&time)[6],char (&date)[11]) {
     Reading out;
     if(!read(now,out)){memcpy(time,"--:--",6);memcpy(date,"---- -- --",11);return false;}
-    snprintf(time,sizeof(time),"%02d:%02d",out.hour,out.minute);
-    snprintf(date,sizeof(date),"%04d-%02d-%02d",out.year,out.month,out.day);
+    // 手工定宽写入：read() 已保证 hour[0,23] minute[0,59] year[2020,2100] month[1,12] day[1,31]，
+    // 固定 5+1 / 10+1 字节，避免 snprintf 在 -Wformat-truncation 下对 int 全范围做最坏推导误报。
+    time[0]='0'+out.hour/10;   time[1]='0'+out.hour%10;
+    time[2]=':';
+    time[3]='0'+out.minute/10; time[4]='0'+out.minute%10;
+    time[5]=0;
+    date[0]='0'+(out.year/1000)%10; date[1]='0'+(out.year/100)%10;
+    date[2]='0'+(out.year/10)%10;   date[3]='0'+out.year%10;
+    date[4]='-';
+    date[5]='0'+out.month/10; date[6]='0'+out.month%10;
+    date[7]='-';
+    date[8]='0'+out.day/10;   date[9]='0'+out.day%10;
+    date[10]=0;
     return true;
   }
 private:

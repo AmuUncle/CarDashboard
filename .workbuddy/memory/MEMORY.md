@@ -11,6 +11,8 @@ ESP32-S3 + IDF 5.5.6 + Arduino 兼容层，466×466 圆形 AMOLED；单编译单
 - 开机：BLE 先初始化；最短 5s、等校时、最长 30s；CarBootLogo 326×326 + 旋转弧。
 - **触摸坐标铁律**：绝对坐标命中（按钮/热区）必须 `antiBurnTouchCompensate(x,y)` + `dx=x-CX,dy=y-CX; touchVectorToCanvas(dx,dy); x=CX+dx;y=CX+dy`（照抄 musicButtonAt）；只有位移量判定（滑动阈值、长按 abs 差）可用原始坐标。TOUCH_FLIP_X/Y=1 会导致原始 y≈171 而按钮画在 y≈267 永远命不中。
 - 流程：讨论→方案文档→用户确认→实施→用户验收→标记完成，状态记根目录 TASKS.md；A/B 级写 docs/plans/PLAN-NNN。每会话流水日志+LOG+蒸馏记忆。
+- **字体铁律（2026-12-17 用户明令，"死规矩"）**：后续所有屏幕文字一律用 `cn24`（`cnText` / `cnTextCentered` / `cnTextVisualCenter` / `cnTextWindow`），**禁止**另起字体、点阵、系统字体或 ASCII 6×8 默认字体（如 `printCentered()`）；只有用户在当轮**明确要求**用别的（例如已指定的 spd80 七段车速数字、纯图形/图标）才例外。缺字一律改 `tools/cn.conf` 补字后重跑 `cn_assets.py`，不许靠换字体绕过。
+- **应用中心导航手势铁律（2026-12-17 用户定稿）**：主页(page0)**上滑**→应用中心(page4)；应用中心**下滑**→主页（右滑出口已移除，page4 右滑无响应）；点按第 1 格→资源监控(page5)；资源监控**右滑**→应用中心。其余 8 格占位点击无响应（未实现）。实现在 `FixedPageLayout::move`：垂直分支 `page0&&sign<0→4`、`page4&&sign>0→0`（放 `#endif` 后与 G 页开关无关）；水平分支仅 `page5&&sign>0→4`。新增页面/手势不得破坏这套方向约定。
 
 ## 表盘
 编号以 `DeviceContext.h:enum DialStyleId` 为准：**0~11 共 12 款**，DIAL_COUNT=12（0经典/1数字/2运动/3速度/4罗马/5阿拉伯/6黑盘/7极简/8渐变速度/9招财犬/10 robot-face/11 halo 光环速度盘）。旧 id=10 别名已废：`#DIAL,10`=表情盘；`#DIAL,11` 现为 Halo（早期"失效"结论已作废）；NVS `dialrev=2` 一次性迁移（旧11→10、旧10→8）。

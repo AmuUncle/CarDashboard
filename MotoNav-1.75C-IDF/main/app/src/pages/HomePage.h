@@ -27,6 +27,8 @@ char homeClockDate[11]={};
 #include "dials/DialSport.h"
 #include "dials/DialSpeed.h"
 #include "dials/DialGradientSpeed.h"
+// T-139：驾驶员表盘（白底指针 + 中央三态插画 + 底部圆形子仪表），从 esp32-car-dashboard-main 移植。
+#include "dials/DialDriver.h"
 // PLAN-081 / T-128：Halo 光环速度表盘（底板预烘焙 + retained 精简版，相机固定）。
 #include "dials/DialHalo.h"
 // PLAN-082 / T-130：夏日圆盘（Summer R5）精简版：材质光环 + 立体浮动数字 + 双核整帧重画。
@@ -174,7 +176,7 @@ static const uint32_t ROBO_INSERT_MS = 8000;            // 插播固定 8s
 const char *dialStyleName(int id) {
   static const char *names[DIAL_COUNT] = {
     "Classic", "Digital", "Sport", "Speed", "Roman", "Arabic", "Black", "Minimal",
-    "Gradient", "Lucky Dog", "Robot Face", "Halo", "Summer"
+    "Gradient", "Lucky Dog", "Robot Face", "Halo", "Summer", "Driver"
   };
   return (id >= 0 && id < DIAL_COUNT) ? names[id] : "Watch Face";
 }
@@ -301,6 +303,9 @@ void drawDialMini(int id, int cx, int cy, float r) {
     case DIAL_SUMMER:                  // 夏日圆盘缩略图：暗底 + 下半圈彩色光带 + 立体数字
       DialSummer::mini(cx, cy, r);
       break;
+    case DIAL_DRIVER:                  // 驾驶员表盘缩略图：白底 + 渐变刻度 + 橙针
+      DialDriver::mini(cx, cy, r);
+      break;
     default: DialClassic::mini(cx, cy, r); break;
   }
 }
@@ -337,6 +342,7 @@ bool dialPickerCapture(int id, uint16_t *thumb) {
     }
     case DIAL_HALO: DialHalo::draw(120); break;  // 固定 120 km/h 展示半圈光带
     case DIAL_SUMMER: DialSummer::draw(120); break;  // 固定 120 km/h 展示材质光环 + 立体数字
+    case DIAL_DRIVER: DialDriver::draw(120, true); break;  // 固定 120 km/h 展示驾驶员表盘（咬牙态 + 红针）
     default: DialClassic::draw(valid, hour, minute, second); break;
   }
   const uint16_t *frame = gfx->getFramebuffer();
@@ -514,6 +520,19 @@ void drawHomeClock(bool force=false) {
     needFlush = true;
     return;
   }
+  if (dialStyle == DIAL_DRIVER) {        // T-139：驾驶员表盘，车速/有效性变化时才重绘（插画解码较重，避免 60fps 空转）
+    const bool hasSpeed = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
+    static int lastDriverSpeed = -2;
+    static bool lastDriverValid = false;
+    const int shownSpeed = hasSpeed ? speedKmh : 0;
+    if (!force && shownSpeed == lastDriverSpeed && hasSpeed == lastDriverValid) return;
+    lastDriverSpeed = shownSpeed;
+    lastDriverValid = hasSpeed;
+    DialDriver::draw(shownSpeed, hasSpeed);
+    drawStatus();
+    needFlush = true;
+    return;
+  }
   if (dialStyle == DIAL_HALO) {          // PLAN-081 / T-128：光环速度表盘，车速或时间跳分钟时重绘
     const bool hasSpeed = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
     static int lastHaloSpeed = -2;
@@ -581,6 +600,8 @@ void drawHomeClock(bool force=false) {
     case DIAL_SPORT:   DialSport::draw(valid,hour,minute,second);   break;
     case DIAL_SPEED:   DialSpeed::draw(valid,hour,minute,second);   break;
     case DIAL_GRADIENT_SPEED: DialGradientSpeed::draw(); break;
+    case DIAL_DRIVER: { const bool hv = speedKmh >= 0 && (uint32_t)(now - speedAt) < 5000;
+                        DialDriver::draw(hv ? speedKmh : 0, hv); break; }
     case DIAL_ROMAN:   DialRoman::draw(valid,hour,minute,second);   break;
     case DIAL_ARABIC:  DialArabic::draw(valid,hour,minute,second);  break;
     case DIAL_BLACK:   DialBlack::draw(valid,hour,minute,second);   break;

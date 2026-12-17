@@ -1,19 +1,21 @@
 #pragma once
 // 资源监控小应用（应用中心第 1 格）。page = 5。
 // 由 MotoNav.ino 在 PageNavigation.h / AppCenter.h 之后包含。
-// 依赖调用方已提供：gfx / CX / LCD_WIDTH / LCD_HEIGHT / C_BLACK/C_WHITE/C_GREY /
-//   printCentered / aaDisc / needFlush / bleConnected / bleAuthed / bleConnAt /
+// 依赖调用方已提供：gfx / CX / LCD_WIDTH / LCD_HEIGHT / C_BLACK/C_WHITE/C_GREY/C_CYAN/C_GREEN/C_RED /
+//   cn24 / cnTextVisualCenter / needFlush / bleConnected / bleAuthed / bleConnAt /
 //   sr_engine_get_status / CpuMonitor。
 //
-// 布局（V2，圆屏防裁切）：466 圆屏内接正方形半宽 ~164（安全区 x/y ∈ [69,397]）。
-//   内容宽 300px 居中（x 83..383），四层锁高，整体落在 y 118..372，
-//   上下各留白，四角不触圆弧。字体为 6×8 点阵 × size。
-//   标题/副标题 → CPU+运行时间 → 内存 → 蓝牙+语音。
+// 布局（V4）：标题上移、无副标题、四行卡片整体在圆屏内垂直居中。
+//   标题视觉中心 y≈82；卡片 x 80..386（宽 306），y 114/175/236/297（高 55，行距 6），
+//   整组上沿 114、下沿 352，中心恰为屏幕中线 233；四角距圆心 ~194 < 233 半径，全部落圆内。
+//   中文/数字统一用 cn24（24px 真点阵）按 scale 放大，视觉居中定位。
 // 数据源：CPU=CpuMonitor（idle hook），内存=heap_caps，蓝牙=ble* 全局，
 //   语音=sr_engine_get_status，uptime=millis。
 #include <esp_heap_caps.h>                 // heap_caps_get_free_size/total_size
 #include "../voice/sr_engine.h"            // sr_engine_get_status / vp_sr_status_t
 #include "../core/CpuMonitor.h"
+#include "core/CnText.h"                   // cnTextVisualCenter / cn24（第 22 行已定义）
+#include "resources/cn_assets.h"            // extern const CnFont cn24
 
 namespace ResourceMonitor {
 
@@ -26,17 +28,22 @@ inline void sampleIfDue(uint32_t now) {
   CpuMonitor::setCached(CpuMonitor::sample());
 }
 
-// 进度条：x,y 为左上角，w 宽、h 高（3px），pct 0..100，颜色 col。
+// 卡片圆角底。
+inline void card(int x, int y, int w, int h) {
+  gfx->fillRoundRect(x, y, w, h, 12, 0x1082);       // 深灰卡片底
+}
+
+// 状态色点。
+inline void dot(int cx, int cy, uint16_t col) {
+  aaDisc(cx, cy, 6, col);
+}
+
+// 进度条：x,y 左上角，w 宽、h 高，pct 0..100。
 inline void bar(int x, int y, int w, int pct, uint16_t col) {
   if (pct < 0) pct = 0;
   if (pct > 100) pct = 100;
-  gfx->fillRect(x, y, w, 3, 0x18E3);                 // 深色轨道
-  gfx->fillRect(x, y, w * pct / 100, 3, col);        // 填充
-}
-
-// 画一张卡片圆角底 + 可选色点。
-inline void card(int x, int y, int w, int h) {
-  gfx->fillRoundRect(x, y, w, h, 10, 0x1082);        // 深灰卡片底（与 JunctionOverlay 同色系）
+  gfx->fillRect(x, y, w, 4, 0x18E3);                // 轨道
+  if (pct > 0) gfx->fillRect(x, y, w * pct / 100, 4, col);
 }
 
 inline void draw() {
@@ -47,78 +54,82 @@ inline void draw() {
   gfx->fillScreen(C_BLACK);
   needFlush = true;
 
-  const int L = 83, R = 383, W = R - L;             // 内容左右边界，宽 300
-  const int MID = CX;                               // 233
+  const int CXs = CX;                                // 233
 
-  // ---- 标题 ----
-  printCentered("资源监控", MID, 116, 2, C_WHITE);
-  printCentered("下滑返回 · 每秒刷新", MID, 140, 1, C_GREY);
+  // ---- 标题（上移；副标题已按用户要求去掉）----
+  cnTextVisualCenter(cn24, "资源监控", CXs, 72, C_WHITE, 1.15f);
 
-  // ---- 第 1 层：CPU + 运行时间（y 168..222，高 54）----
-  const int cw = (W - 10) / 2;                       // 每卡宽 ~145
-  const int rx = L + cw + 10;
-  card(L, 168, cw, 54);
-  card(rx, 168, cw, 54);
-  printCentered("CPU 占用", L + cw / 2, 174, 1, C_GREY);
+  const int LX = 80, CW = 306;                       // 卡片左右边界
+  const int LBLX = 150;                              // 标签视觉中心
+  const int VALX = 300;                              // 数值视觉中心
+
+  const int HCARD = 55;
+  const int VSPACE = 10;
+
+  const int TCARD = 114;
+
+  // ---- 第 1 行：CPU（y 114..169）----
   {
-    char b[16]; snprintf(b, sizeof(b), "%d%%", CpuMonitor::cached());
-    printCentered(b, L + cw / 2, 187, 2, C_CYAN);
+    const int y = TCARD + 0 * (VSPACE + HCARD), cy = y + 27;
+    card(LX, y, CW, HCARD);
+    dot(103, cy, C_CYAN);
+    cnTextVisualCenter(cn24, "CPU 占用", LBLX, cy, C_GREY, 0.72f);
+    const int pct = CpuMonitor::cached();
+    char b[16]; snprintf(b, sizeof(b), "%d%%", pct);
+    cnTextVisualCenter(cn24, b, VALX, cy - 2, C_CYAN, 1.05f);
+    bar(180, y + 45, 180, pct, C_CYAN);
   }
-  bar(L + 14, 211, cw - 28, CpuMonitor::cached(), C_CYAN);
 
-  printCentered("运行时间", rx + cw / 2, 174, 1, C_GREY);
+  // ---- 第 2 行：内存（内部 RAM + PSRAM，y 175..230）----
   {
-    const uint32_t s = now / 1000;
-    char b[16]; snprintf(b, sizeof(b), "%lu:%02lu", s / 60, s % 60);
-    printCentered(b, rx + cw / 2, 187, 2, C_WHITE);
-  }
-  printCentered("min:sec", rx + cw / 2, 210, 1, C_GREY);
-
-  // ---- 第 2 层：内存（y 232..300，高 68）----
-  card(L, 232, W, 68);
-  printCentered("内存占用", MID, 238, 1, C_GREY);
-  {
+    const int y = TCARD + 1 * (VSPACE + HCARD), cy = y + 27;
+    card(LX, y, CW, HCARD);
+    dot(103, cy, C_GREEN);
+    cnTextVisualCenter(cn24, "内存占用", LBLX, cy, C_GREY, 0.72f);
     const size_t intFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const size_t intTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const int intPct = intTotal ? (int)(100 - (uint64_t)intFree * 100 / intTotal) : 0;
-    printCentered("内部 RAM", L + 70, 256, 1, C_WHITE);
-    char b[24]; snprintf(b, sizeof(b), "%u/%u KB", (unsigned)(intFree / 1024), (unsigned)(intTotal / 1024));
-    printCentered(b, R - 78, 256, 1, C_GREY);
-    bar(L + 14, 270, W - 28, intPct, 0x07E0);
-  }
-  {
     const size_t psFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     const size_t psTotal = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+    const int intPct = intTotal ? (int)(100 - (uint64_t)intFree * 100 / intTotal) : 0;
     const int psPct = psTotal ? (int)(100 - (uint64_t)psFree * 100 / psTotal) : 0;
-    printCentered("PSRAM", L + 70, 278, 1, C_WHITE);
-    char b[24]; snprintf(b, sizeof(b), "%u/%u MB", (unsigned)(psFree / 1048576), (unsigned)(psTotal / 1048576));
-    printCentered(b, R - 78, 278, 1, C_GREY);
-    bar(L + 14, 292, W - 28, psPct, 0x07E0);
+    char b[24]; snprintf(b, sizeof(b), "%d / %d%%", intPct, psPct);
+    cnTextVisualCenter(cn24, b, VALX, cy - 2, C_GREEN, 0.88f);
+    bar(180, y + 45, 86, intPct, C_CYAN);
+    bar(270, y + 45, 86, psPct, C_GREEN);
   }
 
-  // ---- 第 3 层：蓝牙 + 语音（y 310..372，高 62）----
-  card(L, 310, cw, 62);
-  card(rx, 310, cw, 62);
-  printCentered("蓝牙", L + cw / 2, 316, 1, C_GREY);
+  // ---- 第 3 行：蓝牙（y 236..291）----
   {
+    const int y = TCARD + 2 * (VSPACE + HCARD), cy = y + 24;
+    card(LX, y, CW, HCARD);
     const bool on = bleConnected;
-    const uint16_t dot = on ? (bleAuthed ? 0x07E0 : 0xFFE0) : C_RED;
-    aaDisc(L + cw / 2 - 30, 334, 3, dot);
-    printCentered(on ? (bleAuthed ? "已连接" : "未认证") : "未连接", L + cw / 2 + 8, 328, 1, C_WHITE);
-    char b[24];
-    if (on) { const uint32_t sec = (millis() - bleConnAt) / 1000; snprintf(b, sizeof(b), "已连接 %lu:%02lu", sec / 60, sec % 60); }
-    else snprintf(b, sizeof(b), "等待连接");
-    printCentered(b, L + cw / 2, 350, 1, C_GREY);
+    const uint16_t col = !on ? C_RED : (bleAuthed ? C_GREEN : 0xFFE0);
+    dot(103, cy, col);
+    cnTextVisualCenter(cn24, "蓝牙连接", LBLX, cy, C_GREY, 0.72f);
+    const char *st = !on ? "未连接" : (bleAuthed ? "已连接" : "未认证");
+    cnTextVisualCenter(cn24, st, VALX, cy - 4, col, 0.92f);
+    if (on) {
+      const uint32_t sec = (millis() - bleConnAt) / 1000;
+      char b[24]; snprintf(b, sizeof(b), "%lu:%02lu", sec / 60, sec % 60);
+      cnTextVisualCenter(cn24, b, VALX, cy + 18, C_GREY, 0.60f);
+    } else {
+      cnTextVisualCenter(cn24, "等待连接", VALX, cy + 18, C_GREY, 0.60f);
+    }
   }
-  printCentered("语音服务", rx + cw / 2, 316, 1, C_GREY);
+
+  // ---- 第 4 行：语音（y 297..352）----
   {
+    const int y = TCARD + 3 * (VSPACE + HCARD), cy = y + 23;
+    card(LX, y, CW, HCARD);
     vp_sr_status_t st; sr_engine_get_status(&st);
     const bool ok = st.init_done && st.feed_alive && st.fetch_alive;
-    const uint16_t dot = ok ? 0x07E0 : C_RED;
-    aaDisc(rx + cw / 2 - 34, 334, 3, dot);
-    printCentered(ok ? (st.listening ? "聆听中" : "运行中") : "异常", rx + cw / 2 + 4, 328, 1, C_WHITE);
+    const uint16_t col = ok ? C_GREEN : C_RED;
+    dot(103, cy, col);
+    cnTextVisualCenter(cn24, "语音服务", LBLX, cy, C_GREY, 0.72f);
+    const char *s = !ok ? "异常" : (st.listening ? "拾音中" : "运行中");
+    cnTextVisualCenter(cn24, s, VALX, cy - 4, col, 0.92f);
     char b[24]; snprintf(b, sizeof(b), "唤醒 %u 次", (unsigned)st.wake_cnt);
-    printCentered(b, rx + cw / 2, 350, 1, C_GREY);
+    cnTextVisualCenter(cn24, b, VALX, cy + 18, C_GREY, 0.60f);
   }
 }
 

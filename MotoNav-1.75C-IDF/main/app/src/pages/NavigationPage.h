@@ -173,8 +173,6 @@ static void drawCruiseLayout0(bool over) {
 
     ui::Painter painter(gfx);
 
-    const int lineH = (int)(cn24.line * scale + 0.5f);
-
     const int w = 100;
     const int h = 60;
     

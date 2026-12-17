@@ -8,6 +8,8 @@ extern GInstrument::Output gOutput;
 extern int gState;
 namespace AppCenter { inline void draw(); inline void resetOnLeave(); }  // 完整定义在 AppCenter.h（本文件之后包含）
 namespace ResourceMonitor { inline void draw(); inline void onEnter(); }  // 完整定义在 ResourceMonitor.h（经 AppCenter.h 间接包含，在本文件之后）
+namespace TripComputer   { inline void draw(); inline void tick(uint32_t); inline void tap(int, int); }  // TripComputer.h
+namespace DrivingDynamics{ inline void draw(); inline void tick(uint32_t); }                              // DrivingDynamics.h
 unsigned gScaleIndex=1;
 float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
 void drawGInstrument() {
@@ -194,6 +196,8 @@ void renderPage(int p, int detail) {
   bool ks = sliding;
   page = p; sliding = false;
   if (p == 5) ResourceMonitor::draw();
+  else if (p == 6) TripComputer::draw();
+  else if (p == 7) DrivingDynamics::draw();
   else if (p == 4) AC::draw();
   else if (p == 3) drawGInstrument();
   else if (p == 2) drawMusic();
@@ -418,6 +422,8 @@ void slideCommit() {
     AppCenter::resetOnLeave();                              // 清残留选中态
   } else if (page == 5) {
     onWaitScreen = false;                                   // 资源监控：静态页，合成即完成
+  } else if (page == 6 || page == 7) {
+    onWaitScreen = false;                                   // 行车电脑/驾驶动态：静态应用页
   } else if (page == 3) {
     onWaitScreen = false;
   } else if (page == 2) {

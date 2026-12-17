@@ -207,7 +207,8 @@ void gInstrumentSample(GInstrument::Vec av,GInstrument::Vec wv,uint32_t now,floa
 void gInstrumentTick(bool active){
   uint32_t cpuAt=micros();const uint32_t now=millis();
   const bool recording=gStream.holdsPower(now,bleConnected&&bleAuthed);
-  const bool visible=page==3&&!deviceControls.asleep;
+  // 校准可见性：G 仪表页(page3)与驾驶动态 app(page7)都需要 IMU 静止校准。
+  const bool visible=(page==3||page==7)&&!deviceControls.asleep;
   const GInstrument::Motion motion=gCurrentMotion();
   const bool calibrationAllowed=motion!=GInstrument::Motion::Moving;
   const bool autoWaiting=gAutoMount.poll(visible,recording,motion);

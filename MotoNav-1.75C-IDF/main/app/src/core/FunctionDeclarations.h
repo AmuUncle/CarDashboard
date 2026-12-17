@@ -228,6 +228,7 @@ void updateRingTarget();
 void animateRing();
 void resetNavState();
 void cruiseStart();                                      // T-127：#z,1 的巡航开启逻辑抽成公共函数（BLE/语音共用）
+bool cruiseAutoHomeAllowed(int p);                       // T-138：开启巡航时当前页是否允许自动跳回主页（扩展点，默认全 true）
 void cruiseStartRequest();                               // T-135：语音「开启巡航」→ 只发 T,CS 请求 App 启动，板子不自动进巡航（App 成功会回 #z,1）
 void cruiseExit();                                       // PLAN-069/T-092：板端主动退出巡航（完整清理 + 通知 App）
 void drawCruiseExitDialog();                             // PLAN-070/T-093：巡航退出确认弹层叠加层

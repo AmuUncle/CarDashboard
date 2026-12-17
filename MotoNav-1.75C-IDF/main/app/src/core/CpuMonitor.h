@@ -1,13 +1,20 @@
 #pragma once
 // 方案 B：基于 ESP-IDF idle hook 的轻量 CPU 占用率统计（零 runtime-stats 开销）。
 //
-// 原理：两个核各有 idle task，进 idle 时会回调注册的 hook。单位时间内 idle 回调
-//       次数占总 tick 数（tick_rate × 核数）的比例即空闲率，CPU 占用 = 100 - 空闲率。
-//       这是近似值（idle hook 每 tick 至多调一次），足够界面级监控使用。
+// 原理：两个核各有 idle task，进 idle 时会回调注册的 hook。单位时间内"进入 idle 的
+//       tick 数"占总 tick 数（tick_rate × 核数）的比例即空闲率，CPU 占用 = 100 - 空闲率。
+//
+// ★关键坑（曾导致 CPU 恒 0）：idle hook 是"idle task 每循环调一次"，不是"每 tick 一次"。
+//   核空闲时 idle task 在 loop 里空转，一秒可调几万次，远超 tick_rate(1000)。若把回调
+//   次数直接当 tick 用，dIdle >> dTick*2 → idlePct 被 clamp 到 100 → CPU 恒 0。
+//   故 idleCb 内做 per-tick 去重：每核每 tick 最多计 1 次，使 dIdle ∈ [0, dTick*2]。
+//
+// 语义：显示"双核平均占用"（0~100）。两核全忙=100，全闲=0，一忙一闲≈50。
 //
 // 关键：不定义裸 vApplicationIdleHook（那会与 ESP-IDF 的 esp_vApplicationIdleHook
 //       及 task WDT 喂狗冲突）。改用 esp_register_freertos_idle_hook_for_cpu()，
-//       与 WDT 已有回调共存。回调必须极轻——只做 volatile 自增。
+//       与 WDT 已有回调共存。回调必须极轻——只做 volatile 自增与 tick 比较。
+// 注：本 header 的 static 状态依赖本项目"单编译单元"结构；若改成多 TU include 需外置。
 //
 // 用法：
 //   1) 启动时调一次 cpuMonInit()（建议放 setup()/app_main 早期）。
@@ -19,13 +26,21 @@
 
 namespace CpuMonitor {
 
-// 每核 idle 回调累计次数（volatile：hook 在各自核中断/idle 上下文写，主循环读）。
+// 每核"处于 idle 的 tick 数"（volatile：hook 在各自核 idle 上下文写，主循环读）。
 static volatile uint32_t s_idleCount[2] = {0, 0};
+// 每核上次计数的 tick：同一 tick 内 idle hook 被狂调多次，只记第一次（per-tick 去重）。
+static volatile uint32_t s_idleTick[2] = {0, 0};
 
-// idle 回调：只自增，返回 true 保持常驻（false 会被摘除）。
+// idle 回调：极轻，仅在同一 tick 内首次进入时自增，返回 true 保持常驻（false 会被摘除）。
 static bool idleCb(void) {
   const int core = xPortGetCoreID();
-  if (core >= 0 && core < 2) ++s_idleCount[core];
+  if (core >= 0 && core < 2) {
+    const uint32_t tick = (uint32_t)xTaskGetTickCount();
+    if (tick != s_idleTick[core]) {       // 新 tick 才计一次；同 tick 重复回调忽略
+      s_idleTick[core] = tick;
+      ++s_idleCount[core];
+    }
+  }
   return true;   // 常驻
 }
 

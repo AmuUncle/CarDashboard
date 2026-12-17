@@ -23,6 +23,16 @@ void resetNavState() {
   for (int i = 0; i < 3; i++) { imgs[i].showW = 0; imgs[i].showH = 0; imgs[i].recvId = -1; }   // v5.3 天气栏 3、4 留着
 }
 
+// T-138 扩展点：开启巡航时，当前页是否允许自动跳回主页（page 0）显示巡航界面。
+// 默认所有页面都跳回。将来若某个应用打开后不希望被巡航自动打断（需要留在前台），
+// 只需在此增加一个 case 返回 false，无需改动 cruiseStart() 本身。
+bool cruiseAutoHomeAllowed(int p) {
+  switch (p) {
+    // case 7: return false;   // 示例：驾驶动态页若需保持前台，放开此行
+    default: return true;
+  }
+}
+
 // T-127 巡航开启公共入口：把原 #z,1 的内联逻辑原样搬出，供 BLE 与语音「开启巡航」共用。
 // 注意 cruiseOn=true 必须由本函数设置（原路径在 #z 分支先赋值再判断，抽取后不能丢）。
 void cruiseStart() {
@@ -31,6 +41,18 @@ void cruiseStart() {
   inNav = true; navDir = "S"; navDist = 0; ringActive = false; tripOn = false; laneN = 0;
   cruiseDistM = 0; cruiseDurS = 0; cruiseRoadTxt[0] = 0; cruiseWarnTxt[0] = 0;  // PLAN-034 新一段巡航清空精简仪表文本
   navDirty = true;
+
+  // T-138：从应用页/其他非主页开启巡航时，按扩展点决定是否自动跳回主页。
+  // 只置状态标志，由主循环下一帧统一整帧重画巡航仪表（不在命令回调里直接绘制，
+  // 避免开机循环 pumpRx 阶段画布未就绪时误画）。
+  if (page != 0 && cruiseAutoHomeAllowed(page)) {
+    if (dragging || sliding) dragAbort();        // 清残留滑动，释放画布锁/输出块
+    AppCenter::resetOnLeave();                    // 清应用中心选中/缩小态
+    page = 0;
+    onWaitScreen = false;                         // 巡航页非待机首页
+    navDirty = true;
+    needFlush = true;
+  }
 }
 
 // T-135：语音「开启巡航」不再板端自动进巡航，改为发 T,CS 请求 App 启动高德巡航引擎。
@@ -185,7 +207,7 @@ void handleText(const String &m) {
     pendingBootAck = "BOOT," + String(saved ? bootBrand : -1);
     return;
   }
-  // 表盘样式切换：#DIAL,0..10（8 渐变纯速度、9 小财犬、10 robot-face 表情）。PLAN-065 已去除旧 id=10 别名。
+  // 表盘样式切换：#DIAL,0..13（8 渐变纯速度、9 小财犬、10 robot-face、11 Halo、12 Summer、13 驾驶员）。PLAN-065 已去除旧 id=10 别名。
   // 回 ACK "DIAL,n"（失败时回当前值）。
   if (m.startsWith("#DIAL,")) {
     const int id = m.substring(6).toInt();
