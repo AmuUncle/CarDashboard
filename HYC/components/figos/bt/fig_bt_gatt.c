@@ -340,11 +340,13 @@ static void parse_cruise_v(const char *p)
     fig__cruise_set_speed(v);
 }
 
-// PLAN-016: #DIAL,n selects one of the 14 MotoNav faces appended after the built-ins. The iOS app is unchanged.
+// PLAN-016: #DIAL,n keeps MotoNav's original 0..13 numbering. The Speed (3) and Gradient (8) faces
+// were removed from the product, so their numbers are deliberately rejected; the iOS app is unchanged.
 static void parse_dial(const char *p)
 {
     int n;
     if (!bt_parse_int(p + 6, &n, 0, 13)) return;
+    if (n == 3 || n == 8) return;
     char code[8];
     snprintf(code, sizeof code, "mn%d", n);
     fig__face_set(code);

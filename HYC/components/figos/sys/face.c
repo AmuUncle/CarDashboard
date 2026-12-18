@@ -30,6 +30,7 @@
 #include "fig_dialog.h"
 #include "fig_clock.h"
 #include "fig_cruise.h"
+#include "face_classic.h"
 /* robot_face.h defines face_t; this file already has its own face_t for the face picker. */
 #define face_t robot_face_t
 #include "robot_face.h"
@@ -187,6 +188,7 @@ typedef struct {
     int n;
     slot_t s[3];
     bool hero;                     // its hero box: (135, 214) 196 × 146, the caption under it at y 362
+    bool hidden;                   // kept for stable #DIAL numbering, never offered or selected
 } face_t;
 enum { F_MODULAR, F_BOLD, F_COMPANION, F_CARD,
        F_MN0, F_MN1, F_MN2, F_MN3, F_MN4, F_MN5, F_MN6,
@@ -211,12 +213,12 @@ static const face_t FACES[NFACES] = {
     { "mn0", "经典", 0, { {0} } },
     { "mn1", "数字", 0, { {0} } },
     { "mn2", "运动", 0, { {0} } },
-    { "mn3", "速度", 0, { {0} } },
+    { "mn3", "速度", 0, { {0} }, false, true },
     { "mn4", "罗马", 0, { {0} } },
     { "mn5", "阿拉伯", 0, { {0} } },
     { "mn6", "黑金", 0, { {0} } },
     { "mn7", "极简", 0, { {0} } },
-    { "mn8", "渐变", 0, { {0} } },
+    { "mn8", "渐变", 0, { {0} }, false, true },
     { "mn9", "招财犬", 0, { {0} } },
     { "mn10", "机器人", 0, { {0} } },
     { "mn11", "光环", 0, { {0} } },
@@ -235,7 +237,7 @@ static int face_from_setting(void)
 {
     char b[8] = "";
     if (settings_get("face", b, sizeof b))
-        for (int i = 0; i < NFACES; i++) if (!strcmp(b, FACES[i].code)) return i;
+        for (int i = 0; i < NFACES; i++) if (!FACES[i].hidden && !strcmp(b, FACES[i].code)) return i;
     return F_MODULAR;
 }
 /// The faces the picker offers, in order: Companion only when an app has a hero; then the apps that can be the face
@@ -244,7 +246,7 @@ static int face_from_setting(void)
 static int offered(int *out)
 {
     int n = 0;
-    for (int i = 0; i < NFACES; i++) if (!FACES[i].hero || hero_app(NULL)) out[n++] = i;
+    for (int i = 0; i < NFACES; i++) if (!FACES[i].hidden && (!FACES[i].hero || hero_app(NULL))) out[n++] = i;
     for (int i = 0; i < fig_app_count() && n < MAXOFFER; i++) if (fig_app_at(i)->face_screen) out[n++] = NFACES + i;
     return n;
 }
@@ -994,6 +996,36 @@ static void mn_clock(char hm[8], char hh[4], char mm[4], int *sec)
         *sec = fig__clock_now(&tm) ? tm.tm_sec : 0;
     }
 }
+// DialClassic wants a float second for its sweep hand. #TIME has no milliseconds, so anchor on the
+// wall clock's whole second and add the monotonic time since that second changed. Taking fig_now()
+// modulo 1 directly makes the hand jump backwards whenever the uptime second wraps before wall time.
+static int s_sec_wall = -1;
+static double s_sec_up0;
+static time_t s_sec_set_at = (time_t)-1;
+static void mn_classic_time(int *hour, int *minute, float *second, bool *valid)
+{
+    if (s_mn_thumb) {
+        *hour = s_thumb_hour; *minute = s_thumb_min; *second = (float)s_thumb_sec; *valid = true;
+        return;
+    }
+    struct tm tm;
+    if (!fig__clock_now(&tm)) {
+        *hour = 12; *minute = 0; *second = 0; *valid = false;
+        return;
+    }
+    *hour = tm.tm_hour;
+    *minute = tm.tm_min;
+    time_t setAt = fig__clock_set_at();
+    if (tm.tm_sec != s_sec_wall || setAt != s_sec_set_at || s_sec_wall < 0) {
+        s_sec_wall = tm.tm_sec;
+        s_sec_up0 = fig_now();
+        s_sec_set_at = setAt;
+    }
+    float sec = (float)s_sec_wall + (float)(fig_now() - s_sec_up0);
+    if (sec >= 60) sec = fmodf(sec, 60);
+    *second = sec;
+    *valid = true;
+}
 static bool mn_speed(int *v)
 {
     if (s_mn_thumb) { *v = MN_THUMB_SPEED; return true; }
@@ -1001,19 +1033,6 @@ static bool mn_speed(int *v)
     if (!fig_cruise_speed_valid() || fig_cruise_stale() || s < 0) return false;
     *v = s;
     return true;
-}
-static void mn_no_speed(const fig_xf_t *f, float a, float cy)
-{
-    fig_text_c(&FIG_TYPE_LABEL_MEDIUM, "NO SPEED", f, C, cy, fig_hex(0xff5b5b), a);
-}
-static void mn_speed_big(const fig_xf_t *f, float a, float cy)
-{
-    int v;
-    if (!mn_speed(&v)) { mn_no_speed(f, a, cy + 50); return; }
-    char b[8];
-    snprintf(b, sizeof b, "%d", v);
-    fig_text_mid(&FIG_TYPE_SPD80, b, f, C, cy, fig_hex(0xffffff), a);
-    fig_text_c(&FIG_TYPE_LABEL_MEDIUM, "KM/H", f, C, cy + 64, fig_hex(0xff5b5b), a);
 }
 static void mn_ticks(const fig_xf_t *f, float a, float cx, float cy, float r0, float r1, int n, float w, fig_color_t c,
                      int every, fig_color_t major)
@@ -1028,25 +1047,11 @@ static void mn_ticks(const fig_xf_t *f, float a, float cx, float cy, float r0, f
 
 static void mn_classic(const fig_xf_t *f, float a)
 {
-    char hm[8], hh[4], mm[4]; int sec;
-    mn_clock(hm, hh, mm, &sec);
-    fig_color_t white = fig_hex(0xf8f2fa), dim = fig_hex(0x3a3a3a), red = fig_hex(0xff2b2b), gold = fig_hex(0xd8b16a);
-    mn_bg(f, a, fig_hex(0x050505));
-    mn_ring(f, a, C, C, 212, 2, dim);
-    mn_ring(f, a, C, C, 188, 2, dim);
-    mn_ticks(f, a, C, C, 206, 214, 60, 2, white, 5, white);
-    static const char *Q[] = { "12", "3", "6", "9" };
-    static const float QA[] = { -PI_F / 2, 0, PI_F / 2, PI_F };
-    for (int i = 0; i < 4; i++) fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, Q[i], f, C + cosf(QA[i]) * 158, C + sinf(QA[i]) * 158, white, a);
-    int h = atoi(hh), m = atoi(mm);
-    float ha = -PI_F / 2 + ((h % 12) + m / 60.0f) * PI_F / 6;
-    float ma = -PI_F / 2 + (m + sec / 60.0f) * PI_F / 30;
-    mn_needle(f, a, C, C, ha, 112, 8, white);
-    mn_needle(f, a, C, C, ma, 160, 6, white);
-    mn_needle(f, a, C, C, -PI_F / 2 + sec * PI_F / 30, 178, 3, red);
-    fig_circle(f, C, C, 12, white, a);
-    fig_circle(f, C, C, 5, red, a);
-    fig_text_c(&FIG_TYPE_LABEL_MEDIUM, "MOTONAV", f, C, 40, gold, a);
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    fig__classic_draw(f, a, h, m, sec, valid);
 }
 
 static void mn_digital(const fig_xf_t *f, float a)
@@ -1086,23 +1091,6 @@ static void mn_sport(const fig_xf_t *f, float a)
     if (fig__clock_known()) fig_text_mid(&FIG_TYPE_FACE_BOLD, hm, f, C, C - 10, white, a);
     else fig_text_mid(&FIG_TYPE_TITLE_MEDIUM, "NO TIME SYNC", f, C, C, fig_hex(0xff6b6b), a);
     fig_text_c(&FIG_TYPE_TITLE_MEDIUM, "SPORT", f, C, C + 92, red, a);
-}
-
-static void mn_speed_dial(const fig_xf_t *f, float a)
-{
-    const float a0 = 225 * PI_F / 180, span = 270 * PI_F / 180;
-    fig_color_t red = fig_hex(0xff3b30), dim = fig_hex(0x2a2a2a), white = fig_hex(0xf8f2fa);
-    mn_bg(f, a, fig_hex(0x050505));
-    mn_arc(f, a, C, C, 210, 14, a0, a0 + span, dim);
-    for (int i = 0; i <= 12; i++) {
-        float t = a0 + span * i / 12;
-        mn_line(f, a, C + cosf(t) * 186, C + sinf(t) * 186, C + cosf(t) * 198, C + sinf(t) * 198, 3, white);
-        char b[8]; snprintf(b, sizeof b, "%d", i * 20);
-        fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, b, f, C + cosf(t) * 158, C + sinf(t) * 158, dim, a);
-    }
-    int v;
-    if (mn_speed(&v)) mn_arc(f, a, C, C, 210, 14, a0, a0 + span * fminf(1, v / 240.0f), red);
-    mn_speed_big(f, a, C - 10);
 }
 
 static void mn_pocket(const fig_xf_t *f, float a, int style)
@@ -1163,22 +1151,6 @@ static void mn_minimal(const fig_xf_t *f, float a)
     fig_rrect(f, C - 40, C + 116, 80, 28, 8, dim, a);
     int v;
     if (mn_speed(&v)) { char b[8]; snprintf(b, sizeof b, "%d", v); fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, b, f, C, C + 130, orange, a); }
-}
-
-static void mn_gradient(const fig_xf_t *f, float a)
-{
-    const float a0 = 225 * PI_F / 180, span = 270 * PI_F / 180;
-    int v;
-    bool have = mn_speed(&v);
-    fig_color_t blue = fig_hex(0x2f80ff), orange = fig_hex(0xff9a3c), red = fig_hex(0xff2d2d), dark = fig_hex(0x080808);
-    mn_bg(f, a, dark);
-    fig_color_t col = have ? (v <= 80 ? blue : v <= 120 ? orange : red) : dark;
-    for (int i = 0; i < 12; i++) {
-        float r0 = 101 + i * 9.25f;
-        mn_arc(f, a, C, C, r0, 9.5f, a0, a0 + span, fig_color_dim(col, 0.35f + i * 0.055f));
-    }
-    if (have) mn_arc(f, a, C, C, 206, 12, a0, a0 + span * fminf(1, v / 240.0f), col);
-    mn_speed_big(f, a, C - 8);
 }
 
 static void mn_placeholder(const fig_xf_t *f, float a, const char *name)
@@ -1263,13 +1235,14 @@ static void mn_robot_draw(const fig_xf_t *f, float a)
 static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
 {
     switch (fi) {
-    case F_MN0: mn_classic(f, a); break;
+    case F_MN0:
+        if (s_mn_thumb) fig__classic_mini(f, a);
+        else mn_classic(f, a);
+        break;
     case F_MN1: mn_digital(f, a); break;
     case F_MN2: mn_sport(f, a); break;
-    case F_MN3: mn_speed_dial(f, a); break;
     case F_MN4: case F_MN5: case F_MN6: mn_pocket(f, a, fi - F_MN4); break;
     case F_MN7: mn_minimal(f, a); break;
-    case F_MN8: mn_gradient(f, a); break;
     case F_MN9: fig__dial_art_draw(FIG_DIAL_ART_DOG, f, a); break;
     case F_MN10: mn_robot_draw(f, a); break;
     case F_MN11: fig__dial_art_draw(FIG_DIAL_ART_HALO, f, a); break;
@@ -1592,7 +1565,7 @@ static void face_chosen(void)
 
 static void set_face(int fi)
 {
-    if (fi == curFace) return;
+    if (fi < 0 || fi >= NFACES || FACES[fi].hidden || fi == curFace) return;
     fig__dial_art_release();
     curFace = fi;
     settings_set("face", FACES[fi].code);
@@ -1852,7 +1825,7 @@ const fig_screen_t FIG_SCREEN_COMPLICATIONS = { .name = "complications", .time =
 void fig__face_set(const char *code)
 {
     init();
-    for (int i = 0; i < NFACES; i++) if (!strcmp(code, FACES[i].code)) { set_face(i); fig__face_leave(); fig_spring_snap(&M.zoom, 1); fig_spring_snap(&M.editK, 0); }
+    for (int i = 0; i < NFACES; i++) if (!FACES[i].hidden && !strcmp(code, FACES[i].code)) { set_face(i); fig__face_leave(); fig_spring_snap(&M.zoom, 1); fig_spring_snap(&M.editK, 0); }
 }
 
 // ===== an app as the watch face (fig_app_t.face_screen; setting "face.app"): the root of the stack becomes its screen,
