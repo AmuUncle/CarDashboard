@@ -955,6 +955,10 @@ void fig_run(void)
     vSemaphoreDelete(up);
     esp_task_wdt_reset();
     recovery_poll();
+#ifndef HOST
+    phase = "boot: bluetooth";
+    { extern void fig_bt_init(void); fig_bt_init(); }   // before pm/audio: the controller takes its internal DMA first
+#endif
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)
     audio_init();
@@ -1035,6 +1039,10 @@ void fig_run(void)
         float dt = t - last;
         if (slept && dt > 1.0f / 30) dt = 1.0f / 30;   // after a sleep with the screen off: one frame's step, not the sleep's
         last = t;
+#ifndef HOST
+        { extern void fig_bt_pump(void); fig_bt_pump(); }   // BLE bytes are parsed here, never on the host task
+        { extern void fig_bt_tick(void); fig_bt_tick(); }   // pairing alert + 60 s auth timeout, also on the loop task
+#endif
         frame(dt, t);
         loops++;
         {   // a reset under way: a block of flash a frame (then a restart); 60 s healthy: the fault streak cleared

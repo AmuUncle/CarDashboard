@@ -9,6 +9,7 @@
 
 #include "fig_os.h"
 #include "fig_clock.h"
+#include "fig_features.h"
 #include "esp_heap_caps.h"
 #include "fig_circular.h"
 #include "fig_list.h"
@@ -143,7 +144,11 @@ static void dt_fill(void)
     case FIG_CLOCK_COMPUTER: snprintf(D->facts, sizeof D->facts, "%s通过 USB 从电脑获取。%s", kept, POWER); break;
     case FIG_CLOCK_HAND: snprintf(D->facts, sizeof D->facts, "%s于 %s 手动设置，可能走时不准。%s", kept, when, POWER); break;
     case FIG_CLOCK_UNKNOWN: snprintf(D->facts, sizeof D->facts, "重启后保留，断电后会清除。"); break;
+#if FIG_FEATURE_MANUAL_TIME
     default: snprintf(D->facts, sizeof D->facts, "本设备没有时钟电池，断电后时间会清除。连接电脑 USB 会自动校时，也可在下方手动设置。");
+#else
+    default: snprintf(D->facts, sizeof D->facts, "本设备没有时钟电池，断电后时间会清除。连接手机后由蓝牙自动校时。");
+#endif
     }
     snprintf(R->sub[ROW_TIME], sizeof R->sub[ROW_TIME], "%s", known ? hm : "未设置");
     snprintf(R->sub[ROW_DATE], sizeof R->sub[ROW_DATE], "%s", known ? D->date : "未设置");
@@ -185,10 +190,15 @@ static void dt_tap(float x, float y)
     if (i < ROW_TIME) return;
     fig_sfx(FIG_SFX_CLICK);
     D->timeDone = D->dateDone = false;
+#if FIG_FEATURE_MANUAL_TIME
     if (i == ROW_TIME) fig_nav_push(&FIG_SCREEN_SET_TIME, FIG_ENTER_PUSH);
     else if (i == ROW_DATE) fig_nav_push(&FIG_SCREEN_SET_DATE, FIG_ENTER_PUSH);
     else if (i == ROW_ZONE) fig_nav_push(&FIG_SCREEN_TZ_REGIONS, FIG_ENTER_PUSH);
     else if (i == ROW_24H) { fig__clock_24h_set(!fig__clock_24h()); dt_fill(); }
+#else
+    // HYC is BLE-timed: no manual picker. The rows stay visible (read-only); 24 h is a display preference, kept.
+    if (i == ROW_24H) { fig__clock_24h_set(!fig__clock_24h()); dt_fill(); }
+#endif
 }
 static bool dt_drag(int p, int axis, float dx, float dy, float v) { return D && fig_list_drag(&D->dt.L, p, axis, dy); }
 const fig_screen_t FIG_SCREEN_DATETIME = { .name = "date & time", .time = true, .enter = dt_enter, .step = dt_step, .draw = dt_draw,

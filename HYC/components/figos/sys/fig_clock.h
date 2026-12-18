@@ -11,7 +11,7 @@
 /// A wall clock before this (2023-11-14) is no time: the clock counting from 1970 after power-on.
 #define FIG_CLOCK_MIN 1700000000
 
-enum { FIG_CLOCK_UNSET, FIG_CLOCK_NET, FIG_CLOCK_COMPUTER, FIG_CLOCK_HAND, FIG_CLOCK_UNKNOWN /* kept, no record */ };
+enum { FIG_CLOCK_UNSET, FIG_CLOCK_NET, FIG_CLOCK_COMPUTER, FIG_CLOCK_HAND, FIG_CLOCK_BLUETOOTH, FIG_CLOCK_UNKNOWN /* kept, no record */ };
 
 /// Boot: the zone, what a restart kept, the console's `time` and `clock`.
 void fig__clock_init(void);
@@ -29,6 +29,8 @@ time_t fig__clock_set_at(void);
 time_t fig__clock_last(void);
 /// Set the clock (UTC seconds) as source: FIG_CLOCK_HAND from Settings, FIG_CLOCK_COMPUTER from `clock`.
 void fig__clock_set(time_t t, int source);
+/// MotoNav BLE #TIME: local time = UTC seconds + a fixed offset; the 70-zone rule table is not used.
+void fig__clock_set_fixed(uint64_t utc, int offset);
 /// Bumps whenever the state above changes (a screen rebuilds its lines).
 uint32_t fig__clock_version(void);
 

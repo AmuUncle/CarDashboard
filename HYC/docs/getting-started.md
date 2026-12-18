@@ -186,40 +186,21 @@ bin/figos-board shot out.png     # what was sent to the panel, as a PNG
 These go through a serial reader (`bin/figos-board serial`, started on demand) that owns the board's USB serial port
 while it runs. Its files are in `~/.figos/board` (`FIGOS_BOARD_DIR` changes it).
 
-## 5. Wi-Fi
+## 5. No Wi-Fi
 
-Wi-Fi is needed for the time from the network, Weather and figOS Link. There are three ways to give the device a
-network. Each uses Improv Wi-Fi or the device's own hotspot, and the network is saved only after the device has
-joined it. The device keeps up to four networks.
-
-1. **From the command line, over USB:**
-
-   ```bash
-   bin/figos-board wifi
-   ```
-
-   It asks for the network's name (offering the computer's current network when it can read it) and its password,
-   which is typed in the terminal and not shown. The device says whether it joined.
-2. **From the web flasher**, after an install or with "Connect for Wi-Fi" on a board that already runs figOS (Improv
-   Wi-Fi over the same cable). Not yet tested against a board.
-3. **From a phone, without a computer:** on the device, Settings › Wi-Fi › Use your phone. The device starts a WPA2
-   hotspot named `figOS-XXXX` with a new password each time, and shows two QR codes in turn:
-   1. Scan code 1 with the phone's camera and join. The phone warns that the network has no internet; that's expected.
-   2. When the device shows "2 of 2", scan code 2, or open `192.168.4.1` in the browser. If the phone opens a sign-in
-      page by itself first, use that.
-   3. Pick your network and type its password. The device joins it, says "Connected", and stops the hotspot.
-
-   Tried with an iPhone (iOS 18). The phone's sign-in page sometimes opens on its own, after 10 to 80 seconds, and
-   sometimes not at all; that is the phone's choice, which is why code 2 exists.
+This HYC build has no Wi-Fi driver, lwIP/NETIF stack, HTTP server/client or figOS Link (PLAN-012). The device does
+not join a network, start a hotspot, or serve `192.168.4.1`. Its only wireless link is BLE (PLAN-013).
 
 ## 6. The time
 
 Neither board has a real-time clock, so the device does not know the time after it powers on. Until it does, the
-watch face and the clock say "Time not set". It gets the time in three ways:
+watch face and the clock say "Time not set". This build gets the time in two ways:
 
-- **Wi-Fi:** from SNTP (`pool.ntp.org`, `time.apple.com`) once the device is on a network.
-- **USB:** the serial reader (`bin/figos-board serial`, which the other `figos-board` commands start) sends the
-  computer's time and time zone when it connects and at each boot of the board.
-- **By hand:** Settings › Date & time, on the device.
+- **BLE:** the MotoNav app scans `HYC-XXXX`, connects, and the device shows a 6-digit pairing code. After pairing,
+  the phone sends `#TIME,<UTC秒>,<offset秒>`. The device sets local time to UTC seconds plus that fixed offset and
+  stores UTC0; the manual date/time pickers are compiled out (`CONFIG_FIG_MANUAL_TIME=n`).
+- **USB:** the serial reader (`bin/figos-board serial`, which the other `figos-board` commands start) or the console
+  `clock` command can still set the computer's time and time zone.
 
-The time zone is UTC until one is chosen in Settings › Date & time.
+`time` reports the source as `bluetooth` after a BLE sync, and `ble` shows the link state. The 70-zone table is kept
+for USB/local use but is not applied to BLE time.

@@ -17,19 +17,18 @@ if(FIGOS_BOARD STREQUAL "crowpanel-1.28")
 elseif(NOT FIGOS_BOARD STREQUAL "waveshare-amoled-1.75c")
   message(FATAL_ERROR "FIGOS_BOARD ${FIGOS_BOARD}: no such board (waveshare-amoled-1.75c, crowpanel-1.28)")
 endif()
-# PLAN-012: the device is fully offline. Kconfig alone cannot do this: ESP-IDF compiles every registered
-# component, and ESP_WIFI_ENABLED is a hidden symbol (default y if SOC_WIFI_SUPPORTED) that sdkconfig.defaults
-# cannot turn off. Excluding the Wi-Fi / NETIF / lwIP / HTTP / provisioning components here is what actually
-# keeps their code out of the build. figos's own REQUIRES no longer reference any of them.
+# PLAN-012/013: no WiFi or TCP-IP functionality. IDF's bt component has a hard REQUIRES on esp_wifi,
+# so IDF pulls esp_wifi/esp_phy/esp_netif/esp_netif_stack/lwip into the build graph regardless of
+# EXCLUDE_COMPONENTS. They stay CONFIG_ONLY stubs (CONFIG_ESP_WIFI_ENABLED=n, CONFIG_LWIP_ENABLE=n):
+# no WiFi driver and no TCP/IP stack is compiled. All HTTP/provisioning/network apps stay excluded.
+# figos's own REQUIRES no longer reference any of them.
 set(EXCLUDE_COMPONENTS
-    esp_wifi esp_phy wpa_supplicant esp_coex
-    esp_netif esp_netif_stack
-    lwip
+    wpa_supplicant esp_coex
     esp_http_client esp_http_server esp_https_server esp_https_ota
     esp-tls tcp_transport http_parser
     protocomm wifi_provisioning esp_local_ctrl
     mqtt openthread ieee802154 esp_hal_ieee802154
-    bt esp_hid esp_eth)
+    esp_hid esp_eth)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(FIGOS_BOARD ${FIGOS_BOARD})
 if(FIGOS_BOARD STREQUAL "crowpanel-1.28")
@@ -56,3 +55,10 @@ if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/.git/logs/HEAD)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/.git/logs/HEAD)
 endif()
 project(HYC)
+
+# PLAN-013: esp_common probes every optional error-code header with __has_include(). bt keeps
+# esp_wifi/include in the graph, so esp_mesh.h is found and unconditionally includes lwip/ip_addr.h,
+# which this build does not provide. Mesh error strings are unused; suppress that header for
+# esp_common only so esp_err_to_name.c compiles without restoring lwIP.
+idf_component_get_property(fig_esp_common_lib esp_common COMPONENT_LIB)
+target_compile_definitions(${fig_esp_common_lib} PRIVATE __ESP_MESH_H__=1)

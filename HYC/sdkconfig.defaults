@@ -20,11 +20,73 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 
-# PLAN-012: fully offline. lwIP is disabled at the Kconfig level, and every WiFi / NETIF / HTTP / provisioning
-# component is excluded from the build via EXCLUDE_COMPONENTS in CMakeLists.txt (ESP_WIFI_ENABLED is an IDF hidden
-# symbol that sdkconfig.defaults cannot turn off; exclusion is what actually removes it). esp_http_client, esp-tls
-# and mbedTLS are removed from figos's REQUIRES.
+# PLAN-012/013: no WiFi or TCP-IP functionality. bt requires esp_wifi, so IDF keeps the WiFi/NETIF/lwIP
+# components in the build graph as CONFIG_ONLY stubs. These two symbols are what keep the driver and the
+# stack out: no WiFi binary lib, no lwIP sources. HTTP/provisioning components are excluded in CMakeLists.txt.
 CONFIG_LWIP_ENABLE=n
+CONFIG_ESP_WIFI_ENABLED=n
+
+# PLAN-013: no manual time setting — the clock comes from the phone over BLE. Set y to restore the pickers
+# (the picker code stays in sys/datetime_ui.c behind #if FIG_FEATURE_MANUAL_TIME).
+CONFIG_FIG_MANUAL_TIME=n
+
+# PLAN-013: NimBLE, aligned with MotoNav-1.75C-IDF/sdkconfig.defaults. Keep the device offline apart from BLE:
+# Bluedroid stays off; WiFi/lwIP only exist as config-only stubs required by bt.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+# CONFIG_BT_BLUEDROID_ENABLED is not set
+# CONFIG_BT_CONTROLLER_ONLY is not set
+CONFIG_BT_CONTROLLER_ENABLED=y
+# CONFIG_BT_CONTROLLER_DISABLED is not set
+
+# Host buffers in PSRAM; controller still takes its one-shot internal DMA at nimble_port_init().
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL is not set
+# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_DEFAULT is not set
+CONFIG_BT_NIMBLE_PINNED_TO_CORE_0=y
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=4096
+CONFIG_BT_NIMBLE_LEGACY_VHCI_ENABLE=y
+
+# MotoNav keeps both roles (Central is only for its out-of-scope AMS client); HYC uses Peripheral here.
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+CONFIG_BT_NIMBLE_GATT_SERVER=y
+
+# Display-only Passkey, no legacy pairing, bonding across reboots (max 3, as MotoNav).
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+# CONFIG_BT_NIMBLE_SM_LEGACY is not set
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_LL_CFG_FEAT_LE_ENCRYPTION=y
+CONFIG_BT_NIMBLE_SM_LVL=0
+CONFIG_BT_NIMBLE_SM_SC_ONLY=0
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_MAX_BONDS=3
+CONFIG_BT_NIMBLE_SMP_HARDENED_REPAIRING=y
+
+CONFIG_BT_NIMBLE_RPA_TIMEOUT=900
+CONFIG_BT_NIMBLE_WHITELIST_SIZE=12
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=y
+CONFIG_BT_NIMBLE_MAX_CONN_REATTEMPT=3
+CONFIG_BT_NIMBLE_HS_PVCY=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_MAX_CCCDS=8
+CONFIG_BT_NIMBLE_USE_ESP_TIMER=y
+CONFIG_BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT=y
+
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
+CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES=64
+CONFIG_BT_NIMBLE_GATT_MAX_PROCS=4
+CONFIG_BT_NIMBLE_GAP_SERVICE=y
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="HYC"
+CONFIG_BT_NIMBLE_GAP_DEVICE_NAME_MAX_LEN=31
+
+# S3 controller: VHCI and MotoNav's +9 dBm default. nimble_port_init() starts the controller.
+CONFIG_BT_CTRL_BLE_MAX_ACT=6
+CONFIG_BT_CTRL_HCI_MODE_VHCI=y
+CONFIG_BT_CTRL_DFT_TX_POWER_LEVEL_P9=y
 
 # a stuck task resets the board and prints where it was (it can't be reset over USB once it's stuck)
 CONFIG_ESP_TASK_WDT_EN=y

@@ -1,0 +1,12 @@
+menu "figOS features (HYC)"
+
+config FIG_MANUAL_TIME
+    bool "Manual time setting"
+    default n
+    help
+        Show the time/date/timezone pickers in Settings > Date & time, letting the user set the clock by hand.
+        HYC disables this: time comes from the phone over BLE (PLAN-013). The picker code is kept but compiled
+        out with #if FIG_FEATURE_MANUAL_TIME (fig_features.h); the Date & time screen stays read-only.
+        USB (clock EPOCH) and the BLE #TIME channel still set the clock regardless of this option.
+
+endmenu

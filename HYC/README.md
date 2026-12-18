@@ -94,13 +94,14 @@ bin/figos sim tiles tour      # or a scripted run, headless: shots, a contact sh
 Add `--profile crowpanel-1.28` to run it at the CrowPanel's 240 × 240. On Windows, run the same commands as
 `bin\figos …`. Linux builds, but it is mostly untested.
 
-## Offline by design
+## BLE-only, no Wi-Fi
 
-This HYC firmware is fully offline: the Wi-Fi driver, lwIP/NETIF stack, HTTP/HTTPS client, provisioning and figOS Link
-have all been removed (PLAN-012). The device talks only over the USB serial cable. Time comes from the computer on USB
-or from Settings; Weather is an offline placeholder waiting for future Bluetooth data. The Controller, Notes and Link
-apps are gone. The general figOS project this is ported from still supports Wi-Fi and Link — see its upstream docs — but
-this build does not.
+This HYC firmware has no Wi-Fi driver, lwIP/NETIF stack, HTTP/HTTPS client, provisioning or figOS Link (PLAN-012).
+Its only wireless link is BLE (PLAN-013): the MotoNav app scans `HYC-XXXX`, pairs with the 6-digit code shown on the
+screen, and sends `#TIME` to set the clock. Manual date/time pickers are compiled out (`CONFIG_FIG_MANUAL_TIME=n`);
+the USB serial console and its `clock` command still work. Weather is an offline placeholder. The Controller, Notes
+and Link apps are gone. The general figOS project this is ported from still supports Wi-Fi and Link — see its upstream
+docs — but this build does not.
 
 ## Two boards
 
@@ -132,7 +133,7 @@ recordings from the simulator.</sub>
 ## Documentation
 
 - [Getting started](docs/getting-started.md): prerequisites on macOS, Linux and Windows, the simulator, flashing each
-  board, the time (this HYC build is offline; no Wi-Fi).
+  board, the time (BLE phone sync or USB; no Wi-Fi).
 - [Tutorial](docs/tutorial.md): a first C app, checked, run in the simulator and on the CrowPanel; then a WebAssembly
   app installed without reflashing.
 - [Writing apps](docs/apps.md): where the API is, the rules `figos check` enforces, the LED API.
@@ -147,7 +148,7 @@ recordings from the simulator.</sub>
 
 ```
 components/figos/   the OS: core/ (board, drawing, text, theme, audio, settings, console), ui/ (the toolkit),
-                    sys/ (the system UI), include/ (the app API: figos.h) — offline; no Wi-Fi/network/Link
+                    sys/ (the system UI), include/ (the app API: figos.h) — BLE-only; no Wi-Fi/network/Link
 apps/               the local apps: timer, pomodoro, tiles (2048), level, tiltmaze, weather (offline shell),
                     playground (Sample UI), lamp (CrowPanel only), orbit
 main/               boots figOS with the reference apps

@@ -1,5 +1,6 @@
 # figOS: the device OS. core/ services, ui/ toolkit, sys/ system UI and the app API (sys/figos.h).
 include(${CMAKE_CURRENT_LIST_DIR}/assets/fonts/fonts.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/bt/CMakeLists.txt)
 
 # The board's own code (design/os/multi-size.md section 3.1): one file implementing core/board.h per board.
 idf_build_get_property(figos_board FIGOS_BOARD)
@@ -15,9 +16,10 @@ idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/shapes.c" "co
                             "core/secret.c" "sys/perm.c" "sys/recovery.c" "sys/recovery_ui.c" "sys/store_api.c" "sys/fig_err.c" "core/part.c" "core/recstore.c" "core/store.c" "core/logring.c" "core/cdinfo.c"
                             "third_party/monocypher/monocypher.c"
                             "sys/wasm_apps.c"
-                       INCLUDE_DIRS "include"
+                            ${FIG_BT_SRCS}
+                       INCLUDE_DIRS "include" ${FIG_BT_INCLUDE_DIRS}
                        PRIV_INCLUDE_DIRS "core" "ui" "sys" "third_party/monocypher" "."
-                       REQUIRES esp_lcd esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag nvs_flash esp_timer
+                       REQUIRES esp_lcd esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag nvs_flash esp_timer bt
                                 espressif__esp_lcd_co5300 espressif__esp_codec_dev waveshare__esp32_s3_touch_amoled_1_75c espressif__esp_lcd_gc9a01 espressif__led_strip esp_driver_spi esp_driver_pcnt esp_driver_rmt esp_driver_ledc esp_mm esp_hw_support esp_pm esp_partition spi_flash espcoredump esp_app_format wamr
                        EMBED_FILES ${FIGOS_FONT_FILES} "assets/test/dictation.pcm")
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-unused-function -Wno-unused-variable)

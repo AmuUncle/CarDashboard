@@ -168,6 +168,20 @@ static void tz_apply(const char *posix)
     ver++;
 }
 
+void fig__clock_set_fixed(uint64_t utc, int offset)
+{
+    // MotoNav's #TIME carries UTC seconds and the phone's fixed offset. It does not use the 70-zone
+    // rule table: store the already-shifted wall time and render it under UTC0.
+    fig__clock_set((time_t)((int64_t)utc + offset), FIG_CLOCK_BLUETOOTH);
+    zoneIdx = 0;
+    if (zoneOther) zoneOther[0] = 0;
+    // Persist UTC0 too: the wall time already carries the phone's offset. Without this, a restart
+    // would load the old zone and apply that offset a second time.
+    settings_set("tz.id", "UTC");
+    settings_set("tz", "UTC0");
+    tz_apply("UTC0");
+}
+
 static int zone_by_id(const char *id) { for (int i = 0; id && i < NZONES; i++) if (!strcmp(ZONES[i].id, id)) return i; return -1; }
 static int zone_by_rule(const char *posix) { for (int i = 1; posix && i < NZONES; i++) if (!strcmp(ZONES[i].posix, posix)) return i; return -1; }
 
@@ -292,7 +306,7 @@ static void cmd_clock(const char *a, const char *b)
     printf("@OK clock set\n");
 }
 
-static const char *const SRC_NAME[] = { "not set", "network", "computer", "hand", "kept" };
+static const char *const SRC_NAME[] = { "not set", "network", "computer", "hand", "bluetooth", "kept" };
 static void cmd_time(const char *a, const char *b)
 {
     char w[16] = "", rest[64] = "";
