@@ -1,6 +1,6 @@
 # The system: quick settings pulled down from the face (sheet 24), volume (26), brightness (27), battery (28), the app
-# list pulled up (40), the stopwatch app, Settings (25), Wi-Fi (29), About (30); TimeText scrolling away with Settings
-# and back at its top.
+# list pulled up (40), the stopwatch app, Settings (25), Volume (29), About (30); TimeText scrolling away with Settings
+# and back at its top. Wi-Fi / Connected-devices rows were removed in PLAN-012 (offline).
 wait 1.0
 drag 233 60 233 360 0.3
 frames 1
@@ -49,7 +49,7 @@ wait 1.0
 shot 25-settings
 tap 233 210
 wait 1.0
-shot 29-wifi
+shot 29-volume
 drag 100 233 380 233 0.25
 wait 0.6
 drag 233 420 233 40 0.3

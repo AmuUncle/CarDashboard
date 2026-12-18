@@ -1,6 +1,6 @@
 // Quick settings (the prototype's SCREENS.qs, sheet 24): a sheet pulled down from the face (or from the top edge of any
-// screen), its own TimeText, the battery, tiles (toggles fill in primary and round to CornerMedium; pressed, CornerSmall),
-// the network under them. Pull it up (or the bottom button) to put it away.
+// screen), its own TimeText, the battery, tiles (toggles fill in primary and round to CornerMedium; pressed, CornerSmall).
+// Pull it up (or the bottom button) to put it away. The Wi-Fi tile was removed in PLAN-012 (fully offline).
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +9,6 @@
 #include "fig_os.h"
 #include "fig_hw.h"
 #include "curved_text.h"
-#include "net.h"
 #include "figos.h"
 #include "fig_device.h"
 #include "widgets.h"
@@ -18,7 +17,6 @@
 
 typedef struct { int icon, iconOff; const char *name; } tile_t;
 static const tile_t TILES[] = {
-    { FIG_ICON_WIFI, FIG_ICON_WIFI_OFF, "Wi-Fi" },
     { FIG_ICON_VOLUME, FIG_ICON_VOLUME, "Volume" },
     { FIG_ICON_LIGHT_MODE, FIG_ICON_LIGHT_MODE, "Brightness" },
     { FIG_ICON_VOLUME_OFF, FIG_ICON_VOLUME_OFF, "Mute" },
@@ -42,9 +40,8 @@ extern void fig__lock_now(void);
 static bool tile_on(int i)
 {
     switch (i) {
-    case 0: return net_up();
-    case 1: return false;                               // (Lights, as Volume: its level behind the icon)
-    case 3: return !quiet() && fig_volume() == 0;
+    case 0: return false;                               // (Lights, as Volume: its level behind the icon)
+    case 2: return !quiet() && fig_volume() == 0;
     default: return false;
     }
 }
@@ -85,20 +82,15 @@ static void qs_draw(const fig_xf_t *f, float a)
         tile_box(i, &x, &y);
         bool on = tile_on(i);
         fig_rrect(f, x, y, 116, 88, tileR[i].value, on ? th->primary : th->surfaceContainer, a);
-        if (i == 1 && quiet()) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig__leds_strength() / 3.0f, th->surfaceContainerHigh);
-        else if (i == 1) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig_volume() / 10.0f, th->surfaceContainerHigh);       // the level behind its icon
-        if (i == 2) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig_brightness() / 8.0f, th->surfaceContainerHigh);
+        if (i == 0 && quiet()) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig__leds_strength() / 3.0f, th->surfaceContainerHigh);
+        else if (i == 0) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig_volume() / 10.0f, th->surfaceContainerHigh);       // the level behind its icon
+        if (i == 1) fig_pill_level(f, a, x, y, 116, 88, tileR[i].value, fig_brightness() / 8.0f, th->surfaceContainerHigh);
         if (tilePressed == i) fig_rrect(f, x, y, 116, 88, tileR[i].value, on ? th->onPrimary : th->onSurface, a * FIG_STATE_PRESSED);
-        int ic = on || i != 0 ? TILES[i].icon : TILES[i].iconOff;
-        if (quiet() && i == 1) ic = FIG_ICON_LIGHTBULB;
-        if (quiet() && i == 3) ic = FIG_ICON_LOCK;
+        int ic = TILES[i].icon;
+        if (quiet() && i == 0) ic = FIG_ICON_LIGHTBULB;
+        if (quiet() && i == 2) ic = FIG_ICON_LOCK;
         fig_icon(f, ic, x + 58, y + 44, 44, on ? th->onPrimary : th->onSurface, a);
     }
-    char ssid[40] = "", line[80];
-    settings_get("ssid", ssid, sizeof ssid);
-    if (!net_up()) snprintf(line, sizeof line, "Wi-Fi 未连接");
-    else snprintf(line, sizeof line, "%s · 已连接", ssid[0] ? ssid : "Wi-Fi");
-    fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, line, 300, 2, FIG_TEXT_CENTER), f, 83, 338, th->onSurfaceVariant, a);
     // the grabber
     fig_rrect(f, 213, 438, 40, 6, 3, th->outlineVariant, a);
 }
@@ -119,28 +111,27 @@ static void qs_press(float x, float y, bool down)
     batPressed = down && fig_has(FIG_HW_BATTERY) && x >= 163 && x < 303 && y >= 58 && y < 106;
 }
 
-extern const fig_screen_t FIG_SCREEN_BATTERY, FIG_SCREEN_VOLUME, FIG_SCREEN_BRIGHTNESS, FIG_SCREEN_ABOUT, FIG_SCREEN_WIFI;
+extern const fig_screen_t FIG_SCREEN_BATTERY, FIG_SCREEN_VOLUME, FIG_SCREEN_BRIGHTNESS, FIG_SCREEN_ABOUT;
 
 static void qs_tap(float x, float y)
 {
     if (fig_has(FIG_HW_BATTERY) && x >= 163 && x < 303 && y >= 58 && y < 106) { fig_sfx(FIG_SFX_CLICK); fig_nav_push(&FIG_SCREEN_BATTERY, FIG_ENTER_PUSH); return; }
     int i = tile_at(x, y);
     if (i < 0) return;
-    if (quiet() && i == 1) { fig__leds_strength_set((fig__leds_strength() + 1) % 4); fig_leds_flash(NULL, 0); return; }
-    if (quiet() && i == 3) { fig__lock_now(); return; }
-    if (i != 3) fig_sfx(FIG_SFX_CLICK);
+    if (quiet() && i == 0) { fig__leds_strength_set((fig__leds_strength() + 1) % 4); fig_leds_flash(NULL, 0); return; }
+    if (quiet() && i == 2) { fig__lock_now(); return; }
+    if (i != 2) fig_sfx(FIG_SFX_CLICK);
     switch (i) {
-    case 0: fig_nav_push(&FIG_SCREEN_WIFI, FIG_ENTER_PUSH); break;
-    case 1: case 2: {                                    // the page grows out of its tile and folds back into it
+    case 0: case 1: {                                    // the page grows out of its tile and folds back into it
         float tx, ty;
         tile_box(i, &tx, &ty);
         fig_nav_open_from(tx + 58, ty + 44, 44);
-        fig_nav_push(i == 1 ? &FIG_SCREEN_VOLUME : &FIG_SCREEN_BRIGHTNESS, FIG_ENTER_PUSH);
+        fig_nav_push(i == 0 ? &FIG_SCREEN_VOLUME : &FIG_SCREEN_BRIGHTNESS, FIG_ENTER_PUSH);
         break;
     }
-    case 3: fig_mute_toggle(); if (fig_volume()) fig_sfx(FIG_SFX_CLICK); break;
-    case 4: fig_nav_push(&FIG_SCREEN_SETTINGS, FIG_ENTER_PUSH); break;
-    case 5: fig_nav_push(&FIG_SCREEN_ABOUT, FIG_ENTER_PUSH); break;
+    case 2: fig_mute_toggle(); if (fig_volume()) fig_sfx(FIG_SFX_CLICK); break;
+    case 3: fig_nav_push(&FIG_SCREEN_SETTINGS, FIG_ENTER_PUSH); break;
+    case 4: fig_nav_push(&FIG_SCREEN_ABOUT, FIG_ENTER_PUSH); break;
     }
 }
 

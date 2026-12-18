@@ -755,15 +755,9 @@ static bool tb_claim(float x, float y) { return TB.talking; }
 static const fig_screen_t TALK_S = { .name = "playground: talk bar", .app = &PLAYGROUND_APP, .step = tb_step, .draw = tb_still, .draw_moving = tb_moving,
                                      .moving_box = tb_box, .press = tb_press, .tap = tb_tap, .drag = tb_drag, .swipe_claim = tb_claim };
 
-// ===== Layers: Link's status (fig_link_status.h), this app's own, as a whole screen with its fix as the EdgeButton =====
-static fig_link_status_t lst;
-static void ls_draw(const fig_xf_t *f, float a) { fig_link_status(&PLAYGROUND_APP, 0, &lst); fig_link_status_draw(f, a, &lst, 120); }
-static const char *ls_edge(int *icon, bool *tonal) { fig_link_status(&PLAYGROUND_APP, 0, &lst); *icon = -1; return lst.action; }
-static void ls_edge_tap(void) { fig_link_status_act(&PLAYGROUND_APP, &lst, NULL, NULL); }
-static void ls_moving(const fig_xf_t *f, float a) { fig_link_status_moving(f, a, &lst, 120); }   // (connecting: the loading indicator)
-static bool ls_box(int b[4]) { return fig_link_status_box(&lst, 120, b); }
-static const fig_screen_t LINK_S = { .name = "playground: link status", .app = &PLAYGROUND_APP, .draw = ls_draw, .draw_moving = ls_moving,
-                                     .moving_box = ls_box, .edge_action = ls_edge, .edge_tap = ls_edge_tap };
+// ===== Layers: the connection status demo, offline (Link was removed in PLAN-012) =====
+static void ls_draw(const fig_xf_t *f, float a) { fig_text_mid(&FIG_TYPE_TITLE_MEDIUM, "离线", f, C, C, fig_theme()->onSurface, a); }
+static const fig_screen_t LINK_S = { .name = "playground: link status", .app = &PLAYGROUND_APP, .draw = ls_draw };
 
 // ===== Basics: curved text (fig_curved_text.h), along the top and the bottom =====
 static void ct_draw(const fig_xf_t *f, float a)

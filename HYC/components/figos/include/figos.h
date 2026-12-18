@@ -36,10 +36,7 @@
 #include "fig_store.h"
 #include "fig_settings.h"
 #include "fig_imu.h"
-#include "fig_http.h"
 #include "fig_place.h"
-#include "fig_link.h"
-#include "fig_link_status.h"
 #include "fig_console.h"
 #include "fig_hw.h"
 

@@ -34,10 +34,10 @@ endif()
 
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "wamr/core/iwasm/include"
-                       PRIV_INCLUDE_DIRS "wamr/core" "wamr/core/iwasm/common" "wamr/core/iwasm/interpreter" "wamr/core/iwasm/aot"
+                       PRIV_INCLUDE_DIRS "compat" "wamr/core" "wamr/core/iwasm/common" "wamr/core/iwasm/interpreter" "wamr/core/iwasm/aot"
                                          "wamr/core/shared/utils" "wamr/core/shared/mem-alloc" "wamr/core/shared/platform/esp-idf"
                                          "wamr/core/shared/platform/include" "wamr/core/shared/platform/common/libc-util"
-                       REQUIRES pthread lwip esp_timer esp_mm esp_hw_support)
+                       REQUIRES pthread esp_timer esp_mm esp_hw_support)
 
 # The options (the same in wamr.mk for the simulator): the interpreter with bounds checks in software (the ESP32-S3 has
 # no MMU guard pages to trap on), instruction metering (a callback's budget), bulk memory (what clang emits for

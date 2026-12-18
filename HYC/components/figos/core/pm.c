@@ -1,4 +1,4 @@
-// The power service (pm.h). The board's half: esp_pm, Wi-Fi's power save, the frame loop's wait, the power log.
+// The power service (pm.h). The board's half: esp_pm, the frame loop's wait, the power log.
 #include "fig_os.h"
 #include "pm.h"
 
@@ -17,7 +17,6 @@
 #include "esp_private/esp_clk.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -31,9 +30,8 @@ static bool fakeBattery;                     // the console's `power battery`: U
 static SemaphoreHandle_t mu;                 // apply() from the frame loop, the sound tasks and the console
 static bool screenOn = true, held;
 static uint32_t busy;
-static int psNow = -1, psLow = WIFI_PS_MIN_MODEM;
 
-// ----- the locks and the radio -----
+// ----- the locks -----
 
 static void apply(void)
 {
@@ -45,9 +43,6 @@ static void apply(void)
         else { esp_pm_lock_release(awakeLock); esp_pm_lock_release(cpuLock); }
         held = want;
     }
-    int ps = want ? WIFI_PS_NONE : psLow;
-    // (Wi-Fi not set up, or not started yet: tried again at the next change)
-    if (ps != psNow && esp_wifi_set_ps((wifi_ps_type_t)ps) == ESP_OK) psNow = ps;
     xSemaphoreGive(mu);
 }
 
@@ -176,8 +171,6 @@ void pm_log(char what, float panel_ms, float frame_ms)
 
 int64_t pm_log_due(void) { return logNextUs; }
 
-static const char *ps_name(int ps) { return ps == WIFI_PS_NONE ? "none" : ps == WIFI_PS_MIN_MODEM ? "min modem" : ps == WIFI_PS_MAX_MODEM ? "max modem" : "?"; }
-
 // power: the state now · power log [clear]: the lines · power locks: esp_pm's locks and the time in each mode ·
 // power hold on|off: held awake (as if busy) from the console
 static void cmd_power(const char *a, const char *b)
@@ -206,20 +199,15 @@ static void cmd_power(const char *a, const char *b)
     int64_t s = sleptUs, t = esp_timer_get_time();
     bool usb = false, chg = false;
     int pct = board_battery(&usb, &chg);
-    printf("@OK power: pm %s, screen %s, busy 0x%x, locks %s, CPU %d MHz, Wi-Fi power save %s; light sleep %.1f s of %.1f s since boot (%.1f %%, %u sleeps); battery %d mV %d %%%s%s\n",
+    printf("@OK power: pm %s, screen %s, busy 0x%x, locks %s, CPU %d MHz; light sleep %.1f s of %.1f s since boot (%.1f %%, %u sleeps); battery %d mV %d %%%s%s\n",
            enabled ? "on" : "off", screenOn ? "on" : "off", (unsigned)busy, held ? "held" : "released", esp_clk_cpu_freq() / 1000000,
-           ps_name(psNow), s / 1e6, t / 1e6, t ? s * 100.0 / t : 0, (unsigned)sleeps, board_battery_mv(), pct, usb ? ", USB power" : "", chg ? ", charging" : "");
+           s / 1e6, t / 1e6, t ? s * 100.0 / t : 0, (unsigned)sleeps, board_battery_mv(), pct, usb ? ", USB power" : "", chg ? ", charging" : "");
 }
 
 void pm_init(void)
 {
     char v[8] = "";
     if (settings_get("pm", v, sizeof v) && !strcmp(v, "off")) enabled = false;
-    if (settings_get("pm.ps", v, sizeof v) && !strcmp(v, "max")) psLow = WIFI_PS_MAX_MODEM;
-    // "none": the radio stays awake with the screen off (the CPU still slows and sleeps between frames' work). Some
-    // access points (a Quantum Fiber mesh node, 2026-11-15) don't hold a sleeping device's frames: in modem sleep it
-    // heard nothing, every connection died while the screen was off, and each wake started with seconds of reconnecting
-    if (settings_get("pm.ps", v, sizeof v) && !strcmp(v, "none")) psLow = WIFI_PS_NONE;
     mu = xSemaphoreCreateMutex();
     if (logMagic != LOG_MAGIC || logN > LOG_N || logHead >= LOG_N) { logMagic = LOG_MAGIC; logN = 0; logHead = 0; logBoot = 0; }
     else logBoot++;
@@ -245,7 +233,7 @@ void pm_init(void)
     }
     usb_check();
     apply();
-    ESP_LOGI(TAG, "power management %s: CPU %s, Wi-Fi power save %s with the screen off", enabled ? "on" : "off (setting pm)",
-             enabled ? "80-240 MHz, light sleep when idle" : "240 MHz", enabled ? ps_name(psLow) : "none");
+    ESP_LOGI(TAG, "power management %s: CPU %s", enabled ? "on" : "off (setting pm)",
+             enabled ? "80-240 MHz, light sleep when idle" : "240 MHz");
     pm_log('b', (float)bootReason / 10, 0);
 }

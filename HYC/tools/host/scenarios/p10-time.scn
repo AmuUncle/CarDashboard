@@ -102,11 +102,11 @@ expect screen set time
 shot 23-time-24h
 swipe back
 wait 1.0
-# Wi-Fi's time replaces the one set by hand; after a restart the card says it was kept
+# The time synced by the host (USB) replaces the one set by hand; after a restart the card says it was kept
 console time sync
 drag 233 120 233 420 0.2
 wait 1.2
-shot 24-datetime-wifi
+shot 24-datetime-synced
 console time kept
 wait 0.6
 shot 25-datetime-kept

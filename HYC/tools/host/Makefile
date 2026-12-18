@@ -43,24 +43,14 @@ endif
 B := $(abspath $(B))
 
 # what's compiled: the OS's drawing, toolkit and system UI; the apps; main (or, for one app, a main of its own).
-# (board, audio, net, settings and console are played by src/board_host.c)
+# (board, audio, settings and console are played by src/board_host.c)
+# PLAN-012: fully offline — no WiFi, Link, HTTPS or cJSON sources.
 OS_SRCS = core/gfx.c core/imu.c core/place.c core/shapes.c core/shapes_ref.c core/text.c core/text_fonts.c core/theme.c \
-          ui/spring.c ui/curved_text.c ui/scaling_list.c ui/icons.c ui/list.c ui/widgets.c ui/pill.c ui/circ.c ui/carousel.c ui/dot_dial.c ui/wheels.c ui/mode_dial.c ui/thermo.c ui/ring.c ui/slices.c ui/pad.c ui/dialog.c ui/sheet.c ui/talkbar.c ui/text_edit.c ui/textview.c ui/link_status.c ui/loading.c \
+          ui/spring.c ui/curved_text.c ui/scaling_list.c ui/icons.c ui/list.c ui/widgets.c ui/pill.c ui/circ.c ui/carousel.c ui/dot_dial.c ui/wheels.c ui/mode_dial.c ui/thermo.c ui/ring.c ui/slices.c ui/pad.c ui/dialog.c ui/sheet.c ui/talkbar.c ui/text_edit.c ui/textview.c ui/loading.c \
           sys/nav.c sys/rotary.c sys/leds.c sys/os.c sys/home.c sys/qs.c sys/settings_app.c sys/clock.c sys/datetime_ui.c sys/notify.c sys/power.c sys/launcher.c sys/tour.c sys/face.c ui/menu.c ui/top_bar.c ui/app_icon.c sys/settings_icon.c sys/perm.c \
-          sys/recovery.c sys/recovery_ui.c sys/store_api.c sys/fig_err.c core/part.c core/recstore.c core/store.c core/logring.c core/hwinfo.c core/cdinfo.c \
-          sys/link_ui.c link/link.c link/lk_proto.c link/noise.c link/lk_crypto.c link/lk_store.c link/lk_queue.c link/lk_flash.c third_party/monocypher/monocypher.c
-OS_SRCS += core/net_saved.c core/portal_http.c sys/wifi_ui.c third_party/qrcodegen/qrcodegen.c
-# figOS Link's network: played by the scenario (link_fake.c, LINK=fake) or real sockets and DNS-SD (link_net.c,
-# LINK=real: figos sim --link)
-LINK ?= fake
-ifeq ($(LINK),real)
-OS_SRCS += link/link_net.c
-else
-OS_SRCS += link/link_fake.c
-endif
-HOST_SRCS = src/host.c src/host_ext.c src/rtos.c src/board_host.c src/png.c src/probe.c src/sim.c src/textview_test.c src/sys_test.c src/link_test.c \
+          sys/recovery.c sys/recovery_ui.c sys/store_api.c sys/fig_err.c core/part.c core/recstore.c core/store.c core/logring.c core/hwinfo.c core/cdinfo.c
+HOST_SRCS = src/host.c src/host_ext.c src/rtos.c src/board_host.c src/png.c src/probe.c src/sim.c src/textview_test.c src/sys_test.c \
             src/sem.c src/colour.c src/thread_clock.c src/leds_view.c
-HOST_SRCS += src/net_host.c
 
 # One app on its own (bin/figos sim): APP_DIR alone, its sources with src/probe.h forced in (the budgets' counters),
 # and a main that registers APP_SYM alone, in place of ROOT's main.c. Without APP_DIR: the whole firmware (main.c).
@@ -100,16 +90,13 @@ SDL_CFLAGS += -DSDL_MAIN_HANDLED
 SDL_LIBS := $(filter-out -mwindows -lSDL2main,$(shell sdl2-config --static-libs 2>/dev/null))
 endif
 WIN_CFLAGS = -D_POSIX_THREAD_SAFE_FUNCTIONS -include $(CURDIR)/src/win_compat.h
-WIN_LIBS = -lws2_32
-ifneq ($(NET),real)
-WIN_LIBS += -static
-endif
+WIN_LIBS = -lws2_32 -static
 endif
 
 CC = clang
 # what an app sees: the public headers. The OS's own (and a product's app that asks for them: OS_INC in its host.mk) add INC_OS
-INC = -I$(CURDIR)/third_party/cJSON -I$(OS)/include -I$(ROOT)/main -I$(ROOT)/components/hyc_diag/include $(foreach d,$(APP_DIRS),-I$(d))
-INC_OS = -I$(OS)/core -I$(OS)/ui -I$(OS)/sys -I$(OS)/link -I$(OS)/third_party/monocypher -I$(OS)
+INC = -I$(OS)/include -I$(ROOT)/main -I$(ROOT)/components/hyc_diag/include $(foreach d,$(APP_DIRS),-I$(d))
+INC_OS = -I$(OS)/core -I$(OS)/ui -I$(OS)/sys -I$(OS)
 CFLAGS = -std=gnu11 -O2 -g -DHOST=1 $(WIN_CFLAGS) $(SIZE_FLAGS) -I$(CURDIR)/stubs -I$(CURDIR)/src $(INC) -Wall -Wno-unused-function -Wno-unused-variable \
          -Wno-unused-but-set-variable -Wno-missing-braces -Wno-deprecated-declarations
 # the firmware's wall clock is the harness's (a fixed date + the fake clock), so TimeText is the same every run
@@ -117,22 +104,9 @@ FW_FLAGS = -Dtime=host_time
 # the frame loop (os.c) calls the harness's wrappers (the real gfx_begin/gfx_end plus the checks)
 LOOP_FLAGS = $(FW_FLAGS) -Dgfx_begin=host_gfx_begin -Dgfx_end=host_gfx_end -Dgfx_skip=host_gfx_skip
 
-# NET=real (the interactive simulator with the network): esp_http_client over libcurl (src/http_curl.c, stubs-net/).
-# An app's host.mk adds its own network client to NET_OBJS when NET is real; the tests and scenario runs keep NET=stub.
-NET ?= stub
-NET_OBJS =
-NET_LIBS =
-ifeq ($(NET),real)
-NET_OBJS += $(B)/http_curl.o $(B)/os_http.o
-NET_LIBS += -lcurl
-else
-NET_OBJS += $(B)/http_host.o
-endif
-# cJSON (MIT, third_party/cJSON: the version ESP-IDF's espressif/cjson component carries): the OS's HTTPS service
-# parses with it, and apps read its trees
-NET_OBJS += $(B)/cJSON.o
+# PLAN-012: fully offline — no NET_OBJS/NET_LIBS (no HTTP client, cJSON or TLS).
 
-HDRS = $(wildcard $(OS)/*/*.h) $(wildcard $(OS)/third_party/monocypher/*.h) $(foreach d,$(APP_DIRS),$(wildcard $(d)/*.h))
+HDRS = $(wildcard $(OS)/*/*.h) $(foreach d,$(APP_DIRS),$(wildcard $(d)/*.h))
 APP_OBJS =
 EXT_OBJS =
 
@@ -152,7 +126,7 @@ endef
 $(foreach d,$(APP_DIRS),$(eval $(call app_rules,$(d))))
 
 OBJS = $(addprefix $(B)/os/,$(notdir $(OS_SRCS:.c=.o))) $(APP_OBJS) $(EXT_OBJS) $(MAIN_OBJS) \
-       $(addprefix $(B)/,$(notdir $(HOST_SRCS:.c=.o))) $(B)/embed.o $(NET_OBJS)
+       $(addprefix $(B)/,$(notdir $(HOST_SRCS:.c=.o))) $(B)/embed.o
 # Installed apps (sys/wasm_apps.c, design/os/installable-apps.md): WAMR built from components/wamr with the board's
 # options (its wamr.mk); src/wasm_test.c is the install path's power-cut test. Windows: not yet (sys/wasm_none.c).
 WAMR_DIR := $(FIGOS)/components/wamr
@@ -173,7 +147,7 @@ all: $(B)/figos-host$(EXE)
 
 # (-lm: Linux keeps expf, sinf, powf and the rest in libm; macOS's libSystem has them, and -lm there is the same library)
 $(B)/figos-host$(EXE): $(OBJS)
-	$(CC) -o $@ $^ -lz -lpthread -lm $(SDL_LIBS) $(NET_LIBS) $(WIN_LIBS)
+	$(CC) -o $@ $^ -lz -lpthread -lm $(SDL_LIBS) $(WIN_LIBS)
 ifneq ($(WIN),)
 # (the name the rest of the harness uses: MSYS2's sh finds figos-host.exe for it)
 $(B)/figos-host: $(B)/figos-host.exe ;
@@ -184,12 +158,6 @@ $(B)/app/sim_main.c: | $(B)/app
 	printf '// written by tools/host/Makefile: the app alone, as bin/figos sim runs it\n#include "figos.h"\nextern const fig_app_t $(APP_SYM);\nvoid app_main(void)\n{\n    fig_app_register(&$(APP_SYM));\n    fig_run();\n}\n' > $@
 $(B)/app/sim_main.o: $(B)/app/sim_main.c
 	$(CC) $(CFLAGS) $(FW_FLAGS) -c $< -o $@
-$(B)/http_curl.o: src/http_curl.c stubs-net/esp_http_client.h | $(B)
-	$(CC) $(CFLAGS) -Istubs-net -c $< -o $@
-$(B)/os_http.o: $(OS)/core/http.c $(HDRS) stubs-net/esp_http_client.h | $(B)
-	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -Istubs-net -c $< -o $@
-$(B)/cJSON.o: third_party/cJSON/cJSON.c | $(B)
-	$(CC) -std=gnu11 -O2 -DCJSON_NESTING_LIMIT=32 -c $< -o $@
 $(B)/sim.o: src/sim.c src/host.h src/host_ext.h $(HDRS) | $(B)
 	$(CC) $(CFLAGS) $(INC_OS) $(SDL_CFLAGS) -c $< -o $@
 
@@ -205,12 +173,6 @@ $(B)/os/%.o: $(OS)/ui/%.c $(HDRS) | $(B)/os
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
 $(B)/os/%.o: $(OS)/sys/%.c $(HDRS) | $(B)/os
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
-$(B)/os/%.o: $(OS)/link/%.c $(HDRS) | $(B)/os
-	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
-$(B)/os/monocypher.o: $(OS)/third_party/monocypher/monocypher.c | $(B)/os
-	$(CC) -std=gnu11 -O2 -I$(OS)/third_party/monocypher -c $< -o $@
-$(B)/os/qrcodegen.o: $(OS)/third_party/qrcodegen/qrcodegen.c | $(B)/os
-	$(CC) -std=gnu11 -O2 -DCJSON_NESTING_LIMIT=32 -c $< -o $@
 $(B)/main/fixture_main.o: $(MAIN_SRC) $(HDRS) | $(B)/main
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -Dapp_main=app_main -c $< -o $@
 $(B)/main/%.o: $(ROOT)/main/%.c $(HDRS) | $(B)/main
@@ -260,10 +222,8 @@ test: $(TB)/figos-host
 	@if [ "$(ROOT)" = "$(FIGOS)" ]; then $(PYTHON) $(FIGOS)/tools/gen-app-icons.py --check; fi
 	@$(PYTHON) $(FIGOS)/tools/static-ram.py host $(TB)/os --budget $(OS_STATIC_KB)
 	@$(PYTHON) $(FIGOS)/tools/check-sensors.py
-	@if [ "$(ROOT)" = "$(FIGOS)" ]; then $(MAKE) -s -C $(FIGOS)/tools/link test; fi   # figOS Link: Noise and Link vectors, the fuzz
 	$(TB)/figos-host textview-test
 	$(TB)/figos-host sys-test
-	$(TB)/figos-host link-test
 	@if [ -z "$(WIN)" ]; then FIGOS=$(FIGOS) $(TB)/figos-host wasm-test; fi   # installed apps: the install path through power cuts
 	@$(MAKE) -s fuzz
 	@$(PYTHON) $(FIGOS)/tools/board/test_migrate.py

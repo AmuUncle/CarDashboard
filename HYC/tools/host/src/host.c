@@ -505,7 +505,6 @@ static void run_line(char *line)
             fprintf(stderr, "text %s: %.0f %.0f\n", w1, x, y);
         } else bad(line);
     }
-    else if (!strcmp(cmd, "link")) { extern void fig__link_fake(const char *); fig__link_fake(args); }   // figOS Link's network (link_fake.c)
     else if (!host_ext_command(cmd, args, line)) bad(line);   // an app's own words (host_ext.h), else unreadable
 }
 
@@ -1626,7 +1625,6 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "sheet")) r = cmd_sheet(opt.out ? opt.out : "sheet.png");
     else if (!strcmp(argv[1], "textview-test")) { extern int textview_test(void); r = textview_test(); }
     else if (!strcmp(argv[1], "sys-test")) { extern int sys_test(void); r = sys_test(); }
-    else if (!strcmp(argv[1], "link-test")) { extern int link_test(void); r = link_test(); }
 #ifndef _WIN32
     else if (!strcmp(argv[1], "wasm-test")) { extern int wasm_test(void); r = wasm_test(); }   // installed apps (src/wasm_test.c)
 #endif

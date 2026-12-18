@@ -1,6 +1,6 @@
 // The time of day (fig_clock.h; design/os/time-setting.md). The boards have no RTC: after a power loss the clock counts
-// from 1970 until SNTP (Wi-Fi), a computer on USB (`clock`, from figos-board serial) or the user (Settings › Date & time)
-// sets it. ESP-IDF's system time keeps counting through a software reset (CONFIG_LIBC_TIME_SYSCALL_USE_RTC_HRT: the RTC
+// from 1970 until a computer on USB (`clock`, from figos-board serial) or the user (Settings › Date & time) sets it.
+// ESP-IDF's system time keeps counting through a software reset (CONFIG_LIBC_TIME_SYSCALL_USE_RTC_HRT: the RTC
 // timer and the boot time are in the RTC domain), so a restart keeps the time; what set it is kept beside it in RTC
 // memory, so the OS can still say where it came from.
 #include "esp_heap_caps.h"
@@ -14,7 +14,6 @@
 #include "fig_os.h"
 #ifndef HOST
 #include "esp_attr.h"
-#include "esp_sntp.h"
 #include "esp_timer.h"
 #else
 extern void host_wall_set(time_t t);
@@ -113,12 +112,12 @@ static RTC_NOINIT_ATTR kept_t rk;                     // survives a software res
 static kept_t rk;
 #endif
 static int src = FIG_CLOCK_UNSET, zoneIdx = -1;
-static bool kept, h24, sntpWord;
+static bool kept, h24;
 static time_t setAt, lastKnown;
 static double lastSave = -1e9;
 static uint32_t ver;
 static char *zoneOther;                               // a zone a computer gave that isn't in the table (PSRAM, 48 bytes)
-static volatile bool synced;                          // SNTP's callback (lwIP's task) → the frame loop
+static volatile bool synced;                          // HOST `time sync` (a computer on USB) → the frame loop
 
 static uint32_t kept_sum(const kept_t *k) { return (k->magic ^ (uint32_t)k->src ^ (uint32_t)k->at ^ (uint32_t)(k->at >> 32)) * 2654435761u; }
 static void kept_write(void) { rk.magic = KEPT_MAGIC; rk.src = src; rk.at = setAt; rk.sum = kept_sum(&rk); }
@@ -267,8 +266,8 @@ bool fig__clock_now(struct tm *tm)
 // ----- the console: `clock` (the computer's time on USB) and `time` -----
 
 // clock EPOCH [POSIX [IANA]]: the time from the computer on the USB port and its zone (figos-board serial sends them when
-// it connects and when the board boots). A time within 2 s of a known one is left alone (SNTP's stays SNTP's). The zone
-// is kept as the settings tz and tz.id.
+// it connects and when the board boots). A time within 2 s of a known one is left alone (a synced time stays synced). The
+// zone is kept as the settings tz and tz.id.
 static void cmd_clock(const char *a, const char *b)
 {
     long long t = a ? atoll(a) : 0;
@@ -293,7 +292,7 @@ static void cmd_clock(const char *a, const char *b)
     printf("@OK clock set\n");
 }
 
-static const char *const SRC_NAME[] = { "not set", "wifi", "computer", "hand", "kept" };
+static const char *const SRC_NAME[] = { "not set", "network", "computer", "hand", "kept" };
 static void cmd_time(const char *a, const char *b)
 {
     char w[16] = "", rest[64] = "";
@@ -321,14 +320,14 @@ static void cmd_time(const char *a, const char *b)
         if (i < 0) { printf("@ERR time zone: %s is not in the table\n", rest); return; }
         fig__zone_set(i);
 #ifdef HOST
-    } else if (!strcmp(w, "sync")) {                    // as SNTP's answer
+    } else if (!strcmp(w, "sync")) {                    // as a computer's answer (offline host stub)
         long long t = atoll(rest);
         if (t < FIG_CLOCK_MIN) t = 1792251420LL + (long long)fig_now();
         host_wall_set((time_t)t);
         synced = true;
     } else if (!strcmp(w, "kept")) {                    // as after a restart: what was set is kept
         if (time(NULL) < FIG_CLOCK_MIN) host_wall_set((time_t)(1792251420LL + (long long)fig_now()));
-        if (src == FIG_CLOCK_UNSET) { src = FIG_CLOCK_WIFI; setAt = time(NULL) - 3600; }
+        if (src == FIG_CLOCK_UNSET) { src = FIG_CLOCK_NET; setAt = time(NULL) - 3600; }
         kept = true; ver++;
 #endif
     } else if (w[0]) { printf("@ERR time [unset | set YYYY-MM-DD HH:MM | 24h on|off | zone IANA]\n"); return; }
@@ -338,10 +337,6 @@ static void cmd_time(const char *a, const char *b)
     printf("@OK time %s %s · %s%s · %s · %s\n", hm[0] ? hm : "-", d[0] ? d : "-", SRC_NAME[fig__clock_source()],
            fig__clock_kept() ? " (kept through a restart)" : "", fig__zone_name(), h24 ? "24h" : "12h");
 }
-
-#ifndef HOST
-static void on_sntp(struct timeval *tv) { (void)tv; synced = true; }
-#endif
 
 void fig__clock_init(void)
 {
@@ -355,10 +350,8 @@ void fig__clock_init(void)
         else src = FIG_CLOCK_UNKNOWN;
     }
 #ifdef HOST
-    kept = false;                                     // (the simulator's clock is the harness's: shown as Wi-Fi's)
-    src = FIG_CLOCK_WIFI; setAt = time(NULL);
-#else
-    esp_sntp_set_time_sync_notification_cb(on_sntp);
+    kept = false;                                     // (the simulator's clock is the harness's)
+    src = FIG_CLOCK_NET; setAt = time(NULL);
 #endif
     fig_console_add("clock", cmd_clock);
     fig_console_add("time", cmd_time);
@@ -368,7 +361,7 @@ void fig__clock_step(void)
 {
     if (synced) {
         synced = false;
-        src = FIG_CLOCK_WIFI; setAt = time(NULL); kept = false; ver++;
+        src = FIG_CLOCK_NET; setAt = time(NULL); kept = false; ver++;
         kept_write();
         save_last();
     }

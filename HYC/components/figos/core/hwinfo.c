@@ -172,7 +172,24 @@ static void cmd_flashbench(const char *a, const char *b)
 #if __has_include("esp_core_dump.h") && defined(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)
 #include "esp_core_dump.h"
 #include "cdinfo.h"
-#include "mbedtls/base64.h"
+
+// Base64 encoder (mbedtls was removed with the network stack in PLAN-012). Returns the byte count; NUL-terminates.
+static size_t fig_base64(unsigned char *dst, size_t cap, const unsigned char *src, size_t n)
+{
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 4 <= cap; i += 3) {
+        uint32_t v = (uint32_t)src[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)src[i + 1] << 8;
+        if (i + 2 < n) v |= src[i + 2];
+        dst[o++] = (unsigned char)T[(v >> 18) & 63];
+        dst[o++] = (unsigned char)T[(v >> 12) & 63];
+        dst[o++] = i + 1 < n ? (unsigned char)T[(v >> 6) & 63] : '=';
+        dst[o++] = i + 2 < n ? (unsigned char)T[v & 63] : '=';
+    }
+    if (o < cap) dst[o] = 0;
+    return o;
+}
 
 static void cmd_coredump(const char *a, const char *b)
 {
@@ -195,7 +212,7 @@ static void cmd_coredump(const char *a, const char *b)
     for (size_t off = 0; off < size; off += sizeof raw) {
         size_t n = size - off < sizeof raw ? size - off : sizeof raw, o = 0;
         if (esp_flash_read(NULL, raw, addr + off, n) != ESP_OK) { printf("@CD error at %u\n", (unsigned)off); return; }
-        mbedtls_base64_encode(line, sizeof line, &o, raw, n);
+        o = fig_base64(line, sizeof line - 1, raw, n);
         line[o] = 0;
         printf("@CD %s\n", line);
         if ((off / sizeof raw) % 16 == 15) vTaskDelay(1);    // (the USB serial's FIFO drains)

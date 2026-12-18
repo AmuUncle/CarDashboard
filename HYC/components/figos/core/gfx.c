@@ -20,10 +20,27 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
-#include "mbedtls/base64.h"
 #include "esp_rom_crc.h"
 #include "console.h"
 #include "shot_codec.h"
+
+// Base64 encoder (mbedtls was removed with the network stack in PLAN-012). Returns the byte count; NUL-terminates.
+static size_t fig_base64(unsigned char *dst, size_t cap, const unsigned char *src, size_t n)
+{
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 4 <= cap; i += 3) {
+        uint32_t v = (uint32_t)src[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)src[i + 1] << 8;
+        if (i + 2 < n) v |= src[i + 2];
+        dst[o++] = (unsigned char)T[(v >> 18) & 63];
+        dst[o++] = (unsigned char)T[(v >> 12) & 63];
+        dst[o++] = i + 1 < n ? (unsigned char)T[(v >> 6) & 63] : '=';
+        dst[o++] = i + 2 < n ? (unsigned char)T[v & 63] : '=';
+    }
+    if (o < cap) dst[o] = 0;
+    return o;
+}
 
 // The frame is 8 bits a channel (651 KB of PSRAM), so blending and gradients keep their precision; it becomes the
 // panel's 16 bits only on the way out, with an ordered dither, so the tube's long gradients don't band. There are two:
@@ -1026,8 +1043,7 @@ void gfx_dump_rows(int y0, int y1)
         if (y >= 4) row_span(y - 4, &ua, &ub);
         int n = shot_encode_row(snap, FIG_W, y, a, b, ua, ub, zb);
         int h = snprintf(out, ZB64, "@Z %d %d %d %08lx ", y, a, b, (unsigned long)esp_rom_crc32_le(0, zb, n));
-        size_t m = 0;
-        mbedtls_base64_encode((unsigned char *)out + h, ZB64 - h - 2, &m, zb, n);
+        size_t m = fig_base64((unsigned char *)out + h, ZB64 - h - 2, zb, n);
         out[h + m] = '\n';
         if (!send(out, h + m + 1)) return;
         if ((y & 31) == 0) esp_task_wdt_reset_user_safe();

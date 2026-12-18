@@ -67,13 +67,11 @@ each app shows a developer how to do.
 <img src="docs/images/readme/icons/level.png" width="52" alt="Level">
 <img src="docs/images/readme/icons/tiltmaze.png" width="52" alt="Tilt Maze">
 <img src="docs/images/readme/icons/weather.png" width="52" alt="Weather">
-<img src="docs/images/readme/icons/controller.png" width="52" alt="Controller">
-<img src="docs/images/readme/icons/notes.png" width="52" alt="Notes">
 <img src="docs/images/readme/icons/playground.png" width="52" alt="Sample UI">
 <img src="docs/images/readme/icons/orbit.png" width="52" alt="Orbit">
 <img src="docs/images/readme/icons/lamp.png" width="52" alt="Lamp">
 <br>
-<sub>Timer · Pomodoro · 2048 · Level · Tilt Maze · Weather · Controller · Notes · Sample UI · Orbit · Lamp</sub>
+<sub>Timer · Pomodoro · 2048 · Level · Tilt Maze · Weather (offline shell) · Sample UI · Orbit · Lamp</sub>
 </p>
 
 ## Run the whole OS on your computer before you have a board
@@ -96,18 +94,13 @@ bin/figos sim tiles tour      # or a scripted run, headless: shots, a contact sh
 Add `--profile crowpanel-1.28` to run it at the CrowPanel's 240 × 240. On Windows, run the same commands as
 `bin\figos …`. Linux builds, but it is mostly untested.
 
-## Connect device apps to your computer over Wi-Fi
+## Offline by design
 
-figOS Link lets an app on the device talk to a small host program on your computer, such as the Controller's host.
-You open Pair in Settings and choose the device on your computer. Both screens show the same six digits. Then you
-switch on, app by app, what that computer may reach. From then on they talk directly over your network, with no cloud
-service, no account and no phone app.
-
-<p align="center">
-<img src="docs/images/readme/link.webp" width="760" alt="Pairing in four screens: the device waiting, the code 123 456, a switch for Timer, and Connected">
-</p>
-
-The protocol is in [link/SPEC.md](link/SPEC.md), with host libraries for Node and Python in [link/](link/).
+This HYC firmware is fully offline: the Wi-Fi driver, lwIP/NETIF stack, HTTP/HTTPS client, provisioning and figOS Link
+have all been removed (PLAN-012). The device talks only over the USB serial cable. Time comes from the computer on USB
+or from Settings; Weather is an offline placeholder waiting for future Bluetooth data. The Controller, Notes and Link
+apps are gone. The general figOS project this is ported from still supports Wi-Fi and Link — see its upstream docs — but
+this build does not.
 
 ## Two boards
 
@@ -130,7 +123,6 @@ board are in `tools/figos/profiles/`. To install figOS on one, with ESP-IDF 5.5.
 ```bash
 bin/figos doctor --board      # checks ESP-IDF
 bin/figos-board flash         # builds for the board on USB (told apart by its flash size) and flashes it
-bin/figos-board wifi          # joins a Wi-Fi network over the same cable
 ```
 
 <sub>The two videos above are footage of the boards running figOS. The device at the top is generated from a
@@ -140,7 +132,7 @@ recordings from the simulator.</sub>
 ## Documentation
 
 - [Getting started](docs/getting-started.md): prerequisites on macOS, Linux and Windows, the simulator, flashing each
-  board, Wi-Fi, the time.
+  board, the time (this HYC build is offline; no Wi-Fi).
 - [Tutorial](docs/tutorial.md): a first C app, checked, run in the simulator and on the CrowPanel; then a WebAssembly
   app installed without reflashing.
 - [Writing apps](docs/apps.md): where the API is, the rules `figos check` enforces, the LED API.
@@ -154,19 +146,18 @@ recordings from the simulator.</sub>
 ## What's here
 
 ```
-components/figos/   the OS: core/ (board, drawing, text, theme, audio, settings, Wi-Fi, console), ui/ (the toolkit),
-                    sys/ (the system UI), include/ (the app API: figos.h)
-apps/               the reference apps: timer, pomodoro, tiles (2048), level, tiltmaze, weather, controller, notes,
+components/figos/   the OS: core/ (board, drawing, text, theme, audio, settings, console), ui/ (the toolkit),
+                    sys/ (the system UI), include/ (the app API: figos.h) — offline; no Wi-Fi/network/Link
+apps/               the local apps: timer, pomodoro, tiles (2048), level, tiltmaze, weather (offline shell),
                     playground (Sample UI), lamp (CrowPanel only), orbit
 main/               boots figOS with the reference apps
 wasm-apps/          installable WebAssembly apps: tally (an example), crash (a deliberately faulty app for tests)
 bin/figos           the app tools: doctor, new app, sim, check, install, an MCP server, the web flasher
-bin/figos-board     the board over USB: flash, Wi-Fi, settings, screenshots, logs, recovery
+bin/figos-board     the board over USB: flash, settings, screenshots, logs, recovery
 tools/host/         the simulator and test harness: the firmware compiled for the computer, scenarios, goldens
 tools/wasm/         the WebAssembly app header (figos_app.h) and build script
 tools/figos/        the app template and the board profiles
 web/                the web flasher (Chrome or Edge; not yet tested against a board)
-link/               figOS Link: the device-to-computer protocol (SPEC.md), host libraries, example hosts
 ```
 
 ## Versioning
@@ -176,8 +167,6 @@ link/               figOS Link: the device-to-computer protocol (SPEC.md), host 
 | Firmware | 0.1.0 (`components/figos/core/fig_version.h`) | Semantic versioning. In 0.x any release can change behaviour; the release notes say how. An update keeps settings and data unless its notes say otherwise. |
 | C SDK | experimental (`FIG_API_MAJOR`, `FIG_API_MINOR` in `figos.h`) | Source compatibility only, and only within a release. Apps are compiled into the firmware; there is no binary interface. |
 | WebAssembly app ABI | 1 (`FIG_ABI` in `tools/wasm/figos_app.h`) | The ABI is written into each app's manifest. An install is refused when the module's ABI is not the firmware's. |
-| Link wire protocol | 1.0 (`link/SPEC.md`) | Within 1.x, any device and any host work together. |
-| Host libraries | 0.1.0 (`link/js`, `link/py`) | Used from this repository, not published. Their API can change in 0.x. |
 
 ## Licence and credits
 
@@ -195,7 +184,8 @@ are trademarks of Google LLC; they are named here only to describe what figOS is
 - Jetpack Compose and Android, by The Android Open Source Project, under the Apache License 2.0: the springs, the fling
   decay and the velocity tracker in `components/figos/ui/spring.c` follow their algorithms and constants.
 - Monocypher, by Loup Vaillant and contributors, under the 2-clause BSD licence or CC0 1.0
-  (`components/figos/third_party/monocypher/`): figOS Link's X25519 and ChaCha20-Poly1305.
+  (`components/figos/third_party/monocypher/`): retained from figOS; its X25519/ChaCha20-Poly1305 no longer have a
+  caller in this offline build (Link was removed).
 - Mona Sans and Monaspace Neon, by GitHub, under the SIL Open Font License 1.1 (`components/figos/assets/`, with
   `MonaSans-OFL.txt` and `MonaspaceNeon-OFL.txt`).
 - stb_truetype, by Sean Barrett, public domain or MIT (`components/figos/third_party/stb_truetype.h`).
@@ -203,11 +193,6 @@ are trademarks of Google LLC; they are named here only to describe what figOS is
   with LLVM Exceptions (`components/wamr/`): the runtime for installed apps.
 - ESP-IDF, by Espressif, and the Waveshare board support package, under the Apache License 2.0 (fetched by the ESP-IDF
   component manager, not included).
-- cJSON, by Dave Gamble and contributors, under the MIT License: the board gets it from the ESP-IDF component manager
-  (`espressif/cjson`); the host harness carries a copy (`tools/host/third_party/cJSON`, with its LICENSE).
 - 2048 (`apps/tiles`): the game and its rules are Gabriele Cirulli's 2048 (github.com/gabrielecirulli/2048, MIT
   License), written again in C for figOS; no code or artwork is copied.
-- Weather data (`apps/weather`): Open-Meteo (open-meteo.com), under CC BY 4.0, credited in the app's About. Open-Meteo's
-  free API is for non-commercial use (fewer than 10,000 calls a day): a commercial product built on figOS needs its
-  commercial plan or another provider. The app calls it every 30 minutes, with no key.
-- Date arithmetic in `apps/weather` (days from a civil date): Howard Hinnant's public-domain algorithm.
+- Weather (`apps/weather`) is an offline shell in this build; the upstream app's Open-Meteo data is no longer fetched.

@@ -23,7 +23,6 @@
 #include "fig_notify.h"
 #include "figos.h"
 #include "fig_list.h"
-#include "net.h"
 #include "shapes.h"
 #include "widgets.h"
 

@@ -11,7 +11,6 @@
 #include "fig_os.h"
 #include "console.h"
 #include "logring.h"
-#include "improv.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -116,13 +115,10 @@ static void task(void *arg)
                                 : (usb_serial_jtag_ll_rxfifo_data_available() ? usb_serial_jtag_ll_read_rxfifo(buf, sizeof buf) : 0);
         // every 20 ms while the chip is held awake (pm.h) or a computer is on the USB port (then it never light-sleeps:
         // CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION); otherwise nothing can arrive, and once a second keeps the CPU asleep
-        improv_poll();                   // (Improv Wi-Fi: a join's outcome; improv.c)
-        if (!got) { vTaskDelay(pdMS_TO_TICKS(pm_awake() || usb_serial_jtag_is_connected() || improv_busy() ? 20 : 1000)); continue; }
+        if (!got) { vTaskDelay(pdMS_TO_TICKS(pm_awake() || usb_serial_jtag_is_connected() ? 20 : 1000)); continue; }
         for (int i = 0; i < got; i++) {
             const uint8_t *rp = &buf[i];
-            int k = improv_feed(buf[i], &rp);    // Improv's packets never reach the line
-            if (k < 0) continue;
-            for (int j = 0; j < (k ? k : 1); j++) {
+            for (int j = 0; j < 1; j++) {
                 char c = rp[j];
                 if (c == '\r' || c == '\n') {     // both endings work; skip LF when it follows CR (CRLF)
                     if (c == '\n' && last_end == '\r') { last_end = 0; continue; }

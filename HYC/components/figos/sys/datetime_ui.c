@@ -139,11 +139,11 @@ static void dt_fill(void)
     bool k = fig__clock_kept();
     const char *kept = k ? "重启后保留。" : "", *POWER = k ? "断电后会清除。" : "重启后保留，断电后会清除。";
     switch (fig__clock_source()) {
-    case FIG_CLOCK_WIFI: snprintf(D->facts, sizeof D->facts, "%s通过 Wi-Fi 从网络获取，每小时校准一次。%s", kept, POWER); break;
-    case FIG_CLOCK_COMPUTER: snprintf(D->facts, sizeof D->facts, "%s通过 USB 从电脑获取，连接 Wi-Fi 后由网络取代。%s", kept, POWER); break;
-    case FIG_CLOCK_HAND: snprintf(D->facts, sizeof D->facts, "%s于 %s 手动设置，可能走时不准，连接 Wi-Fi 后由网络取代。%s", kept, when, POWER); break;
+    case FIG_CLOCK_NET: snprintf(D->facts, sizeof D->facts, "%s由主机校准。%s", kept, POWER); break;
+    case FIG_CLOCK_COMPUTER: snprintf(D->facts, sizeof D->facts, "%s通过 USB 从电脑获取。%s", kept, POWER); break;
+    case FIG_CLOCK_HAND: snprintf(D->facts, sizeof D->facts, "%s于 %s 手动设置，可能走时不准。%s", kept, when, POWER); break;
     case FIG_CLOCK_UNKNOWN: snprintf(D->facts, sizeof D->facts, "重启后保留，断电后会清除。"); break;
-    default: snprintf(D->facts, sizeof D->facts, "本设备没有时钟电池，断电后时间会清除。连接 Wi-Fi 会自动校时，也可在下方手动设置。");
+    default: snprintf(D->facts, sizeof D->facts, "本设备没有时钟电池，断电后时间会清除。连接电脑 USB 会自动校时，也可在下方手动设置。");
     }
     snprintf(R->sub[ROW_TIME], sizeof R->sub[ROW_TIME], "%s", known ? hm : "未设置");
     snprintf(R->sub[ROW_DATE], sizeof R->sub[ROW_DATE], "%s", known ? D->date : "未设置");

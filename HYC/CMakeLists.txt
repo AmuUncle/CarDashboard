@@ -17,6 +17,19 @@ if(FIGOS_BOARD STREQUAL "crowpanel-1.28")
 elseif(NOT FIGOS_BOARD STREQUAL "waveshare-amoled-1.75c")
   message(FATAL_ERROR "FIGOS_BOARD ${FIGOS_BOARD}: no such board (waveshare-amoled-1.75c, crowpanel-1.28)")
 endif()
+# PLAN-012: the device is fully offline. Kconfig alone cannot do this: ESP-IDF compiles every registered
+# component, and ESP_WIFI_ENABLED is a hidden symbol (default y if SOC_WIFI_SUPPORTED) that sdkconfig.defaults
+# cannot turn off. Excluding the Wi-Fi / NETIF / lwIP / HTTP / provisioning components here is what actually
+# keeps their code out of the build. figos's own REQUIRES no longer reference any of them.
+set(EXCLUDE_COMPONENTS
+    esp_wifi esp_phy wpa_supplicant esp_coex
+    esp_netif esp_netif_stack
+    lwip
+    esp_http_client esp_http_server esp_https_server esp_https_ota
+    esp-tls tcp_transport http_parser
+    protocomm wifi_provisioning esp_local_ctrl
+    mqtt openthread ieee802154 esp_hal_ieee802154
+    bt esp_hid esp_eth)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(FIGOS_BOARD ${FIGOS_BOARD})
 if(FIGOS_BOARD STREQUAL "crowpanel-1.28")

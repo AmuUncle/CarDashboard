@@ -11,7 +11,6 @@
 #include "fig_os.h"
 #include "fig_hw.h"
 #include "board.h"
-#include "fig_link_int.h"
 #include "fig_store_int.h"
 #include "fig_perm_int.h"
 #include "console.h"
@@ -24,7 +23,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "net.h"
 #include "pm.h"
 #include "fig_device.h"
 #include "fig_store.h"
@@ -34,9 +32,7 @@
 #include "fig_home.h"
 #include "fig_notify.h"
 #include "figos.h"
-#include "fig_link.h"
 #include "fig_perm.h"
-#include "link_int.h"
 #include "widgets.h"
 
 static const char *TAG = "figos";
@@ -182,7 +178,6 @@ static void lock(double tn)
     // whatever a finger was doing is dropped (no tap fires on wake); apps stop what shouldn't go on unseen
     fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel();
     for (int i = 0; i < napps; i++) if (apps[i]->on_lock) { const void *b = fig__blame_push(apps[i]); apps[i]->on_lock(); fig__blame_pop(b); }
-    { extern void fig__wifi_lock(void); fig__wifi_lock(); }   // the setup hotspot doesn't stay open unseen
     gfx_wait_idle(100);                // both frames sent before the panel sleeps
     // no finger on the glass as it locks (the timer's lock, two presses): the next touch wakes it; one still down must
     // lift first
@@ -191,7 +186,7 @@ static void lock(double tn)
     board_screen(false);
     { extern void fig__leds_lock(bool l); fig__leds_lock(true); }
     fig__imu_screen(false);            // the motion sensor off, whoever started it
-    pm_screen(false);                  // the CPU free to slow down and sleep, Wi-Fi to modem sleep (pm.h)
+    pm_screen(false);                  // the CPU free to slow down and sleep (pm.h)
     pm_log('l', 0, 0);
     ESP_LOGI(TAG, "locked");
 }
@@ -368,11 +363,7 @@ static void screen_timer(double tn, bool input)
     if (locked) return;
     if (input) { idleFrom = lastInput = tn; capSaid = false; }
     int after = fig_screen_off_after();
-    extern int link_pair_state_i(void);
-    extern bool fig__wifi_keep_on(void);
-    bool exempt = after <= 0 || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking()   // (speaking: a spoken reply playing)
-                  || link_pair_state_i() >= 1       // a pairing window open (a code to compare, a choice): locking would cancel it
-                  || fig__wifi_keep_on();           // the hotspot's screen (its password on it; sys/wifi_ui.c)
+    bool exempt = after <= 0 || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking();   // (speaking: a spoken reply playing)
     const fig_app_t *fg = fig_app_foreground();
     bool keep = false;
     for (int i = 0; i < napps && fg; i++) if (apps[i] == fg && keepOn[i]) keep = true;
@@ -680,11 +671,8 @@ static void frame(float dt, double tn)
     if (lockReq) { lockReq = false; lock(tn); }
     fig_power_step();
     phase = "services";
-    { extern void fig__clock_step(void); fig__clock_step(); }   // SNTP's word, the last known time (sys/clock.c)
+    { extern void fig__clock_step(void); fig__clock_step(); }   // the last known time (sys/clock.c)
     fig__imu_frame(fig_now());                     // the IMU's readings for the apps that started it (imu.h)
-    fig__http_frame();                             // finished HTTPS requests: their callbacks, here on the frame loop (http.h)
-    fig__link_frame();                             // figOS Link: its events, the apps' callbacks, which sessions to hold (fig_link.h)
-    { extern void fig__wifi_frame(void); fig__wifi_frame(); }   // Wi-Fi: a joined network saved, the hotspot (sys/wifi_ui.c)
     fig__wasm_frame();                             // installs and removals asked for on the console (sys/wasm_apps.c)
     fig__mic_frame();                              // the mic only for the app in front (fig_perm.h)
     phase = "apps";
@@ -852,20 +840,6 @@ static bool pace(double t_start)
 
 // ----- the screen off: the loop sleeps until something wakes it -----
 
-/// Link has work for the frame loop: a session up or being made, or durable messages waiting (it dials for them).
-/// (Used only while link.c doesn't say when it's due: fig__link_due.)
-static bool fig__link_busy(void)
-{
-    for (int k = 0; k < link_host_count(); k++) if (link_host_up(k) || link_host_connecting(k)) return true;
-    for (int i = 0; i < napps; i++) if (fig_link_outbox(apps[i], NULL, 0)) return true;
-    return false;
-}
-
-
-/// The link's next due time (fig_now seconds; INFINITY: none), when Link says (link.c sets it); without it, a second
-/// while a session is up or being made.
-double (*fig__link_due)(void);
-
 /// When the loop has to run next with the screen off (fig_now seconds; INFINITY: only on an event).
 static double next_due(double fn)
 {
@@ -877,8 +851,6 @@ static double next_due(double fn)
         fig_ongoing_progress(apps[i], &has);
         if (has && bgLast[i] + 1.0 < due) due = bgLast[i] + 1.0;
     }
-    if (fig__link_due) { double d = fig__link_due(); if (d < due) due = d; }
-    else if (fig__link_busy()) due = fmin(due, fn + 1.0);
     double log = pm_log_due() / 1e6 - t0;                      // the power log's minute (µs since boot → fig_now)
     if (log < due) due = log;
     if (fig_tour_on()) due = fmin(due, fn + 0.05);
@@ -886,8 +858,8 @@ static double next_due(double fn)
     return due;
 }
 
-/// Wait with the screen off: until a button or a touch (GPIO wake sources), an event for the loop (pm_kick: Link, the
-/// HTTPS client, the console) or the next thing due. While something is held (a finger, a button) it polls every 30 ms.
+/// Wait with the screen off: until a button or a touch (GPIO wake sources), an event for the loop (pm_kick: the console)
+/// or the next thing due. While something is held (a finger, a button) it polls every 30 ms.
 static void sleep_locked(void)
 {
     if (!pm_enabled()) { vTaskDelay(pdMS_TO_TICKS(30)); return; }   // "pm" "off": the buttons polled, as before
@@ -983,12 +955,6 @@ void fig_run(void)
     vSemaphoreDelete(up);
     esp_task_wdt_reset();
     recovery_poll();
-    // Wi-Fi first: it needs internal RAM, and the renderer's strips take a lot of what's left
-    ESP_LOGI(TAG, "internal RAM before Wi-Fi %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    phase = "boot: Wi-Fi";
-    if (!minimal) net_start();                       // (safe mode and a reset: no Wi-Fi)
-    esp_task_wdt_reset();
-    ESP_LOGI(TAG, "internal RAM after Wi-Fi %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)
     audio_init();
@@ -1019,9 +985,6 @@ void fig_run(void)
         phase = "boot: the store";
         fstore_set_tick(wdt_feed);                   // (a full store's open: a second or so, fed as it goes)
         fig__store();                                // the apps' store opened now, before the apps run
-        esp_task_wdt_reset();
-        phase = "boot: Link";
-        fig__link_init();                            // before the apps' on_start: they register for Link there
         esp_task_wdt_reset();
         // apps that need a part this board hasn't (fig_app_t.needs: Level and Tilt Maze need the motion sensor) are
         // left out here, before anything of theirs runs

@@ -29,7 +29,6 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "mbedtls/base64.h"
 #include "host.h"
 
 typedef enum { B_NONE, B_SEM, B_QRECV, B_QSEND, B_DELAY, B_DEAD } blk_t;
@@ -642,21 +641,4 @@ uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *buf, uint32_t len)
     crc = ~crc;
     while (len--) { crc ^= *buf++; for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1)); }
     return ~crc;
-}
-
-int mbedtls_base64_encode(unsigned char *dst, size_t dlen, size_t *olen, const unsigned char *src, size_t slen)
-{
-    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t need = (slen + 2) / 3 * 4;
-    *olen = need;
-    if (dlen < need + 1) return -0x2A;
-    size_t o = 0;
-    for (size_t i = 0; i < slen; i += 3) {
-        uint32_t v = src[i] << 16 | (i + 1 < slen ? src[i + 1] << 8 : 0) | (i + 2 < slen ? src[i + 2] : 0);
-        dst[o++] = T[v >> 18 & 63]; dst[o++] = T[v >> 12 & 63];
-        dst[o++] = i + 1 < slen ? T[v >> 6 & 63] : '=';
-        dst[o++] = i + 2 < slen ? T[v & 63] : '=';
-    }
-    dst[o] = 0;
-    return 0;
 }

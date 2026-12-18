@@ -1,5 +1,5 @@
-// The system's Settings (the prototype's SCREENS.settings, wifi, volume, brightness, battery, about; sheet 25–30): a
-// list of the device's settings, each opening its own screen.
+// The system's Settings (the prototype's SCREENS.settings, volume, brightness, battery, about; sheet 25–30): a
+// list of the device's settings, each opening its own screen. Wi-Fi/Link removed in PLAN-012 (fully offline).
 #include "fig_os.h"
 #include "fig_hw.h"
 #include "board.h"
@@ -12,7 +12,6 @@
 
 #include "esp_heap_caps.h"
 #include "fig_list.h"
-#include "net.h"
 #include "fig_device.h"
 #include "fig_home.h"
 #include "figos.h"
@@ -118,12 +117,12 @@ static void rows_layout(rows_t *R, int n)
 
 static rows_t *Sp;                        // PSRAM
 #define S (*Sp)
-extern const fig_screen_t FIG_SCREEN_WIFI, FIG_SCREEN_VOLUME, FIG_SCREEN_BRIGHTNESS, FIG_SCREEN_BATTERY, FIG_SCREEN_ABOUT, FIG_SCREEN_APPS,
-                          FIG_SCREEN_LINK, FIG_SCREEN_DISPLAY;
+extern const fig_screen_t FIG_SCREEN_VOLUME, FIG_SCREEN_BRIGHTNESS, FIG_SCREEN_BATTERY, FIG_SCREEN_ABOUT, FIG_SCREEN_APPS,
+                          FIG_SCREEN_DISPLAY;
 static void off_after_name(char *out, size_t n, int sec) { if (sec >= 60) snprintf(out, n, "%d 分钟", (sec / 60) % 100); else snprintf(out, n, "%d 秒", sec % 100); }
-extern int link_host_count(void);
 
 // The rows this board shows (fig_hw.h): Volume is Lights on a board with LEDs and no speaker; Battery only with one.
+// Wi-Fi (1) and Connected devices (2) were removed in PLAN-012 (fully offline).
 // sRow[k] is the row shown k-th (1…), sN how many with the header.
 static int sRow[12], sN;
 static bool lightsRow(void) { return !fig_has(FIG_HW_SPEAKER) && fig_has(FIG_HW_LEDS); }
@@ -131,6 +130,7 @@ static void settings_rows(void)
 {
     sN = 1;
     for (int i = 1; i < 11; i++) {
+        if (i == 1 || i == 2) continue;                  // Wi-Fi / Connected devices removed (offline)
         if (i == 3 && !fig_has(FIG_HW_SPEAKER) && !fig_has(FIG_HW_LEDS)) continue;
         if (i == 5 && !fig_has(FIG_HW_BATTERY)) continue;
         sRow[sN++] = i;
@@ -143,15 +143,9 @@ extern void fig__leds_strength_set(int s);
 
 static void settings_fill(void)
 {
-    char ssid[40] = "";
-    settings_get("ssid", ssid, sizeof ssid);
     int bat = board_battery(NULL, NULL);
     memset(S.kind, 0, sizeof S.kind);
     S.head = "设置";
-    snprintf(S.sub[1], sizeof S.sub[1], "%s", net_up() ? (ssid[0] ? ssid : "已连接") : "未连接");
-    int nh = link_host_count();
-    if (nh) snprintf(S.sub[2], sizeof S.sub[2], nh == 1 ? "电脑上有 1 个应用" : "电脑上有 %d 个应用", nh);
-    else snprintf(S.sub[2], sizeof S.sub[2], "未配对设备");
     snprintf(S.sub[3], sizeof S.sub[3], volume ? "%d / 10" : "已静音", volume);
     char off[16];
     off_after_name(off, sizeof off, fig_screen_off_after());
@@ -192,7 +186,7 @@ static void settings_tap(float x, float y)
     extern const fig_screen_t FIG_SCREEN_SYSTEM;
     extern const fig_screen_t FIG_SCREEN_LIGHTS;
     extern const fig_screen_t FIG_SCREEN_DATETIME;
-    static const fig_screen_t *to[] = { NULL, &FIG_SCREEN_WIFI, &FIG_SCREEN_LINK, &FIG_SCREEN_VOLUME, &FIG_SCREEN_DISPLAY, &FIG_SCREEN_BATTERY, NULL, &FIG_SCREEN_ABOUT, NULL, &FIG_SCREEN_APPS, &FIG_SCREEN_SYSTEM, &FIG_SCREEN_DATETIME };
+    static const fig_screen_t *to[] = { NULL, NULL, NULL, &FIG_SCREEN_VOLUME, &FIG_SCREEN_DISPLAY, &FIG_SCREEN_BATTERY, NULL, &FIG_SCREEN_ABOUT, NULL, &FIG_SCREEN_APPS, &FIG_SCREEN_SYSTEM, &FIG_SCREEN_DATETIME };
     int k = fig_list_hit(&S.L, x, y);
     if (k < 1 || k >= sN) return;
     int i = sRow[k];
@@ -205,8 +199,6 @@ static void settings_tap(float x, float y)
 static bool settings_drag(int p, int axis, float dx, float dy, float v) { return fig_list_drag(&S.L, p, axis, dy); }
 const fig_screen_t FIG_SCREEN_SETTINGS = { .name = "settings", .time = true, .enter = settings_enter, .step = settings_step,
                                          .draw = settings_draw, .press = settings_press, .tap = settings_tap, .drag = settings_drag };
-
-// ----- Wi-Fi: sys/wifi_ui.c -----
 
 // ----- Display: Brightness (the M pill as a row: it drags in place) and Screen off after (radio rows) -----
 
@@ -380,9 +372,8 @@ const fig_screen_t FIG_SCREEN_BATTERY = { .name = "battery", .time = true, .ente
 
 static fig_list_t *abp;
 #define ab (*abp)
-static char nameLine[40], systemLine[48];
+static char systemLine[48];
 static const char *const AB[][2] = {
-    { "名称", "" },
     { "设备", "" },
     { "屏幕", "" },
     { "系统", "" },
@@ -393,11 +384,10 @@ static char appsLine[16], screenLine[48];
 static const char *about_value(int i)
 {
     switch (i) {
-    case 1: return nameLine;
-    case 2: return board_name();
-    case 3: return screenLine;
-    case 4: return systemLine;
-    case 5: return appsLine;
+    case 1: return board_name();
+    case 2: return screenLine;
+    case 3: return systemLine;
+    case 4: return appsLine;
     default: return "";
     }
 }
@@ -415,13 +405,11 @@ static void about_enter(void)
     if (!abp) return;
     snprintf(systemLine, sizeof systemLine, "figOS " FIG_OS_VERSION ", %s", fig_os_commit());
     snprintf(appsLine, sizeof appsLine, "%d", fig_app_count());              // (the names: Settings › Apps)
-    extern const char *link_device_name(void);
-    snprintf(nameLine, sizeof nameLine, "%s", link_device_name());
     snprintf(screenLine, sizeof screenLine, "%d \xC3\x97 %d px %s", FIG_W, FIG_H,
              board_caps() & BOARD_CAP_EMISSIVE ? "AMOLED, CO5300" : "IPS LCD, GC9A01");
-    ab.n = 6; ab.draw = about_item;
+    ab.n = 5; ab.draw = about_item;
     ab.h[0] = FIG_LIST_HEADER_H; ab.w[0] = FIG_LIST_HEADER_W; ab.r0[0] = 0;
-    for (int i = 1; i < 6; i++) {
+    for (int i = 1; i < 5; i++) {
         const fig_text_layer_t *t = fig_text_layer(&FIG_TYPE_CN_BODY_LARGE, about_value(i), 358, 4, FIG_TEXT_LEFT);
         ab.h[i] = (int16_t)(24 + 36 + 4 + (t ? t->box_h : 36) + 24); ab.w[i] = FIG_ROW_W; ab.r0[i] = FIG_RADIUS_L;
     }

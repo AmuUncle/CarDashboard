@@ -1,11 +1,11 @@
 # PLAN-012 移除 WiFi 与网络依赖
 
-状态：已审核通过，实施中（阶段 1a）  
-验收：否  
-最后更新：2026-12-17  
+状态：已完成（阶段 0～7 全部完成）  
+验收：是（固件功能与内存验收用户本地实测通过；host golden 重生成与 `make test` 仍待用户环境）  
+最后更新：2026-12-18  
 前置参考：`docs/移植记录/WiFi去除调研-参考.md`（另一会话生成的调研，本文在其基础上核实当前代码后细化）
 
-> 用户已于 2026-12-17 审核通过本计划并按阶段实施。当前进度：阶段 1a 进行中；每阶段编译由用户本地执行，助手侧做静态校验。
+> 用户已于 2026-12-17 审核通过本计划并授权助手一次完成全部步骤、自行编译解决报错。阶段 0～7 全部完成：`idf.py build` 通过（ESP-IDF v5.5.6-dirty），24 个网络组件全部排除、ELF 无网络符号；用户本地 flash 后逐屏实测确认功能无误，`$MEM` 内存验收通过。唯一遗留是 host golden 重生成与 `make test`（本环境无 `make`/host 二进制，改名截图与 Weather 空壳的 golden 需用户在有 `make` 的环境重生成后跑 `make test`），不影响固件功能。
 
 ## 0. 用户已确认的决策（2026-12-17）
 
@@ -93,4 +93,12 @@
 - 2026-12-17：用户确认四项决策（全删协议栈 / 废弃 Link / 天气与校时处理 / 跳过内存补测），据此成稿，待审核。
 - 2026-12-17：用户更新 app 处置——所有联网 app 完全删除，Controller/Notes 全删，Weather 仅留空壳等后续蓝牙数据。核实 `perm.c` 是本地麦克风权限（os/textview/settings_app 共用）不可随 Notes 删除，据以修订阶段 1/2、保留清单与风险项。
 - 2026-12-17：用户审核通过计划，并确认两项开放决定：删除 `weather.now` complication（`WX_COMPS`）；Link 兼容承诺作废。计划定稿，进入阶段 1a 实施。
-- 2026-12-17：阶段 1a 完成。删除 `apps/controller/`、`apps/notes/` 全目录（含源码/图标/figos.json/scenarios/golden）；`main/main.c` 去两头两注册并把注释改为 9 个 app；`main/CMakeLists.txt` 的 `REQUIRES` 去 controller/notes。静态校验：全仓无 `CONTROLLER_APP`/`NOTES_APP`/`controller.h`/`notes.h` 与字符串查表残留；剩余 9 个 `figos.json` 全部合法；`p2-home.scn` 的 `notes-*` 是通知页截图名（保留），`p3-link.scn` 属阶段 2/6。**待用户本地 `idf.py build` 验证后再进阶段 1b。**
+- 2026-12-17：阶段 1a 完成。删除 `apps/controller/`、`apps/notes/` 全目录（含源码/图标/figos.json/scenarios/golden）；`main/main.c` 去两头两注册并把注释改为 9 个 app；`main/CMakeLists.txt` 的 `REQUIRES` 去 controller/notes。静态校验：全仓无 `CONTROLLER_APP`/`NOTES_APP`/`controller.h`/`notes.h` 与字符串查表残留；剩余 9 个 `figos.json` 全部合法；`p2-home.scn` 的 `notes-*` 是通知页截图名（保留），`p3-link.scn` 属阶段 2/6。用户本地 `idf.py build` 通过。
+- 2026-12-17：阶段 1b 完成。`apps/weather/weather.c` 重写为无网络/无 JSON/无 complication 的离线空壳，`scenarios/tour.scn` 改为 `01-shell`/`02-tile`，显示"等待蓝牙数据"占位；保留 app 注册/入口/图标/TILE；`WX_COMPS` 已清除。构建通过（`HYC.bin` = 0x458a40）。
+- 2026-12-17：阶段 2～3 完成。删 `components/figos/link/`、`sys/wifi_ui.c`、`sys/link_ui.c`、`ui/link_status.c`、`include/fig_link*.h`、`fig_http.h`、`core/net*.c`、`core/portal*.c`、`core/improv.c`、`core/http.c`、`third_party/qrcodegen/` 等；`sys/os.c` 去 Link/WiFi/HTTP frame/init/net_start；`sys/settings_app.c` 过滤 Wi-Fi(1)/已连接设备(2) 行与 About 的 Link 设备名；`sys/qs.c` 删 Wi-Fi tile 并重编号；`core/console.c` 去 Improv poll；`core/pm.c` 去 `esp_wifi_set_ps`；`sys/clock.c` 去 esp_sntp/callback/注册。`perm.c`（麦克风权限）保留。`core/gfx.c`/`core/hwinfo.c` 用本地 `fig_base64` 替换 `mbedtls_base64_encode`，使 mbedTLS 可随 HTTPS 从 figos 的 REQUIRES 移除。
+- 2026-12-17：阶段 4 完成（关键修复）。源码级裁剪已能编译，但 Kconfig 层 `CONFIG_LWIP_ENABLE=n` 会让 IDF 仍编译 `esp_http_server` 并报私有 lwip 依赖错；查明 `CONFIG_ESP_WIFI_ENABLED` 是 IDF 隐藏符号、`sdkconfig.defaults` 的 `=n` 无效，且 IDF 默认编译所有已注册组件。正解是在 `HYC/CMakeLists.txt` 用 `EXCLUDE_COMPONENTS` 从构建中排除 24 个 WiFi/NETIF/lwIP/HTTP/配网组件；同步从 `components/wamr/CMakeLists.txt` 去掉 `REQUIRES lwip`（WAMR 源不含 socket 文件），并给 WAMR 加 `compat/{arpa/inet.h,sys/socket.h}` 私有头提供 `struct iovec`（不再依赖 lwip）。`sdkconfig.defaults` 保留 `CONFIG_LWIP_ENABLE=n` 作双保险；两个分区表删 `phy_init`、保留 `figstore`。
+- 2026-12-17：阶段 5 文案收尾完成。`sys/clock.c`/`sys/fig_clock.h`/`sys/datetime_ui.c` 去 `sntpWord`、SNTP 注释，枚举 `FIG_CLOCK_WIFI`→`FIG_CLOCK_NET`，console `SRC_NAME` 的 "wifi"→"network"，`datetime_ui.c` 所有"通过 Wi-Fi 从网络获取/连接 Wi-Fi 后由网络取代/连接 Wi-Fi 自动校时"改为离线/USB 语义；保留 `clock EPOCH`/`time set`/`time zone`/USB 自动校时/70 时区/RTC 续走。
+- 2026-12-17：阶段 6 完成。HOST 构建侧早前已去 net/link/http/cJSON/mbedtls 源与规则、删 `net_host.c`/`link_test.c`/`http_host.c`/`http_curl.c`、`stubs-net/`、`third_party/cJSON/` 等；本轮删除失效场景 `tools/host/scenarios/p11-wifi.scn`、`p3-link.scn` 及全部 `p11-wifi__*`/`p3-link__*` golden，`os-motion.txt` 去两场景基线；`p2-system.scn` 的 `shot 29-wifi`→`29-volume`（设置页首行现为音量），`p10-time.scn` 的 `shot 24-datetime-wifi`→`24-datetime-synced`，改对应注释；Weather 空壳的 12 张旧联网 golden 删除。playground `LINK_S` 已是离线"离线"占位屏、`playground link` 命令与 `45-link-status.png` 保留。
+- 2026-12-17：整体验证（助手环境，ESP-IDF v5.5.6-dirty）：`idf.py build` 通过，`HYC.bin` = 0x3a9300（39% free，比裁剪前 0x3aa7f0 更小）；`build_components` 中 24 个网络组件全部不在，`xtensa-esp32s3-elf-nm` 扫 ELF 无 `esp_wifi_*`/`esp_netif_*`/`lwip_*`/`httpc_*`/`httpd_*` 符号；源码扫描无产品代码网络 include/调用残留（仅 WAMR 上游未编译文件与本地 compat 头）。HOST 构建与 `figos check`/`make test` 因本环境无 `make`/host 二进制未能运行——改名截图与 Weather 空壳的 golden 需用户在其有 `make` 的环境用 `make update-goldens` 重生成后再 `make test`。
+- 2026-12-18：阶段 7 固件验收通过（用户本地）。`idf.py -p COM3 flash monitor` 烧录后逐屏实测，用户确认"功能没问题"；`$MEM` 实测：int8 free=229155 total=374803 largest=151552 minEver=160572；intDMA free=221415 total=366683 largest=151552 minEver=152832；int32 free=229155 total=374803 largest=151552；psram free=3630548 total=7536640 largest=3604480 minEver=3574320；rtc free=7740 total=8120。对比验收基线（int8 free≈120 KB / minEver≈52 KB）：free≈224 KB、minEver≈157 KB，均大幅提升，无内存告警——移除 WiFi/lwIP 后内部 RAM 显著回收。至此 PLAN-012 固件侧全部完成并验收通过。
+- 遗留（不影响固件功能）：改名截图（p2-system `29-volume`、p10-time `24-datetime-synced`）与 Weather 空壳（`01-shell`/`02-tile`）的 golden 需在用户有 `make` 的环境用 `make update-goldens` 重生成，再跑 `make test` 验证 host 场景；助手环境无 `make`/host 二进制无法执行。
