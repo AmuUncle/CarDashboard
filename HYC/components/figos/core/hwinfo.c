@@ -118,9 +118,11 @@ static void cmd_rtc(const char *a, const char *b)
 
 static void cmd_flashbench(const char *a, const char *b)
 {
-    // asset bank B, unused until updates fill it (1h): then this must move to a scratch region or check updmeta first
+    // PLAN-016: assets_1 now holds the dial bank at its low end. Keep the benchmark in the top 256 KiB scratch
+    // (the bank is ~3.5 MiB) so this command cannot erase the dial resources.
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "assets_1");
-    if (!p || p->size < 0x40000) { printf("@ERR flashbench: no assets_1 partition (layout 2)\n"); return; }
+    if (!p || p->size < 0x400000) { printf("@ERR flashbench: no assets_1 partition (layout 2)\n"); return; }
+    const uint32_t scratch = 0x3C0000;
     uint8_t *page = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL);   // (internal: a PSRAM source would bounce)
     if (!page) { printf("@ERR flashbench: no 4 KB of internal RAM\n"); return; }
     memset(page, 0x5A, 4096);
@@ -129,11 +131,11 @@ static void cmd_flashbench(const char *a, const char *b)
         { "write 256 B page", 0, INT64_MAX, 0, 0 }, { "write 4 KB", 0, INT64_MAX, 0, 0 } };
 #define T(k, call) do { int64_t t0 = esp_timer_get_time(); call; int64_t d = esp_timer_get_time() - t0; \
         m[k].n++; m[k].sum += d; if (d < m[k].min) m[k].min = d; if (d > m[k].max) m[k].max = d; } while (0)
-    for (int i = 0; i < 8; i++) T(0, esp_partition_erase_range(p, 0x10000 + i * 4096, 4096));
-    for (int i = 0; i < 16; i++) T(2, esp_partition_write(p, 0x10000 + i * 256, page, 256));
-    for (int i = 0; i < 4; i++) T(3, esp_partition_write(p, 0x14000 + i * 4096, page, 4096));
-    for (int i = 0; i < 4; i++) T(1, esp_partition_erase_range(p, 0x20000 + i * 0x10000, 0x10000));
-    esp_partition_erase_range(p, 0x10000, 0x10000);
+    for (int i = 0; i < 8; i++) T(0, esp_partition_erase_range(p, scratch + 0x10000 + i * 4096, 4096));
+    for (int i = 0; i < 16; i++) T(2, esp_partition_write(p, scratch + 0x10000 + i * 256, page, 256));
+    for (int i = 0; i < 4; i++) T(3, esp_partition_write(p, scratch + 0x14000 + i * 4096, page, 4096));
+    for (int i = 0; i < 4; i++) T(1, esp_partition_erase_range(p, scratch + 0x20000 + i * 0x10000, 0x10000));
+    esp_partition_erase_range(p, scratch + 0x10000, 0x10000);
     // reads (the store's open: 16 B headers, 4 KB sectors into PSRAM through a 4 KB internal buffer, the old 256 B pieces)
     uint8_t *ps = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
     struct { const char *what; int n; int64_t min, max, sum; } r[4] = {
@@ -141,10 +143,10 @@ static void cmd_flashbench(const char *a, const char *b)
         { "read 4 KB to PSRAM", 0, INT64_MAX, 0, 0 }, { "read 4 KB 256 B a time", 0, INT64_MAX, 0, 0 } };
 #define TR(k, call) do { int64_t t0 = esp_timer_get_time(); call; int64_t d = esp_timer_get_time() - t0; \
         r[k].n++; r[k].sum += d; if (d < r[k].min) r[k].min = d; if (d > r[k].max) r[k].max = d; } while (0)
-    for (int i = 0; i < 32; i++) TR(0, esp_partition_read(p, 0x30000 + i * 4096, page, 16));
-    for (int i = 0; i < 16; i++) TR(1, esp_partition_read(p, 0x30000 + i * 4096, page, 4096));
-    for (int i = 0; ps && i < 16; i++) TR(2, (esp_partition_read(p, 0x30000 + i * 4096, page, 4096), memcpy(ps, page, 4096)));
-    for (int i = 0; i < 8; i++) TR(3, for (int k = 0; k < 16; k++) esp_partition_read(p, 0x30000 + i * 4096 + k * 256, page + k * 256, 256));
+    for (int i = 0; i < 32; i++) TR(0, esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 16));
+    for (int i = 0; i < 16; i++) TR(1, esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 4096));
+    for (int i = 0; ps && i < 16; i++) TR(2, (esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 4096), memcpy(ps, page, 4096)));
+    for (int i = 0; i < 8; i++) TR(3, for (int k = 0; k < 16; k++) esp_partition_read(p, scratch + 0x30000 + i * 4096 + k * 256, page + k * 256, 256));
     heap_caps_free(ps);
     heap_caps_free(page);
     for (int k = 0; k < 4; k++)

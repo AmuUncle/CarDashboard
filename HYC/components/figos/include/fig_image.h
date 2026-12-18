@@ -26,6 +26,10 @@ void fig_image_draw_rgb565(const fig_xf_t *f, const uint8_t *pixels, int w, int 
 /// `token` feeds the frame hash exactly as in fig_image_draw_rgb565().
 void fig_image_draw_rgb888(const fig_xf_t *f, const uint8_t *pixels, int w, int h, float x, float y, float alpha, int token);
 
+/// Draw a w×h RGBA8888 image (r,g,b,a bytes per pixel) through the screen transform at alpha 0…1. Used by the
+/// MotoNav Dog dial's pre-expanded sprites. `token` feeds the frame hash.
+void fig_image_draw_rgba8888(const fig_xf_t *f, const uint8_t *pixels, int w, int h, float x, float y, float alpha, int token);
+
 /// Draw the sequential-RLE red glow (pure red, per-pixel alpha 0…255) over the frame. `token` likewise feeds the hash.
 void fig_image_draw_glow_rle(const fig_xf_t *f, const uint8_t *rle, int segments, float x, float y, float alpha, int token);
 

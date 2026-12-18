@@ -340,6 +340,19 @@ static void parse_cruise_v(const char *p)
     fig__cruise_set_speed(v);
 }
 
+// PLAN-016: #DIAL,n selects one of the 14 MotoNav faces appended after the built-ins. The iOS app is unchanged.
+static void parse_dial(const char *p)
+{
+    int n;
+    if (!bt_parse_int(p + 6, &n, 0, 13)) return;
+    char code[8];
+    snprintf(code, sizeof code, "mn%d", n);
+    fig__face_set(code);
+    char ack[16];
+    snprintf(ack, sizeof ack, "DIAL,%d", n);
+    send_text(ack);
+}
+
 static void parse_cruise_k(const char *p)
 {
     // "#k" (no comma) hides the camera; "#k,<limit>,<dist>" shows it. limit>0 and dist>limit per MotoNav.
@@ -455,7 +468,7 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
 #if FIG_FEATURE_DEBUG_BT_RX
     if (!strncmp(text, "#z,", 3) || !strncmp(text, "#v,", 3) || !strncmp(text, "#k", 2) ||
         !strncmp(text, "#JL,", 4) || !strncmp(text, "#LAYOUT", 7) || !strncmp(text, "#BG", 3) ||
-        !strncmp(text, "#CN,", 4) || !strncmp(text, "#CW,", 4))
+        !strncmp(text, "#CN,", 4) || !strncmp(text, "#CW,", 4) || !strncmp(text, "#DIAL,", 6))
         ESP_LOGI(TAG, "cruise frame %s", text);
 #endif
 
@@ -491,6 +504,7 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     if (strncmp(text, "#BG", 3) == 0) { parse_cruise_bg(text); return; }
     if (strncmp(text, "#CN,", 4) == 0) { fig__cruise_set_road(text + 4); return; }
     if (strncmp(text, "#CW,", 4) == 0) { fig__cruise_set_warn(text + 4); return; }
+    if (strncmp(text, "#DIAL,", 6) == 0) { parse_dial(text); return; }
 
     uint64_t utc = 0;
     int offset = 0;

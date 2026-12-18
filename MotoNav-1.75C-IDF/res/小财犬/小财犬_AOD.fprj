@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-16"?>
+<FaceProject DeviceType="362">
+<Screen Title="小财犬" Bitmap="preview.png">
+<Widget p3:type="FaceWidgetImage" Shape="30" Name="image_01" X="0" Y="0" Width="464" Height="464" Alpha="255" Visible_Src="0" Bitmap="img_0006.png" xmlns:p3="http://www.w3.org/2001/XMLSchema-instance" />
+<Widget p3:type="FaceWidgetDigitalNum" Shape="32" Name="widget_02" X="94" Y="175" Width="64" Height="80" Alpha="255" Visible_Src="0" Digits="2" Alignment="1" Spacing="0" Blanking="0" Value_Src="0811" BitmapList="img_arr_0006_00.png|img_arr_0006_01.png|img_arr_0006_02.png|img_arr_0006_03.png|img_arr_0006_04.png|img_arr_0006_05.png|img_arr_0006_06.png|img_arr_0006_07.png|img_arr_0006_08.png|img_arr_0006_09.png|img_arr_0006_00.png" xmlns:p3="http://www.w3.org/2001/XMLSchema-instance" />
+<Widget p3:type="FaceWidgetDigitalNum" Shape="32" Name="widget_03" X="253" Y="175" Width="64" Height="80" Alpha="255" Visible_Src="0" Digits="2" Alignment="1" Spacing="0" Blanking="0" Value_Src="1011" BitmapList="img_arr_0006_00.png|img_arr_0006_01.png|img_arr_0006_02.png|img_arr_0006_03.png|img_arr_0006_04.png|img_arr_0006_05.png|img_arr_0006_06.png|img_arr_0006_07.png|img_arr_0006_08.png|img_arr_0006_09.png|img_arr_0006_00.png" xmlns:p3="http://www.w3.org/2001/XMLSchema-instance" />
+</Screen>
+</FaceProject>

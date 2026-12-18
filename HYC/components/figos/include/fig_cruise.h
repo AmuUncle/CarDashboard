@@ -30,6 +30,10 @@ typedef struct {
 /// Whether a cruise session is active (#z,1). The app may still read the snapshot when off.
 bool fig_cruise_ready(void);
 const fig_cruise_now_t *fig_cruise_now(void);
+/// The single global vehicle-speed snapshot used by every MotoNav dial. -1: no valid #v has arrived.
+int16_t fig_cruise_speed(void);
+/// Whether at least one valid #v has arrived. Use with fig_cruise_stale() before showing a speed.
+bool fig_cruise_speed_valid(void);
 /// Bumps whenever any cruise state changes.
 uint32_t fig_cruise_version(void);
 /// Whether the user-uploaded background in assets_0 is valid and ready to draw.

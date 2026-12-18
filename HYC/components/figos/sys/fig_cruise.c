@@ -34,6 +34,8 @@ static void touch(void)
 
 bool fig_cruise_ready(void) { return s_have; }
 const fig_cruise_now_t *fig_cruise_now(void) { return s_have ? &s_now : NULL; }
+int16_t fig_cruise_speed(void) { return s_have ? s_now.speed : -1; }
+bool fig_cruise_speed_valid(void) { return s_have && s_now.have_speed; }
 uint32_t fig_cruise_version(void) { return s_version; }
 bool fig_cruise_user_bg_ready(void)
 {

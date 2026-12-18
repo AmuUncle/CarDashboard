@@ -137,6 +137,31 @@ void fig_image_draw_user(const fig_xf_t *f, const uint8_t *pixels, float x, floa
     fig_image_draw_rgb565(f, pixels, 466, 466, x, y, alpha, token);
 }
 
+void fig_image_draw_rgba8888(const fig_xf_t *f, const uint8_t *pixels, int w, int h, float x, float y, float alpha, int token)
+{
+    const float harg[9] = { (float)token, x, y, alpha, (float)w, (float)h, f->k, f->tx, f->ty };
+    gfx_hash_f(212, harg, 9);
+    if (gfx_probing() || !pixels || alpha <= 0) return;
+
+    int cx0, cy0, cx1, cy1, col0, col1, row0, row1;
+    image_clip(f, x, y, w, h, &cx0, &cy0, &cx1, &cy1, &col0, &col1, &row0, &row1);
+    if (col0 >= col1 || row0 >= row1) return;
+
+    gfx_hash_hold(true);
+    for (int row = row0; row < row1; row++) {
+        int py = (int)(FIG_Y(f, y + row) + 0.5f);
+        if (py < cy0 || py >= cy1) continue;
+        const uint8_t *src = pixels + ((size_t)row * w + col0) * 4;
+        for (int col = col0; col < col1; col++, src += 4) {
+            int px = (int)(FIG_X(f, x + col) + 0.5f);
+            if (px < cx0 || px >= cx1 || src[3] == 0) continue;
+            gfx_over(px, py, src[0] / 255.0f, src[1] / 255.0f, src[2] / 255.0f, alpha * src[3] / 255.0f);
+        }
+    }
+    gfx_hash_hold(false);
+    gfx_touch(cx0, cy0, cx1, cy1);
+}
+
 void fig_image_draw_glow_rle(const fig_xf_t *f, const uint8_t *rle, int segments, float x, float y, float alpha, int token)
 {
     const float harg[8] = { (float)token, x, y, alpha, (float)segments, f->k, f->tx, f->ty };

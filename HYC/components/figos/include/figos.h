@@ -140,6 +140,8 @@ void fig_face_app_set(const fig_app_t *app, bool on);
 /// The app asks to be the face: the OS asks the user once (an AlertDialog); on_answer(yes) after (may be NULL). Asked
 /// before: the answer stands (no dialog), on_answer gets it.
 void fig_face_app_request(const fig_app_t *app, void (*on_answer)(bool yes));
+/// Set the watch face by its code now (console and BLE #DIAL); an unknown code does nothing.
+void fig__face_set(const char *code);
 
 // ----- notifications: a card that slides down over whatever shows (4 s), with a sound -----
 
