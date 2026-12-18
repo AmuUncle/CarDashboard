@@ -30,7 +30,8 @@ OS = $(FIGOS)/components/figos
 APP_DIRS ?= $(patsubst %/CMakeLists.txt,%,$(sort $(wildcard $(ROOT)/apps/*/CMakeLists.txt $(FIGOS)/apps/*/CMakeLists.txt)))
 # every font the OS embeds (assets/fonts/fonts.cmake, written by tools/fonts/build-fonts.py)
 FONTS = $(addprefix $(OS)/,$(shell sed -n 's/^ *"\(assets\/[^"]*\)".*/\1/p' $(OS)/assets/fonts/fonts.cmake))
-EMBED = $(FONTS)
+IMAGES = $(addprefix $(OS)/assets/images/,cruise_bg0.bin cruise_bg1.bin cruise_glow.bin)
+EMBED = $(FONTS) $(IMAGES)
 # the panel's size (the board's: 466 the Waveshare 1.75C, 240 the CrowPanel 1.28); each size builds in its own folder
 SIZE ?= 466
 ifeq ($(SIZE),466)
@@ -46,9 +47,9 @@ B := $(abspath $(B))
 # (board, audio, settings and console are played by src/board_host.c)
 # PLAN-012/013: no WiFi, Link, HTTPS or cJSON sources. NimBLE/BLE is firmware-only (bt/ is not in
 # OS_SRCS) and sys/os.c guards its calls with #ifndef HOST, so the host needs no BLE stubs.
-OS_SRCS = core/gfx.c core/imu.c core/place.c core/shapes.c core/shapes_ref.c core/text.c core/text_fonts.c core/theme.c \
+OS_SRCS = core/gfx.c core/image.c core/imu.c core/place.c core/shapes.c core/shapes_ref.c core/text.c core/text_fonts.c core/theme.c \
           ui/spring.c ui/curved_text.c ui/scaling_list.c ui/icons.c ui/list.c ui/widgets.c ui/pill.c ui/circ.c ui/carousel.c ui/dot_dial.c ui/wheels.c ui/mode_dial.c ui/thermo.c ui/ring.c ui/slices.c ui/pad.c ui/dialog.c ui/sheet.c ui/talkbar.c ui/text_edit.c ui/textview.c ui/loading.c \
-          sys/nav.c sys/rotary.c sys/leds.c sys/os.c sys/home.c sys/qs.c sys/settings_app.c sys/clock.c sys/datetime_ui.c sys/notify.c sys/power.c sys/launcher.c sys/tour.c sys/face.c ui/menu.c ui/top_bar.c ui/app_icon.c sys/settings_icon.c sys/perm.c \
+          sys/nav.c sys/rotary.c sys/leds.c sys/os.c sys/home.c sys/qs.c sys/settings_app.c sys/clock.c sys/fig_weather.c sys/fig_cruise.c sys/fig_userbg.c sys/datetime_ui.c sys/notify.c sys/power.c sys/launcher.c sys/tour.c sys/face.c ui/menu.c ui/top_bar.c ui/app_icon.c sys/settings_icon.c sys/perm.c \
           sys/recovery.c sys/recovery_ui.c sys/store_api.c sys/fig_err.c core/part.c core/recstore.c core/store.c core/logring.c core/hwinfo.c core/cdinfo.c
 HOST_SRCS = src/host.c src/host_ext.c src/rtos.c src/board_host.c src/png.c src/probe.c src/sim.c src/textview_test.c src/sys_test.c \
             src/sem.c src/colour.c src/thread_clock.c src/leds_view.c

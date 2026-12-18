@@ -1,0 +1,3 @@
+# What figos check finds in Cruise that is accepted for now: check | screen | label  # why
+# The cruise background is a photograph drawn through fig_image_*; the app still draws only through the OS raster.
+# Speed digits use the DSEG7 role and fixed panel-pixel outline offsets, as in MotoNav's cnNumberOutlined().

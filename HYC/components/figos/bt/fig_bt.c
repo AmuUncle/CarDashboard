@@ -148,9 +148,21 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
             s_auth_notifies = 0;
             ESP_LOGI(TAG, "authenticated handle=%u", event->enc_change.conn_handle);
         } else {
-            fig_bt_authenticated = false;
-            ESP_LOGW(TAG, "encryption change status=%d find=%d handle=%u",
-                     event->enc_change.status, frc, event->enc_change.conn_handle);
+            // MotoNav's BLESecurity 2-arg callback only forwards status==0 to the business
+            // onAuthenticationComplete(). A failed re-key on an already authenticated link
+            // must not demote it: s_auth_start_ms was cleared on the first success, so that
+            // would leave the link connected-but-unauthenticated forever (all RX/TX dropped).
+            bool was_authenticated = fig_bt_authenticated;
+            if (!was_authenticated) {
+                fig_bt_authenticated = false;
+                if (!s_auth_start_ms) s_auth_start_ms = now_ms();
+            }
+            ESP_LOGW(TAG, "encryption change status=%d find=%d handle=%u enc=%d auth=%d bonded=%d keep_authed=%d",
+                     event->enc_change.status, frc, event->enc_change.conn_handle,
+                     frc == 0 ? (int)desc.sec_state.encrypted : -1,
+                     frc == 0 ? (int)desc.sec_state.authenticated : -1,
+                     frc == 0 ? (int)desc.sec_state.bonded : -1,
+                     (int)was_authenticated);
             // MotoNav: a peer that lost its LTK leaves a stale bond that would block the next pairing window.
             if (frc == 0 && event->enc_change.status != 0 && !desc.sec_state.encrypted) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);

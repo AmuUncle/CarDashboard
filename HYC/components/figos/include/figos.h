@@ -38,6 +38,10 @@
 #include "fig_imu.h"
 #include "fig_place.h"
 #include "fig_console.h"
+#include "fig_weather.h"
+#include "fig_cruise.h"
+#include "fig_userbg.h"
+#include "fig_image.h"
 #include "fig_hw.h"
 
 // The C SDK's version. It is experimental: compile your app from source against the firmware it ships in. A later
@@ -168,6 +172,12 @@ void fig_wake_at(const struct fig_app *app, double t);
 void fig_screen_keep_on(const struct fig_app *app, bool on);
 /// The power menu (the bottom button's hold): Change face, Restart, Turn off, Cancel.
 void fig_power_menu(void);
+/// OS-internal: ask the frame loop to open the app with this id (deferred like the console's `open`). Only call
+/// from the loop task. Used by the BLE cruise command to enter the Cruise app on #z,1 (PLAN-015).
+void fig__app_request_open(const char *id);
+/// OS-internal: ask the frame loop to leave this app's screen if it is in front (deferred like open). Used by the
+/// BLE cruise command when #z,0 ends the session (PLAN-015).
+void fig__app_request_close(const char *id);
 /// The OS's own screens, for apps that link to them.
 extern const fig_screen_t FIG_SCREEN_QS, FIG_SCREEN_SETTINGS, FIG_SCREEN_LAUNCHER;
 /// The OS's own Settings artwork (the launcher's Settings entry).

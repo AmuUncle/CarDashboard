@@ -770,8 +770,9 @@ void gfx_end(void)
     { extern volatile int64_t text_raster_us; extern volatile int text_raster_n;
       int64_t d = esp_timer_get_time() - t_begin;
       extern char *nav_prof;
-      if (d > 40000 && !gfx_stats_quiet_slow) ESP_LOGW("gfx", "slow frame: drawing %.1f ms, of it %d glyphs rasterised in %.1f ms; %s", d / 1000.0,
-                                text_raster_n, text_raster_us / 1000.0, nav_prof ? nav_prof : "");
+      extern char *os_prof;
+      if (d > 40000 && !gfx_stats_quiet_slow) ESP_LOGW("gfx", "slow frame: drawing %.1f ms, of it %d glyphs rasterised in %.1f ms; %s | %s", d / 1000.0,
+                                text_raster_n, text_raster_us / 1000.0, nav_prof ? nav_prof : "", os_prof ? os_prof : "");
       text_raster_us = 0; text_raster_n = 0;
       st.ldraw += d; if (d > st.ldraw_max) st.ldraw_max = d; st.frames++;
       st.px += (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); }

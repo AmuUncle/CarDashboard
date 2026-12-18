@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "fig_os.h"
+#include "fig_features.h"                               // FIG_FEATURE_NEVER_SLEEP (build-time screen-off switch)
 #include "fig_hw.h"
 #include "board.h"
 #include "fig_store_int.h"
@@ -326,6 +327,9 @@ static bool dimmed, capSaid;
 
 int fig_screen_off_after(void)
 {
+#if FIG_FEATURE_NEVER_SLEEP
+    return 0;                                           // never auto-off (manual lock still works)
+#else
     if (offAfter < 0) {
         char v[8] = "";
 #ifdef HOST
@@ -337,6 +341,7 @@ int fig_screen_off_after(void)
         if (offAfter < 0 || offAfter > 3600) offAfter = 15;
     }
     return offAfter;
+#endif
 }
 void fig_screen_off_after_set(int sec)
 {
@@ -440,7 +445,7 @@ static void buttons(double tn)
 // ----- the developer kit's board commands (the simulator's words): info, open APP, home -----
 // They run on the console's task; open and home are handed to the frame loop.
 
-static volatile int devReq;                      // 1 open (devApp), 2 home, 3 tour, 4 notify, 5 face, 6 lock
+static volatile int devReq;                      // 1 open, 2 home, 3 tour, 4 notify, 5 face, 6 lock, 7 close (devApp)
 static const fig_app_t *volatile devApp;
 
 static void cmd_info(const char *a, const char *b)
@@ -491,6 +496,24 @@ static void cmd_open(const char *a, const char *b)
         if (!strcmp(apps[i]->id, a) && apps[i]->on_open) { devApp = apps[i]; devReq = 1; printf("@OK open %s\n", a); return; }
     printf("@ERR open: no app %s\n", a ? a : "");
 }
+
+void fig__app_request_open(const char *id)
+{
+    bool found = false;
+    for (int i = 0; id && i < napps; i++)
+        if (!strcmp(apps[i]->id, id) && apps[i]->on_open) {
+            devApp = apps[i]; devReq = 1; found = true; break;
+        }
+    printf("@DBG app_open_req id=%s found=%d apps=%d\n", id ? id : "(null)", (int)found, napps);
+}
+
+void fig__app_request_close(const char *id)
+{
+    bool found = false;
+    for (int i = 0; id && i < napps; i++)
+        if (!strcmp(apps[i]->id, id)) { devApp = apps[i]; devReq = 7; found = true; break; }
+    printf("@DBG app_close_req id=%s found=%d apps=%d\n", id ? id : "(null)", (int)found, napps);
+}
 static void cmd_home(const char *a, const char *b) { devReq = 2; printf("@OK home\n"); }
 static void cmd_tour(const char *a, const char *b) { devReq = 3; printf("@OK tour\n"); }
 // lock: the screen off at once, from the console (tests and measuring)
@@ -536,7 +559,21 @@ static void dev_requests(double tn)
     int r = devReq;
     if (!r) return;
     devReq = 0;
+    printf("@DBG devReq r=%d app=%s\n", r, devApp ? devApp->id : "(null)");
     if (r == 6) { lock(tn); return; }
+    if (r == 7) {
+        const fig_app_t *fg = fig_app_foreground();
+        if (devApp && fg == devApp) {
+            printf("@DBG app_close_call id=%s depth=%d\n", devApp->id, fig_nav_depth());
+            fig_dialogs_close_now();
+            fig_nav_back();
+            printf("@DBG app_close_done depth=%d top=%s\n", fig_nav_depth(),
+                   fig_nav_top() && fig_nav_top()->name ? fig_nav_top()->name : "(null)");
+        } else {
+            printf("@DBG app_close_skip fg=%s\n", fg && fg->id ? fg->id : "(null)");
+        }
+        return;
+    }
     wake(tn);
     if (r == 5) { fig__face_command(devFace); return; }
     if (r == 4) {
@@ -548,7 +585,15 @@ static void dev_requests(double tn)
     fig_dialogs_close_now();
     fig_nav_jump(NULL);
     fig__home_reset();
-    if (r == 1 && devApp && fig_nav_root() != devApp->face_screen) { const void *b = fig__blame_push(devApp); devApp->on_open(); fig__blame_pop(b); }
+    if (r == 1 && devApp && fig_nav_root() != devApp->face_screen) {
+        printf("@DBG app_open_call id=%s root=%d face=%d\n", devApp->id,
+               (int)(fig_nav_root() != NULL), (int)(devApp->face_screen != NULL));
+        const void *b = fig__blame_push(devApp); devApp->on_open(); fig__blame_pop(b);
+        printf("@DBG app_open_done depth=%d top=%s\n", fig_nav_depth(),
+               fig_nav_top() && fig_nav_top()->name ? fig_nav_top()->name : "(null)");
+    } else if (r == 1) {
+        printf("@DBG app_open_skip app=%s\n", devApp ? devApp->id : "(null)");
+    }
     if (r == 3) fig_tour_start();
 }
 
@@ -583,6 +628,20 @@ static void draw_all(void)
 
 static bool skippedLast;              // the last frame drew nothing (the pacing waits one refresh, not k)
 int fig__retained_frames;             // frames that redrew only a screen's moving part (the frame log)
+
+// Temporary frame-phase profiler: the slow-frame log already shows the screen's own time (nav_prof); this adds where
+// the rest of drawing went (the unchanged-frame probe, the still-only probe, the retained region passes). Log only.
+#define OS_PROF 1024
+extern char *nav_prof;                          // nav.c: this pass's screen timings (reset by every nav_draw)
+char *os_prof;
+static void os_prof_add(const char *what, int64_t t0)
+{
+    if (!os_prof) os_prof = heap_caps_calloc(1, OS_PROF, MALLOC_CAP_SPIRAM);
+    if (!os_prof) return;
+    size_t n = strlen(os_prof);
+    if (n < OS_PROF - 24)
+        snprintf(os_prof + n, OS_PROF - n, "%s %.1f; ", what, (esp_timer_get_time() - t0) / 1000.0f);
+}
 
 /// The top screen's moving part, when only it may be drawn: the screen on top and still, nothing over it (a dialog, a
 /// menu or its sheet, a notification card, the tour), drawn at rest (no dialog's transform).
@@ -630,6 +689,7 @@ static bool background_due(int i, double fn)
 
 static void frame(float dt, double tn)
 {
+    if (os_prof) os_prof[0] = 0;
     { extern void fig__nav_deferred(void); fig__nav_deferred(); }   // screen changes other tasks asked for (nav.c: logged)
     int tpx = 0, tpy = 0;
     bool on = board_touch(&tpx, &tpy);  // (locked: each time the loop runs, which is only when something woke it)
@@ -704,10 +764,13 @@ static void frame(float dt, double tn)
     // unchanged frames: when the last frame drawn was the one before it again, draw this one as a probe first (only the
     // hash of what it would draw); the same as the panel shows: nothing is drawn or sent (gfx.h)
     if (!edge && gfx_probe_worth()) {
+        int64_t t0 = esp_timer_get_time();
         phase = "probe";
         gfx_probe_begin();
         draw_all();
-        if (gfx_probe_end()) { gfx_skip(); skippedLast = true; return; }
+        bool same = gfx_probe_end();
+        os_prof_add("probe", t0);
+        if (same) { gfx_skip(); skippedLast = true; return; }
     }
     // a screen's moving part (API 1.9, nav.h draw_moving): when nothing but it changed since the last frame (the frame
     // without it hashes the same), only its box now and last frame's are drawn and sent; the panel keeps the rest
@@ -721,6 +784,7 @@ static void frame(float dt, double tn)
     bool part = nb > 0;
     bool retained = false;
     if (part) {
+        int64_t t0 = esp_timer_get_time();
         phase = "probe (still part)";
         gfx_probe_begin();
         fig__nav_still_only = true;
@@ -728,6 +792,7 @@ static void frame(float dt, double tn)
         fig__nav_still_only = false;
         bool dirty;
         uint32_t h = gfx_probe_hash(&dirty);
+        os_prof_add("still", t0);
         retained = stillValid && !dirty && h == stillHash && gfx_retain_ok();
         stillHash = h; stillValid = !dirty;
     } else stillValid = false;
@@ -767,24 +832,43 @@ static void frame(float dt, double tn)
         }
         memcpy(lastBox, mb, sizeof mb[0] * nb); nLast = nb;
         // one frame: each region drawn under its own clip, then sent region by region (the panel keeps the rest)
+        int64_t t0 = esp_timer_get_time();
         phase = "begin (waiting for the frame to be sent)";
         gfx_begin();
+        os_prof_add("begin", t0);
         phase = "draw";
+        if (os_prof) {                                  // how many regions the merge/cap left us with
+            size_t n = strlen(os_prof);
+            if (n < OS_PROF - 16) snprintf(os_prof + n, OS_PROF - n, "nr%d ", nr);
+        }
+        static const char *rl[3] = { "r0", "r1", "r2" };
+        int64_t t1 = esp_timer_get_time();
         for (int i = 0; i < nr; i++) {
+            int64_t tri = esp_timer_get_time();
             gfx_frame_clip(r[i][0], r[i][1], r[i][2], r[i][3]);
             draw_all();
             gfx_frame_region();
+            os_prof_add(i < 3 ? rl[i] : "rX", tri);
+            if (i == 0 && os_prof) {               // r0 is the slow one: show its box and what its draw_all drew
+                size_t n = strlen(os_prof);
+                if (n < OS_PROF - 240)
+                    snprintf(os_prof + n, OS_PROF - n, "[%d,%d,%d,%d] (%s) ", r[i][0], r[i][1], r[i][2], r[i][3],
+                             nav_prof ? nav_prof : "");
+            }
         }
+        os_prof_add("regions", t1);
         gfx_retain(); fig__retained_frames++;
         phase = "end (queueing the frame)";
         gfx_end();
         return;
     }
     if (part) { memcpy(lastBox, mb, sizeof mb[0] * nb); nLast = nb; }
+    int64_t tf = esp_timer_get_time();
     phase = "begin (waiting for the frame to be sent)";
     gfx_begin();
     phase = "draw";
     draw_all();
+    os_prof_add("full", tf);
     phase = "end (queueing the frame)";
     gfx_end();
 }
@@ -955,6 +1039,9 @@ void fig_run(void)
     vSemaphoreDelete(up);
     esp_task_wdt_reset();
     recovery_poll();
+    { extern void fig__weather_init(void); fig__weather_init(); }   // PLAN-014: RAM weather snapshot + `weather` command
+    { extern void fig__cruise_init(void); fig__cruise_init(); }     // PLAN-015: RAM cruise snapshot + `cruise` command
+    { extern void fig__userbg_init(void); fig__userbg_init(); }     // PLAN-015: load the uploaded cruise background
 #ifndef HOST
     phase = "boot: bluetooth";
     { extern void fig_bt_init(void); fig_bt_init(); }   // before pm/audio: the controller takes its internal DMA first

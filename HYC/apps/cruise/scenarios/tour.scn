@@ -1,0 +1,21 @@
+# Cruise's tour covers the two shell states HOST can reach without BLE: the RAM-only dashboard with no data (the
+# NO DATA overlay) and the exit dialog. Live speed, both layouts and the red ring are exercised by the real MotoNav
+# app in the acceptance run, not by a serial simulation command.
+wait 0.5
+open cruise
+wait 1.0
+expect screen cruise
+shot 01-nodata
+# The top button asks before leaving the cruise app.
+button top press
+wait 0.8
+expect dialog
+shot 02-exit-dialog
+tap 168 358
+wait 0.6
+shot 03-dismissed
+home
+wait 0.5
+swipe left
+wait 1.2
+shot 04-tile

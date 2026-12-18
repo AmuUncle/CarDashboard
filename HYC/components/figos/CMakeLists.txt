@@ -9,10 +9,10 @@ if(figos_board STREQUAL "crowpanel-1.28")
 else()
   set(FIGOS_BOARD_SRCS "core/board.c" "core/qspi_io.c")
 endif()
-idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/shapes.c" "core/shapes_ref.c" "core/text.c" "core/text_fonts.c"
+idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/image.c" "core/shapes.c" "core/shapes_ref.c" "core/text.c" "core/text_fonts.c"
                             "core/theme.c" "core/audio.c" "core/settings.c" "core/imu.c" "core/place.c" "core/console.c" "core/perf.c" "core/pm.c" "core/hwinfo.c"
                             "ui/spring.c" "ui/curved_text.c" "ui/scaling_list.c" "ui/icons.c" "ui/list.c" "ui/widgets.c" "ui/pill.c" "ui/circ.c" "ui/carousel.c" "ui/dot_dial.c" "ui/wheels.c" "ui/mode_dial.c" "ui/thermo.c" "ui/ring.c" "ui/slices.c" "ui/pad.c" "ui/dialog.c" "ui/sheet.c" "ui/talkbar.c" "ui/text_edit.c" "ui/textview.c" "ui/loading.c"
-                            "sys/nav.c" "sys/rotary.c" "sys/leds.c" "sys/os.c" "sys/home.c" "sys/qs.c" "sys/settings_app.c" "sys/clock.c" "sys/datetime_ui.c" "sys/notify.c" "sys/power.c" "sys/launcher.c" "sys/tour.c" "sys/face.c" "ui/menu.c" "ui/top_bar.c" "ui/app_icon.c" "sys/settings_icon.c"
+                            "sys/nav.c" "sys/rotary.c" "sys/leds.c" "sys/os.c" "sys/home.c" "sys/qs.c" "sys/settings_app.c" "sys/clock.c" "sys/fig_weather.c" "sys/fig_cruise.c" "sys/fig_userbg.c" "sys/datetime_ui.c" "sys/notify.c" "sys/power.c" "sys/launcher.c" "sys/tour.c" "sys/face.c" "ui/menu.c" "ui/top_bar.c" "ui/app_icon.c" "sys/settings_icon.c"
                             "core/secret.c" "sys/perm.c" "sys/recovery.c" "sys/recovery_ui.c" "sys/store_api.c" "sys/fig_err.c" "core/part.c" "core/recstore.c" "core/store.c" "core/logring.c" "core/cdinfo.c"
                             "third_party/monocypher/monocypher.c"
                             "sys/wasm_apps.c"
@@ -21,5 +21,6 @@ idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/shapes.c" "co
                        PRIV_INCLUDE_DIRS "core" "ui" "sys" "third_party/monocypher" "."
                        REQUIRES esp_lcd esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag nvs_flash esp_timer bt
                                 espressif__esp_lcd_co5300 espressif__esp_codec_dev waveshare__esp32_s3_touch_amoled_1_75c espressif__esp_lcd_gc9a01 espressif__led_strip esp_driver_spi esp_driver_pcnt esp_driver_rmt esp_driver_ledc esp_mm esp_hw_support esp_pm esp_partition spi_flash espcoredump esp_app_format wamr
-                       EMBED_FILES ${FIGOS_FONT_FILES} "assets/test/dictation.pcm")
+                       EMBED_FILES ${FIGOS_FONT_FILES} "assets/test/dictation.pcm"
+                                  "assets/images/cruise_bg0.bin" "assets/images/cruise_bg1.bin" "assets/images/cruise_glow.bin")
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-unused-function -Wno-unused-variable)

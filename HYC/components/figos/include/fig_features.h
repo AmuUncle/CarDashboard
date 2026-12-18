@@ -6,6 +6,8 @@
 #ifdef HOST
 // The simulator has no sdkconfig. Keep these in sync with the Kconfig defaults below.
 #define FIG_FEATURE_MANUAL_TIME 0
+#define FIG_FEATURE_NEVER_SLEEP 1
+#define FIG_FEATURE_DEBUG_BT_RX 0
 #else
 #include "sdkconfig.h"
 #ifndef FIG_FEATURE_MANUAL_TIME
@@ -13,6 +15,20 @@
 #define FIG_FEATURE_MANUAL_TIME CONFIG_FIG_MANUAL_TIME
 #else
 #define FIG_FEATURE_MANUAL_TIME 0
+#endif
+#endif
+#ifndef FIG_FEATURE_NEVER_SLEEP
+#ifdef CONFIG_FIG_NEVER_SLEEP
+#define FIG_FEATURE_NEVER_SLEEP CONFIG_FIG_NEVER_SLEEP
+#else
+#define FIG_FEATURE_NEVER_SLEEP 1
+#endif
+#endif
+#ifndef FIG_FEATURE_DEBUG_BT_RX
+#ifdef CONFIG_FIG_DEBUG_BT_RX
+#define FIG_FEATURE_DEBUG_BT_RX CONFIG_FIG_DEBUG_BT_RX
+#else
+#define FIG_FEATURE_DEBUG_BT_RX 0
 #endif
 #endif
 #endif

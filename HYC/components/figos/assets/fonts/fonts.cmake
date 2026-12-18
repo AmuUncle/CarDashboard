@@ -38,4 +38,5 @@ set(FIGOS_FONT_FILES
     "assets/MonaspaceNeon-Medium.otf"
     "assets/MonaSans-Medium.ttf"
     "assets/MonaSans-SemiBold.ttf"
+    "assets/fonts/DSEG7Classic-Bold.ttf"
     "assets/fonts/HarmonyOSSansSC-24.ttf")

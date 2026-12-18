@@ -1,0 +1,2 @@
+# Cruise: an app on figOS's public API and nothing else.
+idf_component_register(SRCS "cruise.c" "cruise_icon.c" INCLUDE_DIRS "." REQUIRES figos)

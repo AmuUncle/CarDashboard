@@ -80,4 +80,7 @@ static inline fig_color_t fig_color_dim(fig_color_t c, float k) { return (fig_co
 // For a still screen with one small moving part (a ball): the frame loop draws the whole frame through a clip around
 // the part (where it is now and where it was), sends only that, and the panel keeps showing the rest. Every writer
 // honours the clip (shapes, text, rows); a bitmap blit that can't is trimmed back to it at gfx_end.
+/// The current retained-frame clip in reference pixels, or false when drawing a whole frame. A screen's .draw_moving
+/// can use it to skip parts outside the region being redrawn (clipping hides their pixels, but not their layout cost).
+bool gfx_frame_clip_get(int *x0, int *y0, int *x1, int *y1);
 

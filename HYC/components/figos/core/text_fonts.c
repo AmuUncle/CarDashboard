@@ -40,6 +40,7 @@ extern const uint8_t tf_gsf_w520_wd100_op52_tnum_r0_digits[] asm("_binary_Google
 extern const uint8_t tf_mono[] asm("_binary_MonaspaceNeon_Medium_otf_start");
 extern const uint8_t tf_mona_medium[] asm("_binary_MonaSans_Medium_ttf_start");
 extern const uint8_t tf_mona_semibold[] asm("_binary_MonaSans_SemiBold_ttf_start");
+extern const uint8_t tf_dseg7[] asm("_binary_DSEG7Classic_Bold_ttf_start");
 extern const uint8_t tf_cn_24[] asm("_binary_HarmonyOSSansSC_24_ttf_start");
 
 const text_font_info text_fonts[TF_COUNT] = {
@@ -81,6 +82,7 @@ const text_font_info text_fonts[TF_COUNT] = {
     [TF_MONO] = { "MonaspaceNeon-Medium", tf_mono },
     [TF_MONA_MEDIUM] = { "MonaSans-Medium", tf_mona_medium },
     [TF_MONA_SEMIBOLD] = { "MonaSans-SemiBold", tf_mona_semibold },
+    [TF_DSEG7] = { "DSEG7Classic-Bold", tf_dseg7 },
     [TF_CN_24] = { "HarmonyOSSansSC-24", tf_cn_24 },
 };
 
@@ -204,3 +206,5 @@ const fig_text_style_t FIG_TYPE_CN_FACE_COMPANION = { TF_CN_24, 118, 118, -1.0f 
 const fig_text_style_t FIG_TYPE_CN_FACE_CARD = { TF_CN_24, 104, 104, -1.0f };
 // Chinese text role (PLAN-003, legacy 24 px): prefer FIG_TYPE_CN_<ROLE> for UI copy.
 const fig_text_style_t FIG_TYPE_CN_24 = { TF_CN_24, 24, 28, 0.0f };
+// Cruise speed digits (PLAN-015): the app draws the outline/shadow at fixed 1 px/2 px offsets.
+const fig_text_style_t FIG_TYPE_SPD80 = { TF_SPD80, 80, 80, 0.0f };

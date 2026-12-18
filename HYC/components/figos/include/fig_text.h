@@ -64,6 +64,8 @@ extern const fig_text_style_t
     FIG_TYPE_CN_FACE_MODULAR, FIG_TYPE_CN_FACE_BOLD, FIG_TYPE_CN_FACE_COMPANION, FIG_TYPE_CN_FACE_CARD;
 // Chinese text (PLAN-003, legacy 24 px): prefer the FIG_TYPE_CN_<ROLE> roles above for UI copy.
 extern const fig_text_style_t FIG_TYPE_CN_24;
+// Cruise speed digits (PLAN-015): DSEG7Classic-Bold, 80 px. The outline/shadow is drawn by the Cruise app.
+extern const fig_text_style_t FIG_TYPE_SPD80;
 
 /// The same style k times as large (size, line height and tracking; the font stays: its optical size doesn't change).
 fig_text_style_t fig_text_scaled(const fig_text_style_t *st, float k);

@@ -42,6 +42,7 @@ typedef enum {
     TF_MONO,   // MonaspaceNeon-Medium.otf
     TF_MONA_MEDIUM,   // MonaSans-Medium.ttf
     TF_MONA_SEMIBOLD,   // MonaSans-SemiBold.ttf
+    TF_DSEG7,   // DSEG7Classic-Bold.ttf
     TF_CN_24,   // HarmonyOSSansSC-24.ttf (Chinese, 3500+symbols subset, 24 px)
     TF_COUNT
 } text_font_id;
@@ -90,3 +91,5 @@ extern const text_font_info text_fonts[TF_COUNT];
 #define TF_FACE_CARD TF_GSF_W520_WD100_OP52_TNUM_R0_DIGITS
 // Chinese text role (PLAN-003): use FIG_TYPE_CN_24 with fig_text_* to draw Chinese.
 #define TF_CN TF_CN_24
+// Cruise speed digits (PLAN-015): DSEG7Classic-Bold at 80 px, tabular by design.
+#define TF_SPD80 TF_DSEG7

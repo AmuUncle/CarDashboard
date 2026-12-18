@@ -3,9 +3,16 @@
 // UUID byte order follows MotoNav's BLE_UUID128_INIT (little-endian) exactly.
 
 #include "fig_bt.h"
+#include "figos.h"                                      // fig__app_request_open (deferred app open from #z,1)
+#include "fig_features.h"                               // FIG_FEATURE_DEBUG_BT_RX
 #include "fig_bt_internal.h"
 #include "fig_clock.h"
+#include "fig_weather.h"
+#include "fig_cruise.h"
+#include "fig_userbg.h"
 
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -157,7 +164,7 @@ void fig_bt_rx_push(const uint8_t *data, uint16_t len)
 
 void fig_bt_rx_pump(void)
 {
-    for (int i = 0; i < 30; i++) {
+    for (int i = 0; i < FIG_BT_RXQ_SLOTS; i++) {   // drain the whole queue: a 434 KB upload must not overflow it
         fig_bt_rx_msg_t m;
         bool got = false;
         portENTER_CRITICAL(&s_rx_mux);
@@ -168,7 +175,12 @@ void fig_bt_rx_pump(void)
         }
         portEXIT_CRITICAL(&s_rx_mux);
         if (!got) break;
-        if (m.epoch != fig_bt_epoch) continue;   // queued before a reconnect: never apply it to the new link
+        if (m.epoch != fig_bt_epoch) {           // queued before a reconnect: never apply it to the new link
+#if FIG_FEATURE_DEBUG_BT_RX
+            ESP_LOGW(TAG, "BT RX drop epoch=%u now=%u", (unsigned)m.epoch, (unsigned)fig_bt_epoch);
+#endif
+            continue;
+        }
         fig_bt_handle_message(m.data, m.len);
     }
 }
@@ -201,19 +213,284 @@ static bool parse_fixed_time(const char *p, uint64_t *seconds, int *offset)
     return true;
 }
 
+static bool bt_parse_int(const char *s, int *out, int lo, int hi)
+{
+    if (!s || !*s) return false;
+    char *end = NULL;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (errno || !end || *end) return false;
+    if (v < lo || v > hi) return false;
+    *out = (int)v;
+    return true;
+}
+
+// MotoNav PLAN-074: "#W,<icon>,<tempC>,<HH:mm>,H,<count>,<hour>,<icon>,<temp>,<pop>...". The phone currently sends H
+// frames only; D is discarded rather than half-parsed. Any bad field discards the whole frame.
+static bool parse_weather_w(const char *p, fig_weather_now_t *out)
+{
+    if (strncmp(p, "#W,", 3) != 0) return false;
+    char *tok[32];
+    int n = 0;
+    char *save = NULL;
+    strtok_r((char *)p, ",", &save);                    // "#W"
+    while (n < 32) {
+        char *t = strtok_r(NULL, ",", &save);
+        if (!t) break;
+        tok[n++] = t;
+    }
+    if (n < 5) return false;
+
+    int icon, temp, count;
+    if (!bt_parse_int(tok[0], &icon, 0, 11)) return false;
+    if (!bt_parse_int(tok[1], &temp, -100, 70)) return false;
+    const char *hm = tok[2];
+    if (strlen(hm) != 5 || hm[2] != ':' ||
+        hm[0] < '0' || hm[0] > '9' || hm[1] < '0' || hm[1] > '9' ||
+        hm[3] < '0' || hm[3] > '9' || hm[4] < '0' || hm[4] > '9') return false;
+    if (((hm[0] - '0') * 10 + hm[1] - '0') > 23 ||
+        ((hm[3] - '0') * 10 + hm[4] - '0') > 59) return false;
+    if (strcmp(tok[3], "H") != 0) return false;         // D (legacy by-day) is out of scope
+    if (!bt_parse_int(tok[4], &count, 0, FIG_WEATHER_HOURLY_MAX)) return false;
+    if (n < 5 + count * 4) return false;
+
+    memset(out, 0, sizeof *out);
+    out->icon = (uint8_t)icon;
+    out->temp = (int16_t)temp;
+    memcpy(out->time, hm, 6);
+    out->hourly = true;
+    out->count = (uint8_t)count;
+    for (int i = 0; i < count; i++) {
+        int h, hi, ht, hp, b = 5 + i * 4;
+        if (!bt_parse_int(tok[b], &h, 0, 23)) return false;
+        if (!bt_parse_int(tok[b + 1], &hi, 0, 11)) return false;
+        if (!bt_parse_int(tok[b + 2], &ht, -100, 70)) return false;
+        if (!bt_parse_int(tok[b + 3], &hp, 0, 100)) return false;
+        out->hours[i].hour = (uint8_t)h;
+        out->hours[i].icon = (uint8_t)hi;
+        out->hours[i].temp = (int16_t)ht;
+        out->hours[i].pop = (uint8_t)hp;
+    }
+    return true;
+}
+
+// "#WX,<aqi>,<alertCount| -1>,<level>,<rainN>,<hash>,<rain0>...". Up to 24 minute-rain bars.
+static bool parse_weather_wx(const char *p, fig_weather_extra_t *out)
+{
+    if (strncmp(p, "#WX,", 4) != 0) return false;
+    char *tok[32];
+    int n = 0;
+    char *save = NULL;
+    strtok_r((char *)p, ",", &save);                    // "#WX"
+    while (n < 32) {
+        char *t = strtok_r(NULL, ",", &save);
+        if (!t) break;
+        tok[n++] = t;
+    }
+    if (n < 5) return false;
+
+    int aqi, alerts, level, rain_n, tag;
+    if (!bt_parse_int(tok[0], &aqi, -1, 999)) return false;
+    if (!bt_parse_int(tok[1], &alerts, -1, 999)) return false;
+    if (!bt_parse_int(tok[2], &level, 0, 4)) return false;
+    if (!bt_parse_int(tok[3], &rain_n, 0, FIG_WEATHER_RAIN_MAX)) return false;
+    if (!bt_parse_int(tok[4], &tag, 0, 0x7fffffff)) return false;
+    if (n < 5 + rain_n) return false;
+
+    memset(out, 0, sizeof *out);
+    out->aqi = (int16_t)aqi;
+    out->alerts = (int16_t)alerts;
+    out->level = (uint8_t)level;
+    out->rain_n = (uint8_t)rain_n;
+    out->tag = (uint32_t)tag;
+    for (int i = 0; i < rain_n; i++) {
+        int v;
+        if (!bt_parse_int(tok[5 + i], &v, -1, 9999)) return false;
+        out->rain[i] = (int16_t)v;
+    }
+    return true;
+}
+
+// PLAN-015: cruise commands. #z sets cruiseOn; #v speed; #k camera; #JL journey; #LAYOUT/#BG with ACK; #CN/#CW
+// carry UTF-8 text that may itself contain commas, so they take the whole remainder rather than strtok fields.
+static void send_text(const char *s)
+{
+    fig_bt_notify((const uint8_t *)s, (uint16_t)strlen(s));
+}
+
+static void parse_cruise_z(const char *p)
+{
+    // "#z,1" enters; "#z,0" only clears cruiseOn (MotoNav: cruiseExit is a separate, fuller transition).
+    int on;
+    if (!bt_parse_int(p + 3, &on, 0, 1)) return;
+    ESP_LOGI(TAG, "PLAN-015 #z parsed on=%d", on);
+    if (on) {
+        fig__cruise_enter();
+        fig__app_request_open("cruise");                 // deferred to the frame loop, never in a BLE callback
+    } else {
+        fig__cruise_exit();
+        fig__app_request_close("cruise");                // phone ended the session: leave the cruise screen too
+    }
+}
+
+static void parse_cruise_v(const char *p)
+{
+    int v;
+    if (!bt_parse_int(p + 3, &v, -1, 999)) return;
+    fig__cruise_set_speed(v);
+}
+
+static void parse_cruise_k(const char *p)
+{
+    // "#k" (no comma) hides the camera; "#k,<limit>,<dist>" shows it. limit>0 and dist>limit per MotoNav.
+    p += 2;
+    if (*p != ',') { fig__cruise_set_cam(false, 0, 0); return; }
+    char *comma, *end;
+    errno = 0;
+    long limit = strtol(p + 1, &comma, 10);
+    if (errno || comma == p + 1 || *comma != ',') return; // malformed: whole frame dropped
+    errno = 0;
+    long dist = strtol(comma + 1, &end, 10);
+    if (errno || end == comma + 1 || *end) return;
+    if (limit <= 0 || dist <= limit) return;
+    if (limit > 32767 || dist > 32767) return;
+    fig__cruise_set_cam(true, (int)limit, (int)dist);
+}
+
+static void parse_cruise_jl(const char *p)
+{
+    long m, s;
+    char *end = NULL;
+    errno = 0;
+    m = strtol(p + 4, &end, 10);
+    if (errno || end == p + 4 || *end != ',') return;
+    errno = 0;
+    s = strtol(end + 1, &end, 10);
+    if (errno || *end) return;
+    if (m < 0 || s < 0) return;
+    fig__cruise_set_journey((uint32_t)m, (uint32_t)s);
+}
+
+static void parse_cruise_layout(const char *p)
+{
+    if (strcmp(p, "#LAYOUT?") == 0) {
+        const fig_cruise_now_t *n = fig_cruise_now();
+        char b[16];
+        snprintf(b, sizeof b, "LAYOUT,%u", (unsigned)(n ? n->layout : 1));
+        send_text(b);
+        return;
+    }
+    int n;
+    if (!bt_parse_int(p + 8, &n, 0, 1)) return;           // CRUISE_LAYOUT_MAX=2 -> 0/1 only
+    fig__cruise_set_layout((uint8_t)n);
+    char b[16];
+    snprintf(b, sizeof b, "LAYOUT,%u", (unsigned)n);
+    send_text(b);
+}
+
+static void parse_cruise_bg(const char *p)
+{
+    if (strcmp(p, "#BG?") == 0) {
+        const fig_cruise_now_t *n = fig_cruise_now();
+        char b[16];
+        snprintf(b, sizeof b, "BG,%u,%u", (unsigned)(n ? n->bg : 0), (unsigned)FIG_CRUISE_BG_COUNT);
+        send_text(b);
+        return;
+    }
+    int n;
+    if (!bt_parse_int(p + 4, &n, 0, FIG_CRUISE_BG_COUNT - 1)) return;
+    if (n == FIG_CRUISE_BG_USER && !fig_cruise_user_bg_ready()) {
+        send_text("BGERR,user");                          // no uploaded image yet
+        return;
+    }
+    fig__cruise_set_bg((uint8_t)n);
+    char b[16];
+    snprintf(b, sizeof b, "BG,%u", (unsigned)n);
+    send_text(b);
+}
+
 void fig_bt_handle_message(const uint8_t *data, uint16_t len)
 {
+#if FIG_FEATURE_DEBUG_BT_RX
+    if (!fig_bt_connected || !fig_bt_authenticated || !data || !len) {
+        char head[40];
+        int n = data && len ? (len < sizeof head - 1 ? (int)len : (int)sizeof head - 1) : 0;
+        if (n > 0) memcpy(head, data, (size_t)n);
+        head[n] = 0;
+        ESP_LOGW(TAG, "BT RX drop auth c=%d a=%d len=%u head=%s",
+                 (int)fig_bt_connected, (int)fig_bt_authenticated, (unsigned)len, head);
+        return;
+    }
+#else
     if (!fig_bt_connected || !fig_bt_authenticated || !data || !len) return;
+#endif
+
+#if FIG_FEATURE_DEBUG_BT_RX
+    if (data[0] == 'M' && len >= 15) {
+        // Bulk frames are binary: never print them with %s (the terminal decoder sees invalid UTF-8).
+        ESP_LOGI(TAG, "BT RX bulk len=%u type=%u id=%u parts=%u seq=%u total=%u off=%u",
+                 (unsigned)len, (unsigned)data[1], (unsigned)data[2],
+                 (unsigned)((uint32_t)data[3] | ((uint32_t)data[4] << 8)),
+                 (unsigned)((uint32_t)data[5] | ((uint32_t)data[6] << 8)),
+                 (unsigned)((uint32_t)data[7] | ((uint32_t)data[8] << 8) |
+                            ((uint32_t)data[9] << 16) | ((uint32_t)data[10] << 24)),
+                 (unsigned)((uint32_t)data[11] | ((uint32_t)data[12] << 8) |
+                            ((uint32_t)data[13] << 16) | ((uint32_t)data[14] << 24)));
+    } else {
+        char head[40];
+        int n = len < sizeof head - 1 ? (int)len : (int)sizeof head - 1;
+        memcpy(head, data, n); head[n] = 0;
+        ESP_LOGI(TAG, "BT RX len=%u head=%s", (unsigned)len, head);
+    }
+#endif
+
+    // PLAN-015: binary bulk frames ('M') are not text; hand them to the user-background receiver before the
+    // string commands below (they contain NUL bytes and must never go through strtok/strncmp).
+    if (data[0] == 'M') { fig__userbg_feed(data, len); return; }
+
     char text[FIG_BT_RXQ_MAX + 1];
     memcpy(text, data, len);
     text[len] = 0;
+
+#if FIG_FEATURE_DEBUG_BT_RX
+    if (!strncmp(text, "#z,", 3) || !strncmp(text, "#v,", 3) || !strncmp(text, "#k", 2) ||
+        !strncmp(text, "#JL,", 4) || !strncmp(text, "#LAYOUT", 7) || !strncmp(text, "#BG", 3) ||
+        !strncmp(text, "#CN,", 4) || !strncmp(text, "#CW,", 4))
+        ESP_LOGI(TAG, "cruise frame %s", text);
+#endif
 
     if (len == 1 && text[0] == 'P') return;             // heartbeat: last_rx was updated on enqueue
 
     if (len == 7 && memcmp(text, "#UNPAIR", 7) == 0) {
         fig_bt_unpair_other();
+        fig__cruise_reset();                             // PLAN-015: pairing change drops the stale cruise snapshot
         return;
     }
+
+    if (len == 8 && memcmp(text, "#WXRESET", 8) == 0) {
+        fig__weather_reset_extra();
+        return;
+    }
+    if (strncmp(text, "#W,", 3) == 0) {
+        fig_weather_now_t now;
+        if (parse_weather_w(text, &now)) fig__weather_set_now(&now);
+        return;                                          // recognized frame: invalid data is silently dropped
+    }
+    if (strncmp(text, "#WX,", 4) == 0) {
+        fig_weather_extra_t extra;
+        if (parse_weather_wx(text, &extra)) fig__weather_set_extra(&extra);
+        return;
+    }
+
+    // PLAN-015: cruise commands. Each returns here so an unknown/malformed frame is silently dropped.
+    if (strncmp(text, "#z,", 3) == 0) { parse_cruise_z(text); return; }
+    if (strncmp(text, "#v,", 3) == 0) { parse_cruise_v(text); return; }
+    if (strncmp(text, "#k", 2) == 0)  { parse_cruise_k(text); return; }
+    if (strncmp(text, "#JL,", 4) == 0){ parse_cruise_jl(text); return; }
+    if (strncmp(text, "#LAYOUT", 7) == 0) { parse_cruise_layout(text); return; }
+    if (strncmp(text, "#BG", 3) == 0) { parse_cruise_bg(text); return; }
+    if (strncmp(text, "#CN,", 4) == 0) { fig__cruise_set_road(text + 4); return; }
+    if (strncmp(text, "#CW,", 4) == 0) { fig__cruise_set_warn(text + 4); return; }
 
     uint64_t utc = 0;
     int offset = 0;

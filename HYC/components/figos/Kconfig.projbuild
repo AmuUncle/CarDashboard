@@ -9,4 +9,21 @@ config FIG_MANUAL_TIME
         out with #if FIG_FEATURE_MANUAL_TIME (fig_features.h); the Date & time screen stays read-only.
         USB (clock EPOCH) and the BLE #TIME channel still set the clock regardless of this option.
 
+config FIG_NEVER_SLEEP
+    bool "Never sleep automatically"
+    default y
+    help
+        Disable the automatic screen-off timer (and its dim step) so the panel stays on while debugging.
+        Manual lock (the bottom button's double press, `lock`, the Quick Settings tile) still turns it off.
+        Compiles to FIG_FEATURE_NEVER_SLEEP in fig_features.h; the HOST build defaults it to 1 as well.
+
+config FIG_DEBUG_BT_RX
+    bool "Log BLE RX frames"
+    default n
+    help
+        Log every inbound NUS frame (length and a short head) and dropped stale-epoch frames. Useful while
+        checking whether the phone is still pushing cruise frames or the parser is discarding them.
+        Off by default: per-frame bulk logs flood the console and slow large uploads. Compiles to
+        FIG_FEATURE_DEBUG_BT_RX in fig_features.h; override with -DFIG_FEATURE_DEBUG_BT_RX=1.
+
 endmenu

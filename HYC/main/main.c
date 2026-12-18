@@ -6,6 +6,7 @@
 #include "hyc_diag.h"
 #include "tiltmaze.h"
 #include "weather.h"
+#include "cruise.h"
 #include "level.h"
 #include "tiles.h"
 #include "pomodoro.h"
@@ -23,6 +24,7 @@ void app_main(void)
     fig_app_register(&TILES_APP);
     fig_app_register(&LEVEL_APP);
     fig_app_register(&WEATHER_APP);
+    fig_app_register(&CRUISE_APP);
     fig_app_register(&TILTMAZE_APP);
     fig_app_register(&PLAYGROUND_APP);
     hyc_diag_init();
