@@ -9,8 +9,8 @@ committed arrays and writes little-endian raw files that figos embeds with EMBED
 No Pillow / numpy required. Run from anywhere inside the workspace:
     python HYC/tools/gen_cruise_assets.py
 Outputs (HYC/components/figos/assets/images/):
-    cruise_bg0.bin   466*466*2 = 434312 bytes   uint16_t RGB565, row-major
-    cruise_bg1.bin   466*466*2 = 434312 bytes
+    cruise_bg0.bin   466*466*3 = 651468 bytes   RGB888, row-major (expanded from the RGB565 source)
+    cruise_bg1.bin   466*466*3 = 651468 bytes
     cruise_glow.bin  34105*2   = 68210  bytes   RLE pairs, row-major
 """
 import re
@@ -33,14 +33,20 @@ def hexes(name):
     return [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", s)]
 
 
-def write_u16(name, values, count, path):
+def write_rgb888(name, values, count, path):
+    """Expand the source's RGB565 words exactly like image.c's r5/g6/b5, once at build time."""
     if len(values) != count:
         sys.exit("%s: expected %d values, got %d" % (name, count, len(values)))
-    out = bytearray()
-    for v in values:
-        if v < 0 or v > 0xFFFF:
-            sys.exit("%s: value out of uint16: %d" % (name, v))
-        out += v.to_bytes(2, "little")
+    out = bytearray(count * 3)
+    for i, p in enumerate(values):
+        if p < 0 or p > 0xFFFF:
+            sys.exit("%s: value out of uint16: %d" % (name, p))
+        r = (p >> 11) & 0x1F
+        g = (p >> 5) & 0x3F
+        b = p & 0x1F
+        out[3 * i] = (r << 3) | (r >> 2)
+        out[3 * i + 1] = (g << 2) | (g >> 4)
+        out[3 * i + 2] = (b << 3) | (b >> 2)
     path.write_bytes(out)
     print("%s: %d bytes" % (path.name, len(out)))
 
@@ -59,8 +65,8 @@ def write_u8(name, values, count, path):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    write_u16("cruise_bg.cpp", hexes("cruise_bg.cpp"), PIXELS, OUT / "cruise_bg0.bin")
-    write_u16("cruise_bg2.cpp", hexes("cruise_bg2.cpp"), PIXELS, OUT / "cruise_bg1.bin")
+    write_rgb888("cruise_bg.cpp", hexes("cruise_bg.cpp"), PIXELS, OUT / "cruise_bg0.bin")
+    write_rgb888("cruise_bg2.cpp", hexes("cruise_bg2.cpp"), PIXELS, OUT / "cruise_bg1.bin")
     write_u8("cruise_glow.cpp", hexes("cruise_glow.cpp"), SEGMENTS * 2, OUT / "cruise_glow.bin")
 
 

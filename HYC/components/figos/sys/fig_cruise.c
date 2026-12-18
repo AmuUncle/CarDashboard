@@ -3,6 +3,8 @@
 // are persisted with the system settings (global keys, as in MotoNav's motonav namespace); everything else is RAM only.
 #include "fig_cruise.h"
 
+#include "fig_features.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,7 +35,14 @@ static void touch(void)
 bool fig_cruise_ready(void) { return s_have; }
 const fig_cruise_now_t *fig_cruise_now(void) { return s_have ? &s_now : NULL; }
 uint32_t fig_cruise_version(void) { return s_version; }
-bool fig_cruise_user_bg_ready(void) { return s_user_bg_ready; }
+bool fig_cruise_user_bg_ready(void)
+{
+#if FIG_FEATURE_USER_BG
+    return s_user_bg_ready;
+#else
+    return false;
+#endif
+}
 bool fig_cruise_stale(void)
 {
     return s_have && s_now.have_speed && fig_now() - s_now.rx_at > FIG_CRUISE_STALE_S;
@@ -94,6 +103,9 @@ void fig__cruise_set_layout(uint8_t layout)
 void fig__cruise_set_bg(uint8_t bg)
 {
     s_have = true;
+#if !FIG_FEATURE_USER_BG
+    if (bg == FIG_CRUISE_BG_USER) bg = FIG_CRUISE_BG_BUILTIN0;
+#endif
     if (bg >= FIG_CRUISE_BG_COUNT) return;
     s_now.bg = bg;
     char b[4];
@@ -177,6 +189,9 @@ void fig__cruise_init(void)
         int n = atoi(v);
         if (n >= 0 && n < FIG_CRUISE_BG_COUNT) s_now.bg = (uint8_t)n;
     }
+#if !FIG_FEATURE_USER_BG
+    if (s_now.bg == FIG_CRUISE_BG_USER) s_now.bg = FIG_CRUISE_BG_BUILTIN0;
+#endif
     s_now.rx_at = fig_now();
     s_user_bg_ready = false;
     s_version = 0;

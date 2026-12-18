@@ -26,4 +26,12 @@ config FIG_DEBUG_BT_RX
         Off by default: per-frame bulk logs flood the console and slow large uploads. Compiles to
         FIG_FEATURE_DEBUG_BT_RX in fig_features.h; override with -DFIG_FEATURE_DEBUG_BT_RX=1.
 
+config FIG_USER_BG
+    bool "User cruise background upload"
+    default n
+    help
+        Accept the phone's bulk type=5 RGB565 background upload and store it in assets_0. Off by default:
+        HYC is moving the upload to RGB888, so type-5 frames are rejected until the iOS app is updated.
+        Compiles to FIG_FEATURE_USER_BG in fig_features.h (HOST build defaults it to 0 as well).
+
 endmenu

@@ -14,12 +14,14 @@
 #define FIG_MARQUEE_HOLD  1.0f        // the new text rests before it scrolls
 #define FIG_MARQUEE_GAP   16.0f       // the repeat's inter-text gap
 #define FIG_MARQUEE_TAIL  0.6f        // the pause at the end of one loop
+#define FIG_MARQUEE_SCALE 0.72f        // capsule text: 80% of CN_BODY_MEDIUM
+#define FIG_WEATHER_DX   (-30.0f)     // weather card's horizontal shift (reference px)
 
 static const fig_screen_t MAIN;
 
 static double marquee_at, marquee_offset;
 static char marquee_text[FIG_CRUISE_ROAD_MAX + 1];
-static bool marquee_warn, glow_on;
+static bool marquee_warn;
 static double exit_at;
 
 // ---------- helpers ----------
@@ -93,10 +95,6 @@ static void journey_rect(uint8_t layout, float *x0, float *y0, float *x1, float 
     if (layout == 0) { *x0 = 28;  *y0 = 201; *x1 = 132; *y1 = 265; }
     else             { *x0 = 143; *y0 = 409; *x1 = 323; *y1 = 445; }
 }
-static void weather_rect(float *x0, float *y0, float *x1, float *y1)
-{
-    *x0 = 378; *y0 = 291; *x1 = 482; *y1 = 351;
-}
 /// Just the marquee's text, not the whole pill. The pill itself is in the still part (it only changes when a warning
 /// appears), so its box must not drag the speed box into the same retained region: that merged 54k-px region was the
 /// one slow region in the frame log. Insets keep the text box >24 px away from the speed box's top edge.
@@ -119,19 +117,21 @@ static void draw_background(const fig_xf_t *f, float a, const fig_cruise_now_t *
 {
     uint8_t bg = n ? n->bg : FIG_CRUISE_BG_BUILTIN0;
     if (bg == FIG_CRUISE_BG_USER && (!n || !fig_cruise_user_bg_ready())) bg = FIG_CRUISE_BG_BUILTIN0;
-    // The token also carries layout, upload state and whether the camera/weather cards exist: those change which
-    // boxes exist, so the still hash must change once and repaint the whole frame (clearing the old card positions).
+    // The token also carries layout, upload state, camera-card presence and the weather version: those change what
+    // the still layer draws, so the hash changes once and repaints the whole frame (clearing old card positions).
     int token = 300 + bg * 4 + (n ? n->layout : 0) + (fig_cruise_user_bg_ready() ? 2 : 0)
-              + (n && n->has_cam && n->cam_limit > 0 ? 16 : 0) + (fig_weather_now() ? 32 : 0);
+              + (n && n->has_cam && n->cam_limit > 0 ? 16 : 0)
+              + (fig_weather_now() ? 32 + (int)(fig_weather_version() & 31) : 0);
+    // Built-in backgrounds are pre-expanded to RGB888 at build time, so an identity draw is a row-wise memcpy.
+    // The user-upload path is compiled out by FIG_FEATURE_USER_BG (fig_cruise_user_bg_ready() is always false).
     if (bg == FIG_CRUISE_BG_USER) fig_image_draw_user(f, fig_userbg_pixels(), 0, 0, a, token);
     else if (bg == FIG_CRUISE_BG_BUILTIN1)
-        fig_image_draw_rgb565(f, fig_image_cruise_bg1, 466, 466, 0, 0, a, token);
-    else fig_image_draw_rgb565(f, fig_image_cruise_bg0, 466, 466, 0, 0, a, token);
+        fig_image_draw_rgb888(f, fig_image_cruise_bg1, 466, 466, 0, 0, a, token);
+    else fig_image_draw_rgb888(f, fig_image_cruise_bg0, 466, 466, 0, 0, a, token);
 
-    // Over-speed red ring: the RLE holds only alpha, pure red is applied by the raster. It blinks on odd journey
-    // seconds exactly as MotoNav's CruiseGlow does. It stays in the still part: its change is rare, and keeping it out
-    // of the value boxes avoids one tall box swallowing the speed box.
-    if (glow_on) fig_image_draw_glow_rle(f, fig_image_cruise_glow, FIG_GLOW_SEGMENTS, 0, 0, a, 320);
+    // TEMP DIAGNOSTIC: over-speed red ring disabled with the background. To restore it, re-add `glow_on` to the
+    // declaration and its two assignments, then uncomment the line below.
+    // if (glow_on) fig_image_draw_glow_rle(f, fig_image_cruise_glow, FIG_GLOW_SEGMENTS, 0, 0, a, 320);
 }
 
 static void draw_speed(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
@@ -208,13 +208,13 @@ static void draw_weather(const fig_xf_t *f, float a)
     const fig_weather_now_t *w = fig_weather_now();
     if (!w) return;                                            // PLAN-014: no #W frame, no card
     const fig_theme_t *th = fig_theme();
-    fig_rrect(f, 380, 293, 100, 56, FIG_RADIUS_S, th->surfaceContainerHigh, a * 0.55f);
+    fig_rrect(f, 380 + FIG_WEATHER_DX, 293, 80, 56, FIG_RADIUS_S, th->surfaceContainerHigh, a * 0.55f);
     int icon = fig_weather_icon(w->icon);
     if (icon == FIG_ICON_NONE) icon = FIG_ICON_PARTLY_CLOUDY_DAY;
-    fig_icon(f, icon, 400, 321, FIG_ICON_SIZE_S, th->primary, a);
+    fig_icon(f, icon, 400 + FIG_WEATHER_DX, 321, FIG_ICON_SIZE_S, th->primary, a);
     char b[12];
     snprintf(b, sizeof b, "%d°", (int)w->temp);
-    fig_text_mid(&FIG_TYPE_BODY_SMALL, b, f, 442, 321, th->onSurface, a);
+    fig_text_mid(&FIG_TYPE_BODY_SMALL, b, f, 436 + FIG_WEATHER_DX, 321, th->onSurface, a);
 }
 
 static void main_draw(const fig_xf_t *f, float a)
@@ -228,6 +228,9 @@ static void main_draw(const fig_xf_t *f, float a)
         draw_pill(f, a, n, false);
         if (n->warn[0]) draw_pill(f, a, n, true);
     }
+    // Weather is a still element: it changes rarely, and the token above repaints it when it does. Keeping it out
+    // of .draw_moving avoids a moving box that would merge with the speed/journey/camera cluster.
+    if (fig_weather_now()) draw_weather(f, a);
 }
 
 // ---------- the values that change with the phone, their boxes, NO DATA ----------
@@ -236,7 +239,7 @@ static void draw_marquee(const fig_xf_t *f, float a, bool warn)
 {
     if (!marquee_text[0]) return;
     const fig_theme_t *th = fig_theme();
-    fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_BODY_MEDIUM, f->k);
+    fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_BODY_MEDIUM, f->k * FIG_MARQUEE_SCALE);
     fig_color_t ink = warn ? th->onWarningContainer : th->onPrimaryContainer;
     const fig_cruise_now_t *n = fig_cruise_now();
     if (!n) return;
@@ -290,9 +293,6 @@ static void main_draw_moving(const fig_xf_t *f, float a)
     journey_rect(n->layout, &x0, &y0, &x1, &y1);
     if (box_visible(x0, y0, x1, y1)) draw_journey(f, a, n);
 
-    weather_rect(&x0, &y0, &x1, &y1);
-    if (box_visible(x0, y0, x1, y1)) draw_weather(f, a);
-
     if (n->road[0]) {
         marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
         if (box_visible(x0, y0, x1, y1)) draw_marquee(f, a, false);
@@ -337,11 +337,6 @@ static int main_moving_boxes(int b[][4], int max)
     journey_rect(n->layout, &x0, &y0, &x1, &y1);
     nb = add_box(b, nb, max, x0, y0, x1, y1);
 
-    if (fig_weather_now()) {
-        weather_rect(&x0, &y0, &x1, &y1);
-        nb = add_box(b, nb, max, x0, y0, x1, y1);
-    }
-
     if (n->road[0]) {
         marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
         nb = add_box(b, nb, max, x0, y0, x1, y1);
@@ -358,11 +353,11 @@ static void main_step(float dt)
     (void)dt;
     const fig_cruise_now_t *n = fig_cruise_now();
     sync_marquee(n);
-    glow_on = n && n->has_cam && n->cam_limit > 0 && n->speed > n->cam_limit && (n->dur_s % 2) == 1;
 
     if (exit_at && fig_now() - exit_at > 10 && fig_alert_up()) { exit_at = 0; fig_alert_close(); }
     if (!marquee_text[0]) return;
-    float loop = fig_text_width(&FIG_TYPE_CN_BODY_MEDIUM, marquee_text) + FIG_MARQUEE_GAP;
+    fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_BODY_MEDIUM, FIG_MARQUEE_SCALE);
+    float loop = fig_text_width(&st, marquee_text) + FIG_MARQUEE_GAP;
     float pill = n && n->layout == 0 ? 170 : (marquee_warn ? 240 : 190);
     if (loop <= pill - 16) { marquee_offset = 0; return; }
     float travel = (float)(fig_now() - marquee_at) * FIG_MARQUEE_SPEED - FIG_MARQUEE_HOLD * FIG_MARQUEE_SPEED;
@@ -377,7 +372,6 @@ static void main_enter(void)
     printf("@DBG cruise main_enter\n");
     marquee_at = fig_now();
     marquee_offset = 0;
-    glow_on = false;
     exit_at = 0;
 }
 
@@ -439,8 +433,8 @@ static void tile_draw(const fig_xf_t *f, float a)
 static void tile_tap(float x, float y)
 {
     (void)x; (void)y;
-    fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120);
-    fig_nav_push(&MAIN, FIG_ENTER_PUSH);
+    fig_nav_open_from(0, 0, 0);                     // clear any pending icon-open animation
+    fig_nav_jump(&MAIN);                            // enter the cruise screen without a transition
 }
 
 static const fig_tile_t TILE = { .draw = tile_draw, .tap = tile_tap };
@@ -448,9 +442,9 @@ static const fig_tile_t TILE = { .draw = tile_draw, .tap = tile_tap };
 static void on_open(void)
 {
     printf("@DBG cruise on_open has=%d depth=%d\n", (int)fig_nav_has(&MAIN), fig_nav_depth());
-    if (fig_nav_has(&MAIN)) fig_nav_jump(NULL);
-    fig_nav_push(&MAIN, FIG_ENTER_PUSH);
-    printf("@DBG cruise on_open pushed depth=%d top=%s\n", fig_nav_depth(),
+    fig_nav_open_from(0, 0, 0);                     // clear any pending icon-open animation
+    fig_nav_jump(&MAIN);                            // no push transition: enter directly
+    printf("@DBG cruise on_open jumped depth=%d top=%s\n", fig_nav_depth(),
            fig_nav_top() && fig_nav_top()->name ? fig_nav_top()->name : "(null)");
 }
 

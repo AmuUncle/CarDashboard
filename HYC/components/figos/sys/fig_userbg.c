@@ -139,6 +139,15 @@ static bool commit(const uint8_t *pixels, uint32_t total)
 
 bool fig__userbg_feed(const uint8_t *data, uint16_t len)
 {
+#if !FIG_FEATURE_USER_BG
+    // Compile-time off: consume the bulk frame so the phone's queue finishes, but never accept an image.
+    if (data && len >= 3 && data[0] == 'M' && data[1] == 5) {
+        static bool warned;
+        if (!warned) { warned = true; send_text("BGERR,disabled"); }
+        ack_frame(data[2]);
+    }
+    return true;
+#endif
     if (!data || len < 15 || data[0] != 'M' || data[1] != 5) return false;
     int id = data[2];
     uint16_t parts = rd16(data + 3), seq = rd16(data + 5);
@@ -184,10 +193,20 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
     return true;
 }
 
-const uint8_t *fig_userbg_pixels(void) { return s_valid ? s_pixels : NULL; }
+const uint8_t *fig_userbg_pixels(void)
+{
+#if FIG_FEATURE_USER_BG
+    return s_valid ? s_pixels : NULL;
+#else
+    return NULL;
+#endif
+}
 
 void fig__userbg_init(void)
 {
+#if !FIG_FEATURE_USER_BG
+    return;
+#endif
     part_t p;
     uint8_t h[FIG_USERBG_HEADER];
     if (!part_open("assets_0", &p) || !p.read(p.ctx, 0, h, sizeof h)) return;

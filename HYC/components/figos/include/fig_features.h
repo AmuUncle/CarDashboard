@@ -8,6 +8,7 @@
 #define FIG_FEATURE_MANUAL_TIME 0
 #define FIG_FEATURE_NEVER_SLEEP 1
 #define FIG_FEATURE_DEBUG_BT_RX 0
+#define FIG_FEATURE_USER_BG 0
 #else
 #include "sdkconfig.h"
 #ifndef FIG_FEATURE_MANUAL_TIME
@@ -29,6 +30,13 @@
 #define FIG_FEATURE_DEBUG_BT_RX CONFIG_FIG_DEBUG_BT_RX
 #else
 #define FIG_FEATURE_DEBUG_BT_RX 0
+#endif
+#endif
+#ifndef FIG_FEATURE_USER_BG
+#ifdef CONFIG_FIG_USER_BG
+#define FIG_FEATURE_USER_BG CONFIG_FIG_USER_BG
+#else
+#define FIG_FEATURE_USER_BG 0
 #endif
 #endif
 #endif
