@@ -4,5 +4,5 @@
 
 extern const fig_app_t CRUISE_APP;
 
-/// Launcher/tile artwork drawn from theme roles (no generated icon bitmap: resvg/PIL are not needed to build HYC).
-void cruise_draw_icon(const fig_xf_t *f, float a, float cx, float cy, float size);
+/// Launcher/tile artwork, generated from docs/images/readme/icons/cruise.png as a compact palettised icon.
+extern const fig_app_icon_t CRUISE_ICON;

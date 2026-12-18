@@ -449,7 +449,7 @@ static void on_open(void)
 }
 
 const fig_app_t CRUISE_APP = {
-    .id = "cruise", .name = "巡航", .icon = -1, .draw_icon = cruise_draw_icon,
+    .id = "cruise", .name = "巡航", .icon = -1, .icon_image = &CRUISE_ICON,
     .seed = 0x2F6B4D,
     .on_open = on_open, .tile = &TILE,
 };
