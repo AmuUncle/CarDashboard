@@ -10,13 +10,13 @@
 # The script:
 #   1. regenerates components/figos/assets/dials/dial_bank.bin from MotoNav sources
 #   2. runs idf.py build
-#   3. merges bootloader, partition table, ota data, app and dial_bank.bin into build/HYC_full.bin
+#   3. merges bootloader, partition table, ota data and app into build/HYC_full.bin (the dial bank is embedded in it)
 #
 # Flashing result:
 #   esptool.py --chip esp32s3 --port COM3 write_flash 0x0 build\HYC_full.bin
 #
-# Warning: the merged image spans 0x0 .. end of assets_1 and fills gaps with 0xFF. Flashing it clears NVS/settings,
-# otadata, both OTA slots and assets_0. Use it for fresh boards or when losing settings/pairing is acceptable.
+# Warning: the merged image spans 0x0 .. end of the app and fills gaps with 0xFF. Flashing it clears NVS/settings,
+# otadata and both OTA slots. Use it for fresh boards or when losing settings/pairing is acceptable.
 
 $ErrorActionPreference = 'Stop'
 
@@ -31,9 +31,6 @@ $Bootloader = Join-Path $BuildDir 'bootloader\bootloader.bin'
 $PartitionTable = Join-Path $BuildDir 'partition_table\partition-table.bin'
 $OtaData = Join-Path $BuildDir 'ota_data_initial.bin'
 $App = Join-Path $BuildDir 'HYC.bin'
-
-# assets_1 starts at 0x1020000 in HYC/partitions.csv. assets_0 is 0xC20000 and must NOT be used for the dial bank.
-$Assets1Offset = '0x1020000'
 
 function Assert-Command([string]$Name) {
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
@@ -67,7 +64,7 @@ Write-Host ""
 Write-Host "HYC root: $HYC"
 Write-Host "Output:   $Output"
 Write-Host ""
-Write-Host "WARNING: flashing HYC_full.bin clears NVS/settings, otadata, OTA slots and assets_0."
+Write-Host "WARNING: flashing HYC_full.bin clears NVS/settings, otadata and both OTA slots."
 Write-Host "         Use it for fresh boards or when losing pairing/settings is acceptable."
 
 # 1. Resources: MotoNav RGB565/index/RLE sources -> RGB888 dial bank.
@@ -103,8 +100,7 @@ $mergeArgs = @(
     '0x0', $Bootloader,
     '0x8000', $PartitionTable,
     '0xf000', $OtaData,
-    '0x10000', $App,
-    $Assets1Offset, $Bank
+    '0x20000', $App
 )
 Invoke-Native -Label 'Merge full flash image' -Exe 'esptool.py' -NativeArgs $mergeArgs
 Assert-File $Output

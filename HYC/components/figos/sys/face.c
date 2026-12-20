@@ -31,6 +31,8 @@
 #include "fig_clock.h"
 #include "fig_cruise.h"
 #include "face_classic.h"
+#include "classic_brand_rgb888.h"
+#include "fig_image.h"
 /* robot_face.h defines face_t; this file already has its own face_t for the face picker. */
 #define face_t robot_face_t
 #include "robot_face.h"
@@ -943,35 +945,138 @@ static void mn_bg(const fig_xf_t *f, float a, fig_color_t c)
     int h = (int)ceilf(FIG_H * f->k);
     fig_gfx_fill_rect(x, y, w, h, c, a);
 }
-static void mn_ring(const fig_xf_t *f, float a, float cx, float cy, float r, float w, fig_color_t c)
+// ----- PLAN-017: MotoNav dial helpers, 1:1 with DialCommon / DialClassic / DialPocket -----
+// Colours keep MotoNav's RGB565 values (mn565); geometry stays in the 466 reference space, through f.
+static inline fig_color_t mn565(uint16_t c)
 {
-    fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, w * f->k, 0, 2 * PI_F, c, a);
+    return fig_rgb(((c >> 11) & 31) / 31.0f, ((c >> 5) & 63) / 63.0f, (c & 31) / 31.0f);
 }
-static void mn_arc(const fig_xf_t *f, float a, float cx, float cy, float r, float w, float a0, float a1, fig_color_t c)
+// 0 deg = 12 o'clock, clockwise: a polar point about (cx, cy).
+static void mn_polar(float cx, float cy, float deg, float r, float *x, float *y)
 {
-    if (a1 <= a0) return;
-    fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, w * f->k, a0, a1, c, a);
+    const float t = (deg - 90.0f) * PI_F / 180.0f;
+    *x = cx + cosf(t) * r;
+    *y = cy + sinf(t) * r;
 }
-static void mn_line(const fig_xf_t *f, float a, float x0, float y0, float x1, float y1, float w, fig_color_t c)
+static void mn_point(float deg, float r, float *x, float *y) { mn_polar(C, C, deg, r, x, y); }
+
+static void mn_ring(const fig_xf_t *f, float a, float cx, float cy, float r, float w, uint16_t c)
 {
-    fig_gfx_line(FIG_X(f, x0), FIG_Y(f, y0), FIG_X(f, x1), FIG_Y(f, y1), w * f->k, c, a);
+    fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, w * f->k, 0, 2 * PI_F, mn565(c), a);
 }
-static void mn_needle(const fig_xf_t *f, float a, float cx, float cy, float ang, float len, float base, fig_color_t c)
+// DialCommon::arcSpan: a band between rIn and rOut with round ends (fig_gfx_arc's caps); degrees, 0 = 12 o'clock.
+static void mn_arcspan(const fig_xf_t *f, float a, float deg0, float deg1, float rIn, float rOut, uint16_t c)
 {
-    float ux = cosf(ang), uy = sinf(ang), px = -uy, py = ux;
-    float xy[8] = {
-        FIG_X(f, cx + px * base), FIG_Y(f, cy + py * base),
-        FIG_X(f, cx + ux * len), FIG_Y(f, cy + uy * len),
-        FIG_X(f, cx - px * base), FIG_Y(f, cy - py * base),
-        FIG_X(f, cx + px * base), FIG_Y(f, cy + py * base)
+    if (deg1 <= deg0) return;
+    fig_gfx_arc(FIG_X(f, C), FIG_Y(f, C), (rIn + rOut) * 0.5f * f->k, (rOut - rIn) * f->k,
+                (deg0 - 90.0f) * PI_F / 180.0f, (deg1 - 90.0f) * PI_F / 180.0f, mn565(c), a);
+}
+// gfx drawLine / thickLine / aaNeedle: one round-capped line (width 1 for a tick, or a needle's width).
+static void mn_line(const fig_xf_t *f, float a, float x0, float y0, float x1, float y1, float w, uint16_t c)
+{
+    fig_gfx_line(FIG_X(f, x0), FIG_Y(f, y0), FIG_X(f, x1), FIG_Y(f, y1), w * f->k, mn565(c), a);
+}
+static void mn_disc(const fig_xf_t *f, float a, float cx, float cy, float r, uint16_t c)
+{
+    fig_gfx_fill_circle(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, mn565(c), a);
+}
+// DialClassic::hand: a tapered needle, baseW wide at an 18 px tail behind the hub, tipW wide at len ahead.
+static void mn_hand(const fig_xf_t *f, float a, float deg, float len, float baseW, float tipW, uint16_t c)
+{
+    float ux, uy;
+    mn_point(deg, 1.0f, &ux, &uy);
+    ux -= C; uy -= C;
+    const float px = -uy, py = ux;
+    const float tail = 18.0f, baseHalf = baseW * 0.5f, tipHalf = tipW * 0.5f;
+    const float bx = C - ux * tail, by = C - uy * tail, tx = C + ux * len, ty = C + uy * len;
+    const float xy[8] = {
+        FIG_X(f, bx + px * baseHalf), FIG_Y(f, by + py * baseHalf),
+        FIG_X(f, tx + px * tipHalf), FIG_Y(f, ty + py * tipHalf),
+        FIG_X(f, tx - px * tipHalf), FIG_Y(f, ty - py * tipHalf),
+        FIG_X(f, bx - px * baseHalf), FIG_Y(f, by - py * baseHalf),
     };
-    fig_gfx_fill_poly(xy, 4, c, a);
+    fig_gfx_fill_poly(xy, 4, mn565(c), a);
+}
+// DialCommon::baseRings + brandMark (60x50 at CX-30, 118).
+static void mn_base_rings(const fig_xf_t *f, float a)
+{
+    mn_ring(f, a, C, C, 210.0f, 1.0f, 0x2187);
+    mn_ring(f, a, C, C, 176.0f, 1.0f, 0x10C4);
+}
+static void mn_brand_mark(const fig_xf_t *f, float a)
+{
+    fig_image_draw_rgb888(f, classic_brand_rgb888, CLASSIC_BRAND_W, CLASSIC_BRAND_H, C - 30.0f, 118.0f, a, 400);
+}
+static void mn_hline(const fig_xf_t *f, float a, float x, float y, float w, uint16_t c)
+{
+    int h = (int)lroundf(f->k);
+    fig_gfx_fill_rect((int)lroundf(FIG_X(f, x)), (int)lroundf(FIG_Y(f, y)), (int)lroundf(w * f->k), h < 1 ? 1 : h,
+                      mn565(c), a);
+}
+// MotoNav's 6x8 bitmap font: a character takes 6*size across, its ink 7*size high (the eighth row is leading).
+// The existing vector roles carry the glyphs (NUMERAL_* for digits and signs, LABEL_SMALL for letters); the role
+// is scaled to a 7*size cap height, its tracking set so a string spans len*6*size as the bitmap did (PLAN-017
+// §2.2, §5). A character gets its tracking half before and half after, so the ink still centres on cx.
+static fig_text_style_t s_mn_ts[2][9];
+static const fig_text_style_t *mn_text_base(int size, int word)
+{
+    if (word) return &FIG_TYPE_LABEL_SMALL;
+    return size >= 6 ? &FIG_TYPE_NUMERAL_LARGE : size >= 3 ? &FIG_TYPE_NUMERAL_MEDIUM : &FIG_TYPE_NUMERAL_SMALL;
+}
+static void mn_text(const fig_xf_t *f, float a, const char *s, int size, float cx, float cy, uint16_t c)
+{
+    if (!s || !*s || a <= 0.004f) return;
+    if (size < 1) size = 1;
+    if (size > 8) size = 8;
+    int word = 0;
+    for (const char *p = s; *p; p++)
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')) { word = 1; break; }
+    fig_text_style_t *st = &s_mn_ts[word][size];
+    if (st->size <= 0) {
+        const fig_text_style_t *base = mn_text_base(size, word);
+        *st = fig_text_scaled(base, 7.0f * size / fig_text_cap_height(base));
+    }
+    const int n = (int)strlen(s);
+    fig_text_style_t t = *st;       // the cached style keeps its own tracking; this string adds its own
+    t.tracking += ((float)n * 6.0f * size - fig_text_width(&t, s)) / (float)n;
+    fig_text_mid(&t, s, f, cx, cy, mn565(c), a);
+}
+// printCentered(s, x, y, size, c): y is the top of the 8*size cell, so the ink centres on y + 3.5*size.
+static void mn_text_top(const fig_xf_t *f, float a, const char *s, float x, float y, int size, uint16_t c)
+{
+    mn_text(f, a, s, size, x, y + 3.5f * size, c);
+}
+// DialPocket::label(s, cx, cy, size, c): cy is the cell's middle, so the ink centres on cy - 0.5*size.
+static void mn_text_mid(const fig_xf_t *f, float a, const char *s, float cx, float cy, int size, uint16_t c)
+{
+    mn_text(f, a, s, size, cx, cy - 0.5f * size, c);
 }
 // The picker/editor wants a still thumbnail: one captured time and a fixed demo speed.
 static bool s_mn_thumb;
 static int s_thumb_hour, s_thumb_min, s_thumb_sec;
+static char s_thumb_date[12];
 #define MN_THUMB_SPEED 88
 
+// HomeClock's homeClockDate: "YYYY-MM-DD" (11 bytes with the NUL), written as fixed-width digits.
+static void mn_fmt_ymd(char *out, const struct tm *tm)
+{
+    int y = tm->tm_year + 1900, mo = tm->tm_mon + 1, d = tm->tm_mday;
+    if (y < 0) y = 0;
+    if (y > 9999) y = 9999;
+    if (mo < 1 || mo > 99) mo = 1;
+    if (d < 1 || d > 99) d = 1;
+    out[0] = (char)('0' + y / 1000 % 10);
+    out[1] = (char)('0' + y / 100 % 10);
+    out[2] = (char)('0' + y / 10 % 10);
+    out[3] = (char)('0' + y % 10);
+    out[4] = '-';
+    out[5] = (char)('0' + mo / 10);
+    out[6] = (char)('0' + mo % 10);
+    out[7] = '-';
+    out[8] = (char)('0' + d / 10);
+    out[9] = (char)('0' + d % 10);
+    out[10] = 0;
+}
 static void mn_thumb_snap(void)
 {
     char hm[8], hh[4], mm[4];
@@ -979,22 +1084,21 @@ static void mn_thumb_snap(void)
     s_thumb_hour = atoi(hh);
     s_thumb_min = atoi(mm);
     struct tm tm;
-    s_thumb_sec = fig__clock_now(&tm) ? tm.tm_sec : 0;
+    if (fig__clock_now(&tm)) {
+        s_thumb_sec = tm.tm_sec;
+        mn_fmt_ymd(s_thumb_date, &tm);
+    } else {
+        s_thumb_sec = 0;
+        memcpy(s_thumb_date, "2026-01-01", 11);
+    }
 }
-static void mn_clock(char hm[8], char hh[4], char mm[4], int *sec)
+// DialDigital's date line (mn1): the thumbnail keeps the captured day.
+static void mn_date_ymd(char *out)
 {
-    if (s_mn_thumb) {
-        snprintf(hm, 8, "%02d:%02d", s_thumb_hour, s_thumb_min);
-        snprintf(hh, 4, "%02d", s_thumb_hour);
-        snprintf(mm, 4, "%02d", s_thumb_min);
-        if (sec) *sec = s_thumb_sec;
-        return;
-    }
-    time_strings(hm, 8, hh, mm);
-    if (sec) {
-        struct tm tm;
-        *sec = fig__clock_now(&tm) ? tm.tm_sec : 0;
-    }
+    if (s_mn_thumb) { memcpy(out, s_thumb_date, 11); return; }
+    struct tm tm;
+    if (fig__clock_now(&tm)) mn_fmt_ymd(out, &tm);
+    else memcpy(out, "---- -- --", 11);
 }
 // DialClassic wants a float second for its sweep hand. #TIME has no milliseconds, so anchor on the
 // wall clock's whole second and add the monotonic time since that second changed. Taking fig_now()
@@ -1034,17 +1138,6 @@ static bool mn_speed(int *v)
     *v = s;
     return true;
 }
-static void mn_ticks(const fig_xf_t *f, float a, float cx, float cy, float r0, float r1, int n, float w, fig_color_t c,
-                     int every, fig_color_t major)
-{
-    for (int i = 0; i < n; i++) {
-        float t = -PI_F / 2 + i * 2 * PI_F / n;
-        bool big = every && i % every == 0;
-        mn_line(f, a, cx + cosf(t) * (big ? r0 - 12 : r0), cy + sinf(t) * (big ? r0 - 12 : r0),
-                cx + cosf(t) * r1, cy + sinf(t) * r1, big ? w + 2 : w, big ? major : c);
-    }
-}
-
 static void mn_classic(const fig_xf_t *f, float a)
 {
     int h, m;
@@ -1054,103 +1147,220 @@ static void mn_classic(const fig_xf_t *f, float a)
     fig__classic_draw(f, a, h, m, sec, valid);
 }
 
+// DialDigital (PLAN-017): black dial, the two base rings, a 344-degree seconds ring open at the top (16 degrees
+// for the status bar), the brand mark, HH:MM at y 205 size 8, the date (YYYY-MM-DD) at y 300 size 2, and a 52 px
+// divider at y 330. With no time the clock shows --:-- and NO TIME SYNC in grey.
 static void mn_digital(const fig_xf_t *f, float a)
 {
-    char hm[8], hh[4], mm[4]; int sec;
-    mn_clock(hm, hh, mm, &sec);
-    fig_color_t cyan = fig_hex(0x50e6ff), amber = fig_hex(0xc8a64b), dim = fig_hex(0x24343a);
-    mn_bg(f, a, fig_hex(0x050505));
-    mn_ring(f, a, C, C, 214, 2, dim);
-    mn_ring(f, a, C, C, 188, 2, dim);
-    float a0 = -PI_F / 2 + 8 * PI_F / 180;
-    float span = 2 * PI_F - 16 * PI_F / 180;
-    mn_arc(f, a, C, C, 214, 8, a0, a0 + span, dim);
-    mn_arc(f, a, C, C, 214, 8, a0, a0 + span * sec / 60.0f, cyan);
-    if (!fig__clock_known()) fig_text_mid(&FIG_TYPE_TITLE_MEDIUM, "NO TIME SYNC", f, C, C, fig_hex(0xff6b6b), a);
-    else {
-        fig_text_mid(&FIG_TYPE_FACE_MODULAR, hm, f, C, C - 18, fig_hex(0xf8f2fa), a);
-        struct tm tm;
-        if (fig__clock_now(&tm)) {
-            char d[16]; snprintf(d, sizeof d, "%02d/%02d", tm.tm_mon + 1, tm.tm_mday);
-            fig_text_c(&FIG_TYPE_TITLE_SMALL, d, f, C, C + 78, amber, a);
-        }
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    mn_bg(f, a, mn565(0x0000));
+    mn_base_rings(f, a);
+    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * (sec * 6.0f / 360.0f), 199.0f, 205.0f, 0x1B6D);
+    mn_brand_mark(f, a);
+    char t[8];
+    if (valid) snprintf(t, sizeof t, "%02d:%02d", h, m);
+    else snprintf(t, sizeof t, "--:--");
+    mn_text_top(f, a, t, C, 205.0f, 8, valid ? 0xFFFF : 0x7BEF);
+    if (valid) {
+        char d[11];
+        mn_date_ymd(d);
+        mn_text_top(f, a, d, C, 300.0f, 2, 0x9536);
+    } else {
+        mn_text_top(f, a, "NO TIME SYNC", C, 300.0f, 2, 0x7BEF);
     }
+    mn_hline(f, a, C - 26.0f, 330.0f, 52.0f, 0x2187);
 }
 
+// DialSport (PLAN-017): black dial + base rings, a red seconds arc (r 197-207, dark track 0x4882) and a white
+// minute arc (r 180-188, dark track 0x29A7), both 344 degrees from 8 degrees with the minute arc smoothed by the
+// seconds, the brand mark, HH:MM at y 208 size 7, SPORT at y 318 size 2, and four brand-blue dots at r 152.
 static void mn_sport(const fig_xf_t *f, float a)
 {
-    char hm[8], hh[4], mm[4]; int sec;
-    mn_clock(hm, hh, mm, &sec);
-    fig_color_t red = fig_hex(0xff3b30), white = fig_hex(0xf8f2fa), dim = fig_hex(0x2a2a2a);
-    mn_bg(f, a, fig_hex(0x050505));
-    mn_ring(f, a, C, C, 214, 2, dim);
-    float a0 = -PI_F / 2 + 8 * PI_F / 180, span = 2 * PI_F - 16 * PI_F / 180;
-    mn_arc(f, a, C, C, 214, 8, a0, a0 + span, dim);
-    mn_arc(f, a, C, C, 214, 8, a0, a0 + span * sec / 60.0f, red);
-    mn_arc(f, a, C, C, 188, 8, a0, a0 + span * atoi(mm) / 60.0f, white);
-    if (fig__clock_known()) fig_text_mid(&FIG_TYPE_FACE_BOLD, hm, f, C, C - 10, white, a);
-    else fig_text_mid(&FIG_TYPE_TITLE_MEDIUM, "NO TIME SYNC", f, C, C, fig_hex(0xff6b6b), a);
-    fig_text_c(&FIG_TYPE_TITLE_MEDIUM, "SPORT", f, C, C + 92, red, a);
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    mn_bg(f, a, mn565(0x0000));
+    mn_base_rings(f, a);
+    const float secP = valid ? sec / 60.0f : 0.0f;
+    const float minP = valid ? ((float)m + sec / 60.0f) / 60.0f : 0.0f;
+    mn_arcspan(f, a, 8.0f, 352.0f, 197.0f, 207.0f, 0x4882);
+    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * secP, 197.0f, 207.0f, 0xF800);
+    mn_arcspan(f, a, 8.0f, 352.0f, 180.0f, 188.0f, 0x29A7);
+    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * minP, 180.0f, 188.0f, 0xFFFF);
+    mn_brand_mark(f, a);
+    char t[8];
+    if (valid) snprintf(t, sizeof t, "%02d:%02d", h, m);
+    else snprintf(t, sizeof t, "--:--");
+    mn_text_top(f, a, t, C, 208.0f, 7, valid ? 0xFFFF : 0x7BEF);
+    mn_text_top(f, a, "SPORT", C, 318.0f, 2, 0xF800);
+    static const float DECO_DEG[4] = { 120.0f, 150.0f, 210.0f, 240.0f };
+    for (int i = 0; i < 4; i++) {
+        float x, y;
+        mn_point(DECO_DEG[i], 152.0f, &x, &y);
+        mn_disc(f, a, x, y, 3.0f, 0x1B6D);
+    }
 }
 
+// DialPocket (PLAN-017): one routine, three styles, as MotoNav's DialRoman / DialArabic / DialBlack (mn4 / mn5 /
+// mn6). Structure and every value are DialPocket.h's Style; only the glyphs come from the OS font (mn_text).
+typedef struct {
+    const char *const *numerals;    // the 12 hour labels, clockwise from 12
+    int fontSize, numInset;         // their size and how far in from the rim they sit (px, as size 1 = 8 px cells)
+    bool subSeconds;                // true: the 6 o'clock sub-seconds dial (mn4); false: a central sweep hand
+    bool minuteNumbers;             // true: 5..60 around the rim, and the minute ticks pulled in (mn6)
+    bool bezelRing;                 // true: a 1 px case ring at r 229 (mn6)
+    uint16_t dial, sub, ink, accent, bezel, bezelEdge, hand, secColor;
+    float hourLen, minLen, secLen;  // hand lengths as fractions of the radius
+    float hourW, minW, secW;        // hand widths, px
+    int speedY, speedSize;          // the speed window: value centre y and size (0: none; unit is size 1)
+} mn_pocket_style_t;
+static const char *const MN_ROMAN[12] = { "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI" };
+static const char *const MN_ARAB[12] = { "12", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11" };
+static const mn_pocket_style_t MN_POCKET[7] = {
+    [4] = { MN_ROMAN, 3, 72, true, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
+            0.52f, 0.80f, 0.0f, 12.0f, 8.0f, 2.0f, 150, 3 },
+    [5] = { MN_ARAB, 4, 74, false, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
+            0.52f, 0.80f, 0.86f, 12.0f, 8.0f, 2.5f, 320, 3 },
+    [6] = { MN_ARAB, 5, 92, false, true, true, 0x0020, 0x1082, 0xF77B, 0x9CD3, 0xCE9A, 0x7C31, 0xDEFC, 0xDEFC,
+            0.48f, 0.74f, 0.82f, 6.0f, 4.0f, 2.0f, 320, 3 },
+};
 static void mn_pocket(const fig_xf_t *f, float a, int style)
 {
-    char hm[8], hh[4], mm[4]; int sec;
-    mn_clock(hm, hh, mm, &sec);
-    bool cream = style != 6;
-    fig_color_t face = cream ? fig_hex(0xf3ead6) : fig_hex(0x0b0b0b);
-    fig_color_t rim = cream ? fig_hex(0xc9a24d) : fig_hex(0xb8bcc4);
-    fig_color_t ink = cream ? fig_hex(0x2a2118) : fig_hex(0xf3ead6);
-    fig_color_t red = fig_hex(0xc62828);
-    mn_bg(f, a, fig_hex(0x050505));
-    fig_circle(f, C, C, 220, rim, a);
-    fig_circle(f, C, C, 206, face, a);
-    mn_ring(f, a, C, C, 198, 2, ink);
-    static const char *ROMAN[] = { "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI" };
-    static const char *ARAB[] = { "12", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11" };
-    for (int i = 0; i < 12; i++) {
-        float t = -PI_F / 2 + i * PI_F / 6;
-        const char *s = style == 4 ? ROMAN[i] : ARAB[i];
-        fig_text_mid(&FIG_TYPE_NUMERAL_MEDIUM, s, f, C + cosf(t) * 166, C + sinf(t) * 166, ink, a);
+    const mn_pocket_style_t *s = &MN_POCKET[style];
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    const float R = C;
+    mn_bg(f, a, mn565(s->dial));
+    if (s->bezelRing) mn_ring(f, a, C, C, 229.0f, 1.0f, s->bezel);
+    // The 60 minute ticks: five-minute ticks thicker (a bar), the rest hairlines. With minute numbers the
+    // whole ring moves in to r 185 and the five-minute bars are 3 px.
+    const float rOut = s->minuteNumbers ? 185.0f : 208.0f;
+    for (int i = 0; i < 60; i++) {
+        const bool five = i % 5 == 0;
+        const float rIn = s->minuteNumbers ? (five ? rOut - 12.0f : rOut - 8.0f) : (five ? rOut - 20.0f : rOut - 9.0f);
+        float x0, y0, x1, y1;
+        mn_point(i * 6.0f, rIn, &x0, &y0);
+        mn_point(i * 6.0f, rOut, &x1, &y1);
+        const uint16_t c = s->minuteNumbers ? s->accent : s->ink;
+        mn_line(f, a, x0, y0, x1, y1, five ? (s->minuteNumbers ? 3.0f : 4.0f) : 1.0f, c);
     }
-    int h = atoi(hh), m = atoi(mm);
-    float ha = -PI_F / 2 + ((h % 12) + m / 60.0f) * PI_F / 6, ma = -PI_F / 2 + (m + sec / 60.0f) * PI_F / 30;
-    mn_needle(f, a, C, C, ha, 104, 7, style == 6 ? rim : ink);
-    mn_needle(f, a, C, C, ma, 148, 5, style == 6 ? rim : ink);
-    if (style == 4) {
-        fig_circle(f, C, C + 74, 34, face, a);
-        mn_ring(f, a, C, C + 74, 34, 2, ink);
-        mn_needle(f, a, C, C + 74, -PI_F / 2 + sec * PI_F / 30, 26, 2, red);
-    } else mn_needle(f, a, C, C, -PI_F / 2 + sec * PI_F / 30, 172, 3, red);
-    fig_circle(f, C, C, 9, style == 6 ? rim : ink, a);
-    fig_rrect(f, C - 42, C + 118, 84, 30, 8, cream ? fig_hex(0xe4d8bf) : fig_hex(0x1c1c1c), a);
+    if (s->minuteNumbers) {
+        static const char *const MIN[12] = { "60", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55" };
+        for (int i = 0; i < 12; i++) {
+            float x, y;
+            mn_point(i * 30.0f, R - 31.0f, &x, &y);
+            mn_text_mid(f, a, MIN[i], x, y, 1, s->accent);
+        }
+    }
+    for (int i = 0; i < 12; i++) {
+        float x, y;
+        mn_point(i * 30.0f, R - (float)s->numInset, &x, &y);
+        mn_text_mid(f, a, s->numerals[i], x, y, s->fontSize, s->ink);
+    }
+    // The sub-seconds dial (mn4): concentric discs r 48 / 46 at (CX, CY+88), 12 tick marks, a red hand under the
+    // hour and minute hands.
+    if (s->subSeconds) {
+        const float subR = 46.0f, subCy = C + 88.0f;
+        mn_disc(f, a, C, subCy, subR + 2.0f, s->bezelEdge);
+        mn_disc(f, a, C, subCy, subR, s->sub);
+        for (int i = 0; i < 12; i++) {
+            float x0, y0, x1, y1;
+            mn_polar(C, subCy, i * 30.0f, subR - 9.0f, &x0, &y0);
+            mn_polar(C, subCy, i * 30.0f, subR - 3.0f, &x1, &y1);
+            mn_line(f, a, x0, y0, x1, y1, 1.0f, s->ink);
+        }
+        float sx0, sy0, sx1, sy1;
+        mn_polar(C, subCy, sec * 6.0f, -6.0f, &sx0, &sy0);
+        mn_polar(C, subCy, sec * 6.0f, subR - 6.0f, &sx1, &sy1);
+        mn_line(f, a, sx0, sy0, sx1, sy1, s->secW, s->accent);
+    }
+    if (!valid) mn_text_mid(f, a, "--:--", C, C - 60.0f, 2, s->ink);
+    // The speed window: value + 4 px + "km/h", centred as a group; nothing when no fresh speed (6 s, PLAN-017 §5).
     int v;
-    if (mn_speed(&v)) { char b[8]; snprintf(b, sizeof b, "%d", v); fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, b, f, C, C + 133, ink, a); }
-    else fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, "--", f, C, C + 133, red, a);
+    if (s->speedY && mn_speed(&v)) {
+        char b[8];
+        snprintf(b, sizeof b, "%d", v);
+        const int n = (int)strlen(b);
+        const float numW = (float)n * 6.0f * s->speedSize, unitW = 24.0f;
+        const float x = C - (numW + 4.0f + unitW) * 0.5f;
+        mn_text_mid(f, a, b, x + numW * 0.5f, (float)s->speedY, s->speedSize, s->accent);
+        mn_text_mid(f, a, "km/h", x + numW + 4.0f + unitW * 0.5f, (float)(s->speedY + (s->speedSize - 1) * 4), 1,
+                    s->ink);
+    }
+    // The hour and minute hands (DialClassic::hand: 18 px tail, tapered).
+    mn_hand(f, a, ((float)(h % 12) + (float)m / 60.0f) * 30.0f, R * s->hourLen, s->hourW, s->hourW * 0.6f, s->hand);
+    mn_hand(f, a, ((float)m + sec / 60.0f) * 6.0f, R * s->minLen, s->minW, s->minW * 0.6f, s->hand);
+    if (s->subSeconds) {
+        mn_disc(f, a, C, C, 9.0f, s->accent);
+        mn_disc(f, a, C, C, 7.0f, s->hand);
+    } else {
+        // The central sweep hand from -0.20 R to secLen * R, then the hub.
+        float dx, dy;
+        mn_point(sec * 6.0f, 1.0f, &dx, &dy);
+        dx -= C; dy -= C;
+        mn_line(f, a, C + dx * (-R * 0.20f), C + dy * (-R * 0.20f), C + dx * (R * s->secLen), C + dy * (R * s->secLen),
+                s->secW, s->secColor);
+        mn_disc(f, a, C, C, 9.0f, s->hand);
+        mn_disc(f, a, C, C, 5.0f, s->secColor);
+    }
 }
 
+// DialMinimal (PLAN-017): black dial, eight five-minute bars (r 206-224, width 4) skipping the four cardinals,
+// 12/3/6/9 at r 191 size 4, a grey "--:--" at the centre (size 2) when there is no time, the speed window at
+// CY+120 / CY+124 with no backing pill, white tapered hour and minute hands, an orange sweep second hand with a
+// 46 px tail to 0.92 R, and the two-disc hub.
 static void mn_minimal(const fig_xf_t *f, float a)
 {
-    char hm[8], hh[4], mm[4]; int sec;
-    mn_clock(hm, hh, mm, &sec);
-    fig_color_t white = fig_hex(0xf8f2fa), orange = fig_hex(0xff8c42), dim = fig_hex(0x2a2a2a);
-    mn_bg(f, a, fig_hex(0x020202));
-    for (int i = 0; i < 12; i++) {
-        float t = -PI_F / 2 + i * PI_F / 6;
-        mn_line(f, a, C + cosf(t) * 190, C + sinf(t) * 190, C + cosf(t) * 210, C + sinf(t) * 210, 5, white);
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    const float R = C;
+    mn_bg(f, a, mn565(0x0000));
+    for (int i = 0; i < 60; i += 5) {
+        const float deg = (float)i * 6.0f;
+        if (deg == 0.0f || deg == 90.0f || deg == 180.0f || deg == 270.0f) continue;
+        float x0, y0, x1, y1;
+        mn_point(deg, 206.0f, &x0, &y0);
+        mn_point(deg, 224.0f, &x1, &y1);
+        mn_line(f, a, x0, y0, x1, y1, 4.0f, 0xFFFF);
     }
-    static const char *Q[] = { "12", "3", "6", "9" };
-    static const float QA[] = { -PI_F / 2, 0, PI_F / 2, PI_F };
-    for (int i = 0; i < 4; i++) fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, Q[i], f, C + cosf(QA[i]) * 148, C + sinf(QA[i]) * 148, white, a);
-    int h = atoi(hh), m = atoi(mm);
-    mn_needle(f, a, C, C, -PI_F / 2 + ((h % 12) + m / 60.0f) * PI_F / 6, 106, 6, white);
-    mn_needle(f, a, C, C, -PI_F / 2 + (m + sec / 60.0f) * PI_F / 30, 154, 4, white);
-    mn_needle(f, a, C, C, -PI_F / 2 + sec * PI_F / 30, 176, 2, orange);
-    fig_circle(f, C, C, 10, white, a);
-    fig_circle(f, C, C, 4, orange, a);
-    fig_rrect(f, C - 40, C + 116, 80, 28, 8, dim, a);
+    static const char *const MAJ[4] = { "12", "3", "6", "9" };
+    static const float MAJ_DEG[4] = { 0.0f, 90.0f, 180.0f, 270.0f };
+    for (int k = 0; k < 4; k++) {
+        float x, y;
+        mn_point(MAJ_DEG[k], R - 42.0f, &x, &y);
+        mn_text_mid(f, a, MAJ[k], x, y, 4, 0xFFFF);
+    }
+    if (!valid) mn_text_mid(f, a, "--:--", C, C, 2, 0x6B4D);
     int v;
-    if (mn_speed(&v)) { char b[8]; snprintf(b, sizeof b, "%d", v); fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, b, f, C, C + 130, orange, a); }
+    if (mn_speed(&v)) {
+        char b[8];
+        snprintf(b, sizeof b, "%d", v);
+        // MotoNav wrote numW = len*12 and unitW = 24 here, the widths of sizes 2 and 1, after raising the labels
+        // to sizes 3 and 2 (MotoNav 856233a): the value and "km/h" overlap by 14 px on a two-digit speed. The
+        // widths here are the ones sizes 3 and 2 actually take (18 px and 48 px a string), keeping the same
+        // centring, gap, y positions and colours (PLAN-017 §1.5 note).
+        const int n = (int)strlen(b);
+        const float numW = (float)n * 6.0f * 3.0f, unitW = 4.0f * 6.0f * 2.0f;
+        const float x = C - (numW + 4.0f + unitW) * 0.5f;
+        mn_text_mid(f, a, b, x + numW * 0.5f, C + 120.0f, 3, 0xFFFF);
+        mn_text_mid(f, a, "km/h", x + numW + 4.0f + unitW * 0.5f, C + 124.0f, 2, 0x6B4D);
+    }
+    mn_hand(f, a, ((float)(h % 12) + (float)m / 60.0f) * 30.0f, 145.0f, 10.0f, 6.0f, 0xFFFF);
+    mn_hand(f, a, ((float)m + sec / 60.0f) * 6.0f, 205.0f, 8.0f, 4.0f, 0xFFFF);
+    float dx, dy;
+    mn_point(sec * 6.0f, 1.0f, &dx, &dy);
+    dx -= C; dy -= C;
+    mn_line(f, a, C - dx * 46.0f, C - dy * 46.0f, C + dx * (R * 0.92f), C + dy * (R * 0.92f), 3.0f, 0xFD20);
+    mn_disc(f, a, C, C, 9.0f, 0xFFFF);
+    mn_disc(f, a, C, C, 4.0f, 0xFD20);
 }
 
 static void mn_placeholder(const fig_xf_t *f, float a, const char *name)
@@ -1241,7 +1451,7 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
         break;
     case F_MN1: mn_digital(f, a); break;
     case F_MN2: mn_sport(f, a); break;
-    case F_MN4: case F_MN5: case F_MN6: mn_pocket(f, a, fi - F_MN4); break;
+    case F_MN4: case F_MN5: case F_MN6: mn_pocket(f, a, fi); break;
     case F_MN7: mn_minimal(f, a); break;
     case F_MN9: fig__dial_art_draw(FIG_DIAL_ART_DOG, f, a); break;
     case F_MN10: mn_robot_draw(f, a); break;

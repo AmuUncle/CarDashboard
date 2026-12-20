@@ -11,14 +11,12 @@ sysrec,   data, 0x41,     0x13000,   0x2000
 # the update-state record (which firmware slot pairs with which asset bank), two sectors; written by the over-the-air
 # updater, which figOS doesn't have yet
 updmeta,  data, 0x42,     0x15000,   0x2000
-# firmware A/B, 6 MiB each. The reference firmware is about 3.8 MiB with its fonts, so each slot has about 2 MiB
-# free for more apps compiled into the image.
-ota_0,    app,  ota_0,    0x20000,   0x600000
-ota_1,    app,  ota_1,    0x620000,  0x600000
-# asset banks A/B, paired with the slots, for fonts, icons and sounds once they move out of the firmware image.
-# Nothing uses them yet.
-assets_0, data, 0x43,     0xc20000,  0x400000
-assets_1, data, 0x43,     0x1020000, 0x400000
+# firmware A/B, 10 MiB each. PLAN-018: the MotoNav dial bank (3.34 MiB) is embedded in the app image, so a slot
+# holds the ~8.67 MiB firmware with about 1.3 MiB left. The two old 4 MiB asset banks are gone.
+ota_0,    app,  ota_0,    0x20000,   0xA00000
+ota_1,    app,  ota_1,    0xA20000,  0xA00000
+# PLAN-018: assets_0/assets_1 removed (the dial bank is now in the firmware via EMBED_FILES). nvs, figstore,
+# storage, sysrec and coredump keep their offsets, so existing settings and app data survive the table update.
 # ESP-IDF's core dump on a panic or a watchdog (figos-board coredump)
 coredump, data, coredump, 0x1420000, 0x40000
 # apps' data: the transactional store (core/store.c, fig_store_*)

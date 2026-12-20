@@ -380,7 +380,8 @@ def migrate(project, dry):
     b = idf_build(project)
     fa = json.load(open(os.path.join(b, 'flasher_args.json')))
     new = parse_table(open(os.path.join(b, 'partition_table', 'partition-table.bin'), 'rb').read())
-    for need in ('sysrec', 'storage', 'coredump', 'assets_0', 'nvs', 'figstore'):
+    # PLAN-018: assets_0/assets_1 are gone (the dial bank is embedded in the firmware).
+    for need in ('sysrec', 'storage', 'coredump', 'nvs', 'figstore'):
         if need not in new: sys.exit(f'the build table has no {need}: not layout 2 (partitions.csv)')
     reader_stop()
     try:

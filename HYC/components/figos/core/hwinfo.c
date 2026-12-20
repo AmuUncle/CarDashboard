@@ -4,8 +4,8 @@
 //   rtc                   the PCF85063 RTC: present, its oscillator, its time; `rtc int` looks for the GPIO its INT
 //                         line reaches (a 2 s countdown timer with its interrupt on, every free GPIO read before and
 //                         after)
-//   flashbench            the time each flash operation holds the caches off (sector and block erase, page and sector
-//                         writes) on a partition no one uses (assets_1, or the old table's "assets")
+//   flashbench            disabled in PLAN-018: it used the old assets_1 tail as scratch, and there is no spare
+//                         data partition to destroy safely now that the dial bank is embedded in the firmware
 #include "fig_os.h"
 #include "console.h"
 
@@ -118,55 +118,10 @@ static void cmd_rtc(const char *a, const char *b)
 
 static void cmd_flashbench(const char *a, const char *b)
 {
-    // PLAN-016: assets_1 now holds the dial bank at its low end. Keep the benchmark in the top 256 KiB scratch
-    // (the bank is ~3.5 MiB) so this command cannot erase the dial resources.
-    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "assets_1");
-    if (!p || p->size < 0x400000) { printf("@ERR flashbench: no assets_1 partition (layout 2)\n"); return; }
-    const uint32_t scratch = 0x3C0000;
-    uint8_t *page = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL);   // (internal: a PSRAM source would bounce)
-    if (!page) { printf("@ERR flashbench: no 4 KB of internal RAM\n"); return; }
-    memset(page, 0x5A, 4096);
-    struct { const char *what; int n; int64_t min, max, sum; } m[4] = {
-        { "erase 4 KB sector", 0, INT64_MAX, 0, 0 }, { "erase 64 KB block", 0, INT64_MAX, 0, 0 },
-        { "write 256 B page", 0, INT64_MAX, 0, 0 }, { "write 4 KB", 0, INT64_MAX, 0, 0 } };
-#define T(k, call) do { int64_t t0 = esp_timer_get_time(); call; int64_t d = esp_timer_get_time() - t0; \
-        m[k].n++; m[k].sum += d; if (d < m[k].min) m[k].min = d; if (d > m[k].max) m[k].max = d; } while (0)
-    for (int i = 0; i < 8; i++) T(0, esp_partition_erase_range(p, scratch + 0x10000 + i * 4096, 4096));
-    for (int i = 0; i < 16; i++) T(2, esp_partition_write(p, scratch + 0x10000 + i * 256, page, 256));
-    for (int i = 0; i < 4; i++) T(3, esp_partition_write(p, scratch + 0x14000 + i * 4096, page, 4096));
-    for (int i = 0; i < 4; i++) T(1, esp_partition_erase_range(p, scratch + 0x20000 + i * 0x10000, 0x10000));
-    esp_partition_erase_range(p, scratch + 0x10000, 0x10000);
-    // reads (the store's open: 16 B headers, 4 KB sectors into PSRAM through a 4 KB internal buffer, the old 256 B pieces)
-    uint8_t *ps = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-    struct { const char *what; int n; int64_t min, max, sum; } r[4] = {
-        { "read 16 B", 0, INT64_MAX, 0, 0 }, { "read 4 KB internal", 0, INT64_MAX, 0, 0 },
-        { "read 4 KB to PSRAM", 0, INT64_MAX, 0, 0 }, { "read 4 KB 256 B a time", 0, INT64_MAX, 0, 0 } };
-#define TR(k, call) do { int64_t t0 = esp_timer_get_time(); call; int64_t d = esp_timer_get_time() - t0; \
-        r[k].n++; r[k].sum += d; if (d < r[k].min) r[k].min = d; if (d > r[k].max) r[k].max = d; } while (0)
-    for (int i = 0; i < 32; i++) TR(0, esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 16));
-    for (int i = 0; i < 16; i++) TR(1, esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 4096));
-    for (int i = 0; ps && i < 16; i++) TR(2, (esp_partition_read(p, scratch + 0x30000 + i * 4096, page, 4096), memcpy(ps, page, 4096)));
-    for (int i = 0; i < 8; i++) TR(3, for (int k = 0; k < 16; k++) esp_partition_read(p, scratch + 0x30000 + i * 4096 + k * 256, page + k * 256, 256));
-    heap_caps_free(ps);
-    heap_caps_free(page);
-    for (int k = 0; k < 4; k++)
-        printf("@FLASHBENCH %-22s n %d  min %lld us  avg %lld us  max %lld us\n", r[k].what, r[k].n, r[k].min,
-               r[k].sum / (r[k].n ? r[k].n : 1), r[k].max);
-    for (int k = 0; k < 4; k++)
-        printf("@FLASHBENCH %-18s n %d  min %lld us  avg %lld us  max %lld us\n", m[k].what, m[k].n, m[k].min,
-               m[k].sum / (m[k].n ? m[k].n : 1), m[k].max);
-    printf("@FLASHBENCH auto-suspend %s, yield during erase %s\n",
-#ifdef CONFIG_SPI_FLASH_AUTO_SUSPEND
-           "on",
-#else
-           "off",
-#endif
-#ifdef CONFIG_SPI_FLASH_YIELD_DURING_ERASE
-           "on"
-#else
-           "off"
-#endif
-    );
+    // PLAN-018: the dial bank is embedded in the firmware and the assets partitions are gone. There is no scratch
+    // left that is safe to erase (storage holds app data, coredump holds crash dumps), so retire the benchmark
+    // instead of pointing it at a live partition.
+    printf("@ERR flashbench: disabled (no assets_1 scratch; dial bank is in the firmware)\n");
 }
 
 // ----- the core dump (ESP-IDF's, on the coredump partition after a panic or a watchdog) -----

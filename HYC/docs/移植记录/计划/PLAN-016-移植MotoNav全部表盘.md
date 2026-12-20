@@ -2,7 +2,9 @@
 
 状态：待验收（阶段 1-11 代码完成；阶段 12 待用户本地 build/flash/APP 验收）  
 验收：待验收  
-最后更新：2026-12-18  
+最后更新：2026-12-19
+
+> **2026-12-19 变更**：本文 §0 决策 3/9 与 §3.3 的"资源库放 `assets_1`"已被 [PLAN-018](PLAN-018-表盘资源库内嵌固件.md) 取代：`dial_bank.bin` 改为 `EMBED_FILES` 嵌入固件，assets 分区删除，`flashbench` 停用。下面关于"放 `assets_1`"的描述保留为历史方案记录。
 前置依赖：PLAN-012（移除 WiFi/网络依赖）、PLAN-013（NimBLE/NUS + `#TIME` 已验收）、PLAN-014（天气 `#W/#WX` 已验收）、PLAN-015（巡航 `fig_cruise`/`fig_image` 已落地）  
 前置参考：
 - `HYC/docs/移植记录/表盘移植调研-参考.md`（2026-12-17 调研，本文的起点）
@@ -216,3 +218,4 @@
 - 2026-12-18：阶段 7-11 完成：`tools/gen_dial_assets.py` 生成 `assets/dials/dial_bank.bin`（3,498,180 B，15 项，颜色 RGB888）；`fig_dial_art` 从 `assets_1` 按需加载/释放；Dog/Halo/Summer/Driver 四款重美术盘接入。`flashbench` scratch 已移到 `assets_1` 高端 `0x3C0000`，避免覆盖资源库。
 - 2026-12-18：资源库已用 ESP-IDF v5.5.6 的 `esptool.py` 在 `COM3` 写入 `assets_1` 偏移 `0x1020000`：`esptool.py --port COM3 --chip esp32s3 write_flash 0x1020000 HYC/components/figos/assets/dials/dial_bank.bin`。写入 3,498,180 字节，`Hash of data verified`，设备已硬复位。`assets_0` 的 `0xC20000` 曾误写一份相同资源库；用户背景上传当前已禁用，功能上不影响，未再做破坏性擦除。
 - 2026-12-18：阶段 12 代码侧完成；未编译、未烧录、未提交。等待用户本地 `idf.py build/flash`、真实 MotoNav APP 逐盘验收、`$MEM`、HOST golden 与 `bin/figos check`。
+- 2026-12-19：PLAN-018 改变资源落点：`dial_bank.bin` 改用 `EMBED_FILES` 内嵌 app，assets 分区删除，两个 OTA 槽扩为 10 MiB；`fig_dial_art` 的按盘加载/CRC/PSRAM 缓存逻辑不变。HOST/CrowPanel 仍保留 `assets_1` 回退路径。

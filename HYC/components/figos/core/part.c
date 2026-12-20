@@ -77,7 +77,9 @@ static void *erase_ctx(const char *label, uint32_t *size)
 
 static const struct { const char *label; uint32_t size; } SIZES[] = {   // partitions.csv's (layout 2)
     { "sysrec", 0x2000 }, { "updmeta", 0x2000 }, { "coredump", 0x40000 }, { "storage", 0x9a0000 },
-    { "assets_0", 0x400000 }, { "assets_1", 0x400000 }, { "nvs_keys", 0x1000 }, { "nvs", 0x6000 }, { "figstore", 0x200000 },
+    // PLAN-018: no assets partitions on the device. HOST keeps a simulated assets_1 so the golden tests can still
+    // load dial_bank.bin from FIGOS_FLASH_DIR (the real board reads the bank embedded in the ELF).
+    { "assets_1", 0x400000 }, { "nvs_keys", 0x1000 }, { "nvs", 0x6000 }, { "figstore", 0x200000 },
 };
 typedef struct { char label[16]; uint8_t *img; uint32_t size; FILE *file; } hpart_t;
 static hpart_t *parts_;                   // (heap: the harness's, kept off the static RAM count)

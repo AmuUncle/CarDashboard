@@ -51,6 +51,11 @@ vendor VoiceProbe 的 WakeNet9+MultiNet7 到 `MotoNav-1.75C-IDF/components/`（5
 - GPS（T-009，固件 v7.13/App v0.15）：`#v,kmh`（-1 无效）、`#GPS,lat,lon,course,acc` 定点1e6；iOS TelemetryReporter 1Hz，变化即发+3s 心跳，锁屏/后台靠定位回调 `didUpdateLocations` 推送。
 - iOS 长按车速模拟（T-086/PLAN-063 待验收）：SpeedSimulator 状态机 idle/accel/coast，0.05s tick，按住 3s→200km/h、松手 8s→0；`NaviBridge.speedSimActive` 闸门切真实遥测。SwiftUI 持续按住必须用 UIKit `UILongPressGestureRecognizer` + `SpeedSimGestureHost: UIViewRepresentable`（minimumPressDuration=0.12、cancelsTouchesInView=false）。
 
+## HYC 目录（figOS 移植固件）
+- HYC = 把 MotoNav 表盘/巡航/BLE/天气移植到 figOS 上，32MB 波浪屏板；助手同样**不编译不烧录不提交**，静态检查+文档为主。表盘为 18 项（4 原有 + mn0~mn13），mn3/mn8 隐藏占位；docs/移植记录/计划/ 下按 PLAN-NNN 管理，状态记计划总表.md。
+- PLAN-017（2026-12-18 实施待验收）：mn1/mn2/mn4/mn5/mn6/mn7 六款按 MotoNav 1:1 重画，只改 `components/figos/sys/face.c`；不新增点阵字体（用现有 `FIG_TYPE_*` + tracking 补宽）；修 `mn_pocket` 传参 bug。
+- PLAN-018（2026-12-19 实施待验收）：**assets_0/assets_1 分区已删**，3.34MiB `dial_bank.bin` 由 `EMBED_FILES` 嵌进 app（CrowPanel 16MB 板不嵌、保持占位）；`ota_0/ota_1` 各 10 MiB；`fig_dial_art.c` 非 HOST/非 CrowPanel 从 `_binary_dial_bank_bin_start/end` 读，HOST/CrowPanel 回退 `assets_1`；flashbench 停用。改分区表后用户必须 `idf.py fullclean`。用户背景上传仍编译掉，重启用需恢复 `assets_0`。
+
 ## 动画素材与排查
 `tools/dog_frames.py`→24 帧 PNG→alpha bbox 373×324→256 色 median cut→RLE→`resources/dog_frames.{h,cpp}` 1.38MiB；`src/core/DogAnim.h` PSRAM 236KiB 常驻，DogPage 12fps+tap 暂停。RLE 体积与量化粒度强相关，24 帧非重复周期勿截半。编译代价：dog_frames.cpp+cn_assets.cpp ≈10.1MB 源码、峰值内存 +200~400MB。
 - 神秘色块排查：搜每帧无条件 fillRect/erase → 白底诊断表盘分档 → 全白画面排除烧屏。详见 LOG-2026-12-02-car-conversion.md。
