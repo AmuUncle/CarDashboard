@@ -1,4 +1,5 @@
 #include "fig_os.h"
+#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 #include "text.h"
 #include "esp_timer.h"
 
@@ -103,6 +104,7 @@ static void init(void)
     for (int i = 0; i < 256; i++) gamma_lut[i] = (uint8_t)lroundf(255.0f * powf(i / 255.0f, 1.0f / TEXT_GAMMA));
     glyphs_init();
     layers_init();
+    MEMPROBE("TEXT-INIT");                             // PLAN-020: fonts + scratch + arena x2 + 2 hash tables + layers
 }
 
 static inline font_t *font_of(int id) { return (unsigned)id < TF_COUNT && fonts && fonts[id].ok ? &fonts[id] : NULL; }

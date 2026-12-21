@@ -15,6 +15,7 @@
 #include "fig_store_int.h"
 #include "fig_perm_int.h"
 #include "console.h"
+#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 #include "fig_dialog.h"
 #include "menu.h"
 #include "esp_heap_caps.h"
@@ -462,6 +463,23 @@ static void cmd_info(const char *a, const char *b)
 #define FIG_INTERNAL_FLOOR (30 * 1024)
 
 #ifndef HOST
+// PLAN-020: one-line global water mark. Search MEMPROBE to remove all probes after the audit.
+// PSRAM free/largest, internal 8-bit free/lowest/largest, DMA free/lowest/largest. A delta between two
+// consecutive tags = everything allocated (including third-party libs) in that boot stage.
+void memprobe(const char *tag)
+{
+    printf("[MEMPROBE] %-10s PSRAM free=%6uK largest=%6uK | INT free=%6u low=%6u largest=%6u | DMA free=%6u low=%6u largest=%6u\n",
+           tag,
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+}
+
 // heap: internal RAM now, its lowest and largest free block, DMA's, and the largest blocks in use (a 4–16 KB one is
 // usually a task's stack; `info` and the 5 s stat line give the frame loop's). Internal RAM is the network's (Wi-Fi,
 // TLS) and the panel's DMA bands; the frame loop warns when its lowest falls under FIG_INTERNAL_FLOOR.
@@ -1010,6 +1028,7 @@ void fig_run(void)
     esp_task_wdt_add(NULL);
     logring_init();                                  // every log line, redacted, in a ring (`logs`, Link's sys/logs)
     console_start();
+    MEMPROBE("BOOT-0");                              // PLAN-020: earliest baseline (settings/logring up)
     phase = "boot: recovery";
     recovery_early();                                // why it restarted, the fault streak, quarantine, safe mode (recovery.h)
     esp_task_wdt_reset();
@@ -1048,18 +1067,22 @@ void fig_run(void)
 #ifndef HOST
     phase = "boot: bluetooth";
     { extern void fig_bt_init(void); fig_bt_init(); }   // before pm/audio: the controller takes its internal DMA first
+    MEMPROBE("BOOT-BLE");                            // PLAN-020: BLE controller's internal DMA cost
 #endif
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)
     audio_init();                                    // creates outLock/mic state the voice stream needs
+    MEMPROBE("BOOT-AUDIO");                          // PLAN-020: audio c handles
     phase = "boot: speech";
     voiceInit();                                     // PLAN-019: after BLE (controller DMA) and audio (c handles)
+    MEMPROBE("BOOT-VOICE");                          // PLAN-020: AFE + MultiNet + two task stacks (prime suspect)
     esp_task_wdt_reset();
     fig_device_apply();
     audio_tone();                                    // a chime at start: the speaker works
     esp_task_wdt_reset();
     extern const fig_screen_t FIG_SCREEN_SAFE, FIG_SCREEN_RESETTING;
     nav_init(fig_resetting() ? &FIG_SCREEN_RESETTING : fig_safe_mode() ? &FIG_SCREEN_SAFE : &FIG_SCREEN_FACE);
+    MEMPROBE("BOOT-NAV");                            // PLAN-020: boot complete, before first full repaint
     { extern void hwinfo_init(void); hwinfo_init(); }   // flash, i2c, rtc, flashbench (design/os/foundation.md)
     fig_console_add("info", cmd_info);
     fig_console_add("open", cmd_open);

@@ -22,7 +22,7 @@ static const char *TAG = "audio";
 #define CHUNK 320                                      // 20 ms
 
 static volatile float liveLevel = -1;                  // audio_level
-static int16_t *rec;                                    // mono, PSRAM
+static int16_t *rec;                                    // mono, PSRAM (PLAN-020: lazy, allocated on the first audio_rec_start)
 static volatile size_t recN;
 static volatile bool injectOn;                          // `mic inject`: every recording hears the clip below instead
 // a phrase spoken by Kokoro-82M (Apache-2.0; voice af_heart) ("Call the plumber on Thursday at five.", 3.0 s, 16 kHz
@@ -232,8 +232,8 @@ void audio_init(void)
         ESP_LOGI(TAG, "no speaker or mics on this board: sounds are silent (the LEDs and the screen are the feedback)");
         return;
     }
-    rec = heap_caps_malloc(AUDIO_RATE * MAX_SECONDS * 2, MALLOC_CAP_SPIRAM);
-    if (!rec) ESP_LOGE(TAG, "no memory for the recording buffer: recordings come back empty");
+    // PLAN-020: the 30 s recording buffer (938 KB PSRAM) is no longer allocated at boot: Notes is gone and only
+    // the console's `mic` command records. audio_rec_start allocates it on first use instead.
     recDone = xSemaphoreCreateBinary();
     outLock = xSemaphoreCreateMutex();
     for (int i = 0; i < 2; i++) sfxBuf[i] = heap_caps_malloc(CHUNK * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
@@ -291,6 +291,10 @@ void audio_rec_start(bool chime)
 {
     if (recOn || noAudio) return;
     if (voiceStreamOn) { ESP_LOGW(TAG, "recording refused: the speech engine owns the mic"); return; }
+    if (!rec) {                                        // (PLAN-020: lazy, so the boot no longer pays 938 KB PSRAM)
+        rec = heap_caps_malloc(AUDIO_RATE * MAX_SECONDS * 2, MALLOC_CAP_SPIRAM);
+        if (!rec) { ESP_LOGE(TAG, "no memory for the recording buffer: recordings come back empty"); return; }
+    }
     recN = 0; chimeFirst = chime; recOn = true;
     xTaskNotifyGive(recTask);
 }
@@ -298,7 +302,7 @@ void audio_rec_start(bool chime)
 const int16_t *audio_rec_stop(size_t *n)
 {
     if (recOn) { recOn = false; xSemaphoreTake(recDone, pdMS_TO_TICKS(500)); }
-    if (injectOn) {
+    if (injectOn && rec) {                             // (rec: NULL since PLAN-020 made it lazy: nothing was ever recorded)
         size_t k = (size_t)(DICT_PCM_END - DICT_PCM) / 2;
         if (k > (size_t)AUDIO_RATE * MAX_SECONDS) k = (size_t)AUDIO_RATE * MAX_SECONDS;
         memcpy(rec, DICT_PCM, k * 2);

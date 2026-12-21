@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 
 #ifndef HOST
 #include "esp_heap_caps.h"
@@ -452,6 +453,7 @@ static void dc_ensure_base(void)
         s_base = malloc((size_t)FIG_W * FIG_H * 3);
 #endif
     }
+    MEMPROBE("FACE-BASE");                             // PLAN-020: classic dial background (651 KB RGB888)
     if (s_base && !s_base_ok) {
         dc_render_base();
         s_base_ok = true;

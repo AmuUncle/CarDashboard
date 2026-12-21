@@ -1158,7 +1158,11 @@ static void mn_digital(const fig_xf_t *f, float a)
     mn_classic_time(&h, &m, &sec, &valid);
     mn_bg(f, a, mn565(0x0000));
     mn_base_rings(f, a);
-    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * (sec * 6.0f / 360.0f), 199.0f, 205.0f, 0x1B6D);
+    // SEG-QUANT: quantise the sweep to 1/4 s. figOS rasterises in software, so a continuously moving arc
+    // changes the frame hash every tick and defeats the unchanged-frame skip (47 ms every frame). 1/4 s is
+    // 1.43 deg (~5 px of arc) — visually continuous, but idle frames now skip between the four steps/s.
+    float sec_q = floorf(sec * 4.0f + 0.5f) / 4.0f;
+    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * (sec_q * 6.0f / 360.0f), 199.0f, 205.0f, 0x1B6D);
     mn_brand_mark(f, a);
     char t[8];
     if (valid) snprintf(t, sizeof t, "%02d:%02d", h, m);
@@ -1185,8 +1189,10 @@ static void mn_sport(const fig_xf_t *f, float a)
     mn_classic_time(&h, &m, &sec, &valid);
     mn_bg(f, a, mn565(0x0000));
     mn_base_rings(f, a);
-    const float secP = valid ? sec / 60.0f : 0.0f;
-    const float minP = valid ? ((float)m + sec / 60.0f) / 60.0f : 0.0f;
+    // SEG-QUANT: quantise to 1/4 s so the two sweeps hold still between steps and idle frames skip (see mn_digital).
+    float sec_q = floorf(sec * 4.0f + 0.5f) / 4.0f;
+    const float secP = valid ? sec_q / 60.0f : 0.0f;
+    const float minP = valid ? ((float)m + sec_q / 60.0f) / 60.0f : 0.0f;
     mn_arcspan(f, a, 8.0f, 352.0f, 197.0f, 207.0f, 0x4882);
     mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * secP, 197.0f, 207.0f, 0xF800);
     mn_arcspan(f, a, 8.0f, 352.0f, 180.0f, 188.0f, 0x29A7);

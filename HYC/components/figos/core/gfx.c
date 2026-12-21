@@ -1,4 +1,5 @@
 #include "fig_os.h"
+#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 #include "gfx.h"
 #include "shapes.h"
 
@@ -417,6 +418,7 @@ void gfx_init(void)
         drawn[i] = (rect_t){ 0, 0, 0, 0 };
     }
     fb = fbs[0];
+    MEMPROBE("GFX-FBS");                               // PLAN-020: after 2x RGB888 framebuffers + DMA bands
     stp = heap_caps_calloc(1, sizeof *stp, MALLOC_CAP_SPIRAM);
     if (!stp) stp = calloc(1, sizeof *stp);
     tables_init();
