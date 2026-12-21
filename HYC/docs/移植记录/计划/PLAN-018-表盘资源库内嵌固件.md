@@ -59,3 +59,4 @@ PLAN-016 把 mn9/mn11/mn12/mn13 四款重美术盘的资源打成 `dial_bank.bin
 ## 5. 记录
 
 - 2026-12-19：用户问四款重美术盘的资源存放方式，确认可以把 bank 放进固件并改分区大小；逐项确认"按方案执行"与"flashbench 停用"后实施。未编译、未烧录、未提交。
+- 2026-12-21：用户本地首次编译报 `CMakeLists.txt:18 dial bank is missing`。根因是该文件用 `${CMAKE_CURRENT_SOURCE_DIR}` 拼 bank 路径——IDF 的需求收集阶段（`component_get_requirements.cmake:107`）用 `include()` 载入本文件，此时 `CMAKE_CURRENT_SOURCE_DIR` 指向调用方 build 目录而非组件目录，路径解析错误触发 FATAL_ERROR（文件本身存在且已 git 跟踪）。已改为 `${CMAKE_CURRENT_LIST_DIR}`（始终指向本 CMakeLists.txt 所在目录，与第 2 行 fonts.cmake 的引入写法一致）。日志中 `dubious ownership`（esp-idf 属主）与 `build_properties.temp.cmake:8` 的 `IDF_VER="v5.5.6"` 引号 dev warning 均为 IDF 自身噪音，不影响编译。未编译、未烧录、未提交。

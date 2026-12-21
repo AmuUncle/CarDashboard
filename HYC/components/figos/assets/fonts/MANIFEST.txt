@@ -38,7 +38,7 @@ GoogleSansFlex-w760-wd100-op86-tnum-digits.ttf  2968  17  1  c0665715fbe8a26005a
 GoogleSansFlex-w520-wd100-op59-tnum-r50-digits.ttf  2992  17  1  683e52bb40cc0d54a7c0695521db34af66e1eed344452d1333c2bc3117e5b89c
 GoogleSansFlex-w520-wd100-op52-tnum-r0-digits.ttf  2764  17  1  052b1623b249f9f8b7ee4700d004f0ac676892df758bb29696a44c49d8307c1c
 # Chinese: HarmonyOS_Sans_SC_Regular.ttf subset to 3500+symbols.txt, 24 px role TF_CN_24
-HarmonyOSSansSC-24.ttf  838396  3734  -  dd4a6274ebce7b2fbc9028633a866285bc20a7bcd166a49b5bad322e5e96ea51
+HarmonyOSSansSC-24.ttf  838820  3735  -  2bb2db0d6630810f2ba8c94cf9d202fb30768dd02b928230ced68d0a83079bb7
 # DSEG7: DSEG7Classic-Bold.ttf copied as-is, 80 px role TF_SPD80
 DSEG7Classic-Bold.ttf  23040  -  -  d16181c4eeae29e695ca547ee9be437d01d4909ac1f8f349f04176dc6858873b
 # total 1012188 bytes in 35 instances + 1 Chinese subset + 1 DSEG7 subset

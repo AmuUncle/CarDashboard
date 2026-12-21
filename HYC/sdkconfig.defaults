@@ -1,6 +1,14 @@
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# PLAN-019: the `model` partition sits at 0x1a80000 (27.5 MB), past the 24-bit mmap limit. esp-sr's
+# esp_srmodel_init() mmap()s the whole partition and ESP_ERROR_CHECKs it, so without cache 32-bit address
+# mapping the device aborts at boot ("Address ... out of range for 24bit flash mapping"). FLASH_32BIT_ADDR
+# (chip capability) is already y; this CACHE switch is the one that actually enables mmap above 16 MB.
+# Espressif marks it experimental — GD25Q256 is in the supported 32-bit-address chip list; if the board
+# misbehaves, delete these two lines and fall back to PLAN-019 option B (shrink partitions / drop OTA).
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
@@ -133,3 +141,13 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=32
+
+# PLAN-019: offline speech (WakeNet9 "ni hao xiao xin" + MultiNet7 Chinese). esp-sr's CMake packs the selected
+# models into build/srmodels/srmodels.bin and flashes them to the `model` partition (partitions.csv). Changing any
+# SR_* symbol requires a full `idf.py flash` (srmodels.bin is not part of app-flash). VP_* are in main/Kconfig.projbuild.
+CONFIG_MODEL_IN_FLASH=y
+CONFIG_SR_WN_WN9_NIHAOXIAOXIN_TTS=y
+CONFIG_SR_MN_CN_MULTINET7_QUANT=y
+CONFIG_SR_MN_EN_NONE=y
+CONFIG_SR_NSN_WEBRTC=y
+CONFIG_SR_VADN_WEBRTC=y

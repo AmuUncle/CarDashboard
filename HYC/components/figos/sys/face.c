@@ -1220,12 +1220,14 @@ typedef struct {
 } mn_pocket_style_t;
 static const char *const MN_ROMAN[12] = { "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI" };
 static const char *const MN_ARAB[12] = { "12", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11" };
-static const mn_pocket_style_t MN_POCKET[7] = {
-    [4] = { MN_ROMAN, 3, 72, true, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
+// Indexed 0..2 (mn4 / mn5 / mn6) by the caller, NOT by the F_MN* enum value: F_MN4 is 8 (four base faces precede
+// the MN block), so using fi directly would read past this array and tripped -Werror=array-bounds.
+static const mn_pocket_style_t MN_POCKET[3] = {
+    [0] = { MN_ROMAN, 3, 72, true, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
             0.52f, 0.80f, 0.0f, 12.0f, 8.0f, 2.0f, 150, 3 },
-    [5] = { MN_ARAB, 4, 74, false, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
+    [1] = { MN_ARAB, 4, 74, false, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
             0.52f, 0.80f, 0.86f, 12.0f, 8.0f, 2.5f, 320, 3 },
-    [6] = { MN_ARAB, 5, 92, false, true, true, 0x0020, 0x1082, 0xF77B, 0x9CD3, 0xCE9A, 0x7C31, 0xDEFC, 0xDEFC,
+    [2] = { MN_ARAB, 5, 92, false, true, true, 0x0020, 0x1082, 0xF77B, 0x9CD3, 0xCE9A, 0x7C31, 0xDEFC, 0xDEFC,
             0.48f, 0.74f, 0.82f, 6.0f, 4.0f, 2.0f, 320, 3 },
 };
 static void mn_pocket(const fig_xf_t *f, float a, int style)
@@ -1451,7 +1453,9 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
         break;
     case F_MN1: mn_digital(f, a); break;
     case F_MN2: mn_sport(f, a); break;
-    case F_MN4: case F_MN5: case F_MN6: mn_pocket(f, a, fi); break;
+    case F_MN4: mn_pocket(f, a, 0); break;   // MN_POCKET[0] = Roman
+    case F_MN5: mn_pocket(f, a, 1); break;   // MN_POCKET[1] = Arabic
+    case F_MN6: mn_pocket(f, a, 2); break;   // MN_POCKET[2] = Black/gold
     case F_MN7: mn_minimal(f, a); break;
     case F_MN9: fig__dial_art_draw(FIG_DIAL_ART_DOG, f, a); break;
     case F_MN10: mn_robot_draw(f, a); break;

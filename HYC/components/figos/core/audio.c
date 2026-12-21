@@ -59,8 +59,11 @@ static const note_t FIG_SFX_NOTES[][3] = {
 #define SPK_IDLE_US 1500000
 static const esp_codec_dev_sample_info_t FS = { .sample_rate = AUDIO_RATE, .channel = 2, .bits_per_sample = 16 };
 static bool spkOpen, micOpen;
-static int volume = 75;
+static int volume = 0;   // boot silent; fig_device_apply()/audio_volume() raise it when NVS has a saved level
 static volatile int64_t lastOut;
+// PLAN-019: the speech engine keeps the mic open continuously; recording yields to it (Q4). While voiceStreamOn,
+// mic_close() is a no-op and audio_rec_start() refuses, so the feed task is the only I2S reader.
+static volatile bool voiceStreamOn;
 
 #define FIG_SFX_WATCH (-1)                                  // on sfxQ: the speaker opened: the sound task starts its idle watch
 static void spk_open(void)              // outLock held
@@ -100,7 +103,7 @@ static void mic_open(void)
 
 static void mic_close(void)
 {
-    if (!micOpen || !pm_enabled()) return;
+    if (!micOpen || !pm_enabled() || voiceStreamOn) return;   // voice keeps it open
     esp_codec_dev_close(board_mic());
     micOpen = false;
     pm_busy(PM_MIC, false);
@@ -287,6 +290,7 @@ void audio_volume(int pct)
 void audio_rec_start(bool chime)
 {
     if (recOn || noAudio) return;
+    if (voiceStreamOn) { ESP_LOGW(TAG, "recording refused: the speech engine owns the mic"); return; }
     recN = 0; chimeFirst = chime; recOn = true;
     xTaskNotifyGive(recTask);
 }
@@ -347,3 +351,30 @@ static void tone_play(void)
 }
 
 void audio_tone(void) { int k = FIG_SFX_TONE; if (sfxQ) xQueueSend(sfxQ, &k, 0); }
+
+// ----- PLAN-019: the offline speech engine's mic stream (internal, see audio.h / voice.h). -----
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+esp_codec_dev_handle_t audio__voice_mic(void) { return board_mic(); }
+int audio__voice_channels(void) { return 2; }
+
+void audio__voice_stream(bool on)
+{
+    if (noAudio) return;
+    if (on) {
+        voiceStreamOn = true;
+        mic_open();                       // idempotent; keeps the mic (and the shared I2S's speaker side) open
+    } else {
+        voiceStreamOn = false;
+        mic_close();
+    }
+}
+
+// Read `samples` int16 words (interleaved 2ch frames); returns frames read (samples/2), or -1 on error.
+// Called from the feed task on core1; the codec handle is the same one the recorder uses when voice is off.
+int audio__voice_read(int16_t *dst, int samples)
+{
+    if (noAudio || !voiceStreamOn) return -1;
+    if (esp_codec_dev_read(board_mic(), dst, (size_t)samples * sizeof(int16_t)) != ESP_CODEC_DEV_OK) return -1;
+    return samples / 2;
+}
+#endif

@@ -54,7 +54,7 @@
 
 ### 1.4 mn4 罗马 / mn5 阿拉伯 / mn6 黑金（`DialPocket.h` + 三个 Style）
 
-**已知 bug（优先修）**：`face.c:1244` 调用 `mn_pocket(f, a, fi - F_MN4)` 传 `0/1/2`，函数内却判断 `style == 4`（副秒盘）、`style != 6`/`style == 6`（黑盘调色板/中心毂）→ **三个分支全是死代码**：罗马不画副秒盘、三款全用奶油盘 + 黄铜壳 + 深墨色、全画中央红秒针。正确做法：传表盘编号 `fi`（4/5/6）或用 `Style` 结构体，禁止再用减法索引。
+**已知 bug（优先修）**：`face.c:1244` 调用 `mn_pocket(f, a, fi - F_MN4)` 传 `0/1/2`，函数内却判断 `style == 4`（副秒盘）、`style != 6`/`style == 6`（黑盘调色板/中心毂）→ **三个分支全是死代码**：罗马不画副秒盘、三款全用奶油盘 + 黄铜壳 + 深墨色、全画中央红秒针。正确做法：用 `Style` 结构体字段（已实施，死代码已消除）。**旧建议"传表盘编号 `fi`（4/5/6）"是错的**：`F_MN4=8`（前面有 4 个基础 face），传 `fi` 会越界；2026-12-21 编译暴露 `-Werror=array-bounds`，已改为 `MN_POCKET[0..2]` 紧凑索引 + `draw_mn_dial` 显式传 0/1/2。
 
 三款 Style 目标参数（`DialPocket::Style` 逐字段）：
 
@@ -138,7 +138,7 @@ MotoNav 的 6×8 点阵：每字占宽 `6*size`，**墨迹高 `7*size`**（第 8
 - `mn_base_rings(f, a)`：r210 `0x2187` + r176 `0x10C4`；`mn_brand_mark(f, a)`：`fig_image_draw_rgb888(f, classic_brand_rgb888, 60, 50, C-30, 118, a, 400)`（与 `face_classic.c` 同 token）。
 - `mn_hline(f, a, x, y, w, c)`：`fig_gfx_fill_rect` 1px 横线（mn1 y330 分隔短线）。
 - 文字：`mn_text/mn_text_top/mn_text_mid`（§2.2）；时间/日期来源：`mn_classic_time()`（含秒小数平滑；`valid=!fig__clock_now`），日期 `mn_fmt_ymd()` 写 `YYYY-MM-DD`（缩略图在 `mn_thumb_snap()` 捕获当天）。
-- 删除旧近似实现：`mn_needle`、`mn_arc`、`mn_ticks`、`mn_clock` 已移除；`mn_pocket` 传参 bug 修复（`draw_mn_dial` 改传 `fi`，4/5/6 各走各的 Style）。
+- 删除旧近似实现：`mn_needle`、`mn_arc`、`mn_ticks`、`mn_clock` 已移除；`mn_pocket` 传参 bug 修复（Style 结构体字段替代死代码判断；`MN_POCKET[0..2]` 紧凑索引，`draw_mn_dial` 显式传 0/1/2，**不可传 `fi`**）。
 
 ---
 
@@ -147,7 +147,7 @@ MotoNav 的 6×8 点阵：每字占宽 `6*size`，**墨迹高 `7*size`**（第 8
 | 阶段 | 内容 | 文件 | 验收 |
 |---|---|---|---|
 | 0 | 用户审核本计划与口径（字体映射、抗锯齿实现方式、速度窗超时口径） | 本文 | ✅ 2026-12-18 已确认（见 §5） |
-| 1 | 工具层 + bug 修复：`mn565`、`mn_text_top/mn_text_mid`、`mn_point/base_rings/brand_mark/hand/aa_needle/disc/thick_line/arcspan`；修 `mn_pocket` 传参（改传 `fi`） | `components/figos/sys/face.c` | 静态检查通过；不影响 mn0/mn3/mn8/mn9–13 现有输出 |
+| 1 | 工具层 + bug 修复：`mn565`、`mn_text_top/mn_text_mid`、`mn_point/base_rings/brand_mark/hand/aa_needle/disc/thick_line/arcspan`；修 `mn_pocket` 传参（显式传 0/1/2） | `components/figos/sys/face.c` | 静态检查通过；不影响 mn0/mn3/mn8/mn9–13 现有输出 |
 | 2 | **mn7 极简**（样板）：按 D-70…D-78 逐项重写 | `face.c: mn_minimal` | 底色/8 条刻度/四数字 r191/`--:--`/无底框速度窗+`km/h`/锥形带尾时分针/橙色尾针/双毂 全部吻合 |
 | 3 | **mn1 数字**：D-10…D-16 + brandMark | `face.c: mn_digital` | 双底环/秒弧 r199-205 `0x1B6D`/铭牌/`y205` size8 时间/`YYYY-MM-DD` `y300` size2 `0x9536`/无效双行提示/y330 短线 |
 | 4 | **mn2 运动**：D-20…D-26 + brandMark | `face.c: mn_sport` | 双弧轨道色 `0x4882/0x29A7`、半径 197-207/180-188、分弧含秒平滑、`y208` size7、SPORT `y318`、4 个装饰点 |
@@ -172,4 +172,5 @@ MotoNav 的 6×8 点阵：每字占宽 `6*size`，**墨迹高 `7*size`**（第 8
 ## 6. 记录
 - 2026-12-18：用户指出 mn1/mn2/mn4–mn7 与 MotoNav 差距大，要求 1:1 移植；逐文件对照 `DialCommon/DialClassic/DialDigital/DialSport/DialPocket/DialRoman/DialArabic/DialBlack/DialMinimal` 与 `face.c:934-1154` 形成本文差异清单。用户补充口径：不新增点阵字体，全部用 HYC 现有字体、大小位置对齐。
 - 2026-12-18：用户逐项确认 §5 三项（6s 超时 / fill_poly 抗锯齿 / 总宽补 tracking），阶段 0 完成，可进入阶段 1（工具层 + `mn_pocket` 传参 bug 修复）。
-- 2026-12-18：用户令"直接按任务把所有表盘都处理好" → 阶段 1–5 已实施（`components/figos/sys/face.c`）：新增 `mn565/mn_polar/mn_point/mn_ring/mn_arcspan/mn_line/mn_disc/mn_hand/mn_base_rings/mn_brand_mark/mn_hline/mn_text/mn_text_top/mn_text_mid`；重写 `mn_digital`（DialDigital）、`mn_sport`（DialSport）、`mn_pocket`+`MN_POCKET[4/5/6]` 常量表（DialPocket/DialRoman/DialArabic/DialBlack）、`mn_minimal`（DialMinimal）；`s_mn_ts` 文字样式缓存；修 `mn_pocket` 传参（`draw_mn_dial` 传 `fi`）；删旧 `mn_needle/mn_arc/mn_ticks/mn_clock`。实施中两处细化：① 文字按点阵墨迹高 `7*size` 对齐（非字框 `8*size`；原版第 8 行是行距），`mn_text_top` 中心 `y+3.5*size`、`mn_text_mid` 中心 `cy-0.5*size`；② mn7 速度窗 `numW/unitW` 按字号 3/2 实宽取（原版 856233a 遗留间距常量会互压 14px，见 §1.5 注）。未编译未烧录，待用户本地 build/flash 验收；HOST golden 若变由用户 `make update-goldens && make test`。
+- 2026-12-18：用户令"直接按任务把所有表盘都处理好" → 阶段 1–5 已实施（`components/figos/sys/face.c`）：新增 `mn565/mn_polar/mn_point/mn_ring/mn_arcspan/mn_line/mn_disc/mn_hand/mn_base_rings/mn_brand_mark/mn_hline/mn_text/mn_text_top/mn_text_mid`；重写 `mn_digital`（DialDigital）、`mn_sport`（DialSport）、`mn_pocket`+`MN_POCKET[0/1/2]` 常量表（DialPocket/DialRoman/DialArabic/DialBlack）、`mn_minimal`（DialMinimal）；`s_mn_ts` 文字样式缓存；修 `mn_pocket` 传参（`draw_mn_dial` 显式传 0/1/2）；删旧 `mn_needle/mn_arc/mn_ticks/mn_clock`。实施中两处细化：① 文字按点阵墨迹高 `7*size` 对齐（非字框 `8*size`；原版第 8 行是行距），`mn_text_top` 中心 `y+3.5*size`、`mn_text_mid` 中心 `cy-0.5*size`；② mn7 速度窗 `numW/unitW` 按字号 3/2 实宽取（原版 856233a 遗留间距常量会互压 14px，见 §1.5 注）。未编译未烧录，待用户本地 build/flash 验收；HOST golden 若变由用户 `make update-goldens && make test`。
+- 2026-12-21：用户本地 `idf.py build` 报 `-Werror=array-bounds`：`mn_pocket` 里 `&MN_POCKET[style]` 收到 `style=8` 越界。根因是旧"改传 `fi`"方案——`F_MN4=8`（前面 4 个基础 face），而数组是 `MN_POCKET[7]`（合法 0~6）、只初始化了 `[4][5][6]`，`fi=8/9/10` 全部越界（编译器内联后 static 分析抓到，实际运行会读到相邻常量）。修复：`MN_POCKET[7]`→`[3]` 紧凑索引 `[0/1/2]`，`draw_mn_dial` 三 case 显式传 `0/1/2`（mn4 罗马 / mn5 阿拉伯 / mn6 黑金）。同步更正本文 §1.4 已知 bug 与 §2/§3/§6 中"传 `fi`"的错误表述。

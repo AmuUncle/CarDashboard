@@ -23,7 +23,7 @@ static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 // ----- the device -----
 
-static int volume = 7, volumeBefore = 7, brightness = 8;
+static int volume = 0, volumeBefore = 7, brightness = 8;   // boot silent (default 0); volumeBefore stays 7 so unmute restores an audible level
 
 void fig_device_apply(void)
 {

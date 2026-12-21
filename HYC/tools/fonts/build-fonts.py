@@ -115,6 +115,14 @@ FACE_CHARS = sorted({ord(c) for c in "0123456789:-"} | {0x20})
 UNICODES = sorted(set(range(0x20, 0x7F)) | set(range(0xA0, 0x100)) |
                   {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x2713})
 
+# Cruise speed digits (PLAN-015): DSEG7Classic-Bold is a static font (no instancer, no kerning), copied into
+# assets/fonts/ and used as one role. The 8-neighbour outline and the 2 px right-down shadow are drawn by the app
+# with ten fig_text calls so they stay 1 px/2 px at every panel scale.
+SPD80_SRC = "DSEG7Classic-Bold.ttf"
+SPD80_OUTPUT = "DSEG7Classic-Bold.ttf"
+SPD80_NAME = "DSEG7"
+SPD80_SIZE_PX, SPD80_LINE_PX, SPD80_TRACKING = 80, 80, 0.0
+
 # Fonts the firmware embeds as they are (not built here): the code face (Monaspace Neon), and Mona Sans (kept so a
 # brand face instead of Google Sans Flex stays a one-line change, and the host harness's sheets have a label face).
 EXTERNAL = [
@@ -132,14 +140,6 @@ CN_SYMBOLS = "3500+symbols.txt"               # in tools/fonts/, the character s
 CN_OUTPUT = "HarmonyOSSansSC-24.ttf"          # subset written to assets/fonts/ and embedded
 CN_NAME = "CN_24"                             # -> enum TF_CN_24 and style FIG_TYPE_CN_24
 CN_SIZE_PX, CN_LINE_PX, CN_TRACKING = 24, 28, 0.0
-
-# Cruise speed digits (PLAN-015): DSEG7Classic-Bold is a static font (no instancer, no kerning), copied into
-# assets/fonts/ and used as one role. The 8-neighbour outline and the 2 px right-down shadow are drawn by the app
-# with ten fig_text calls so they stay 1 px/2 px at every panel scale.
-SPD80_SRC = "DSEG7Classic-Bold.ttf"
-SPD80_OUTPUT = "DSEG7Classic-Bold.ttf"
-SPD80_NAME = "DSEG7"
-SPD80_SIZE_PX, SPD80_LINE_PX, SPD80_TRACKING = 80, 80, 0.0
 
 
 def sha256(b: bytes) -> str:

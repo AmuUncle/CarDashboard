@@ -21,3 +21,13 @@ float audio_level(void);
 bool audio_speaking(void);
 /// A short chime from the speaker.
 void audio_tone(void);
+
+// PLAN-019: the speech feed reads the shared ES7210 directly via a "voice stream". While it is on, recording is
+// refused (Q4: voice wins) so two readers never contend for the one I2S. These are internal to figOS (voice.c).
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+#include "esp_codec_dev.h"
+esp_codec_dev_handle_t audio__voice_mic(void);
+void audio__voice_stream(bool on);
+int  audio__voice_read(int16_t *dst, int samples);   // interleaved 2ch; returns frames, <0 on error
+int  audio__voice_channels(void);
+#endif

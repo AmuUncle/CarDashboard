@@ -76,7 +76,9 @@ static void *erase_ctx(const char *label, uint32_t *size)
 #include "esp_heap_caps.h"
 
 static const struct { const char *label; uint32_t size; } SIZES[] = {   // partitions.csv's (layout 2)
-    { "sysrec", 0x2000 }, { "updmeta", 0x2000 }, { "coredump", 0x40000 }, { "storage", 0x9a0000 },
+    { "sysrec", 0x2000 }, { "updmeta", 0x2000 }, { "coredump", 0x40000 }, { "storage", 0x620000 },
+    // PLAN-019: speech models live in `model`; HOST only needs the size so esp_srmodel_init() finds a partition.
+    { "model", 0x380000 },
     // PLAN-018: no assets partitions on the device. HOST keeps a simulated assets_1 so the golden tests can still
     // load dial_bank.bin from FIGOS_FLASH_DIR (the real board reads the bank embedded in the ELF).
     { "assets_1", 0x400000 }, { "nvs_keys", 0x1000 }, { "nvs", 0x6000 }, { "figstore", 0x200000 },

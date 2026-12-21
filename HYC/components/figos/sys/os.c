@@ -35,6 +35,7 @@
 #include "figos.h"
 #include "fig_perm.h"
 #include "widgets.h"
+#include "voice.h"                                      // PLAN-019: offline speech (no-op on HOST/CrowPanel)
 
 static const char *TAG = "figos";
 
@@ -622,6 +623,7 @@ static void draw_all(void)
     }
     if (fig_notify_showing()) fig_notify_draw();
     if (fig_tour_on()) fig_tour_draw();
+    voiceDraw();                                 // PLAN-019: speech result capsule, over notifications
     fig__mic_draw();                             // the live-mic indicator, over everything (fig_perm.h)
     nav_prof_add("over", tc);                    // (the slow-frame log: menus, dialogs, TimeText, the card, the mic)
 }
@@ -735,6 +737,7 @@ static void frame(float dt, double tn)
     fig__imu_frame(fig_now());                     // the IMU's readings for the apps that started it (imu.h)
     fig__wasm_frame();                             // installs and removals asked for on the console (sys/wasm_apps.c)
     fig__mic_frame();                              // the mic only for the app in front (fig_perm.h)
+    voiceStep(dt);                                 // PLAN-019: drain speech queue, capsule timing, business (core0)
     phase = "apps";
     double fn = fig_now();
     bool poked = console_poked;                          // (a console command: every app once, also with the screen off)
@@ -1048,7 +1051,9 @@ void fig_run(void)
 #endif
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)
-    audio_init();
+    audio_init();                                    // creates outLock/mic state the voice stream needs
+    phase = "boot: speech";
+    voiceInit();                                     // PLAN-019: after BLE (controller DMA) and audio (c handles)
     esp_task_wdt_reset();
     fig_device_apply();
     audio_tone();                                    // a chime at start: the speaker works
@@ -1064,6 +1069,9 @@ void fig_run(void)
     fig_console_add("trace", cmd_trace);
     fig_console_add("notify", cmd_notify);
     fig_console_add("face", cmd_face);
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+    fig_console_add("voice", voiceConsole);          // PLAN-019: read-only speech diagnostics
+#endif
     { extern void fig__clock_init(void); fig__clock_init(); }   // the time: its zone, a restart's, `clock` and `time` (sys/clock.c)
 #ifndef HOST
     fig_console_add("heap", cmd_heap);

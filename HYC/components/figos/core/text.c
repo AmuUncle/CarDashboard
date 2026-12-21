@@ -17,6 +17,11 @@ static void scratch_free(void *p);
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_malloc(x, u) ((void)(u), scratch_alloc(x))
 #define STBTT_free(x, u) ((void)(u), scratch_free(x))
+// The rasteriser asserts on a failed allocation even though it already degrades gracefully
+// (`if (!z) return z;` in stbtt__new_active). IDF builds with ASSERTIONS_ENABLE=y, which turns
+// that recoverable OOM into a device-wide abort (seen on a 35-min run: stb__new_active:2861).
+// Keep stb's own NDEBUG behaviour: drop a glyph edge rather than crash the whole device.
+#define STBTT_assert(x) ((void)0)
 #include "third_party/stb_truetype.h"
 
 #define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -46,7 +51,10 @@ static font_t *fonts;                 // TF_COUNT of them, in PSRAM
 static uint8_t *gamma_lut;            // 256 entries, in PSRAM
 static uint8_t *scratch;              // the rasteriser's arena
 static size_t scratch_used;
-#define SCRATCH_BYTES (48 * 1024)
+// Must exceed the rasteriser's largest single hheap chunk: active_edge (28 B in v2) * 2000
+// + chunk header ~= 56 KB. At the old 48 KB every glyph fell through to a PSRAM malloc/free,
+// which fragments under long runs and eventually returns NULL (stb__new_active abort).
+#define SCRATCH_BYTES (96 * 1024)
 
 static void *scratch_alloc(size_t n)
 {
