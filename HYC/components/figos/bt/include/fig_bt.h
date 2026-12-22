@@ -7,7 +7,10 @@
 extern "C" {
 #endif
 
-/// Start the NimBLE host/controller. Call once, before the display and audio DMA users.
+/// Start the NimBLE host/controller. Call once. It wants a contiguous internal-DMA block, so init it while
+/// such a block is free. HYC boots it after voiceInit (PLAN-020 2c), not before the audio user: the voice
+/// model-load peak is a transient that has settled by here, and the block is still free — verified the
+/// controller comes up on device.
 void fig_bt_init(void);
 
 /// The advertised name ("HYC-XXXX", from the last two bytes of the BT MAC).
@@ -28,6 +31,9 @@ int fig_bt_notify(const uint8_t *data, uint16_t len);
 bool fig_bt_is_connected(void);
 bool fig_bt_is_authenticated(void);
 uint32_t fig_bt_last_rx(void);
+
+/// Print the BLE link state as one `@OK ble ...` line (the `ble` console command and the `$DIAG` aggregate share it).
+void fig_bt_diag(void);
 
 #ifdef __cplusplus
 }

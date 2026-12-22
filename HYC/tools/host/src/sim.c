@@ -5,7 +5,8 @@
 //   window:  the mouse is the finger; Up or T holds the top button, Down or B the bottom one; W A S D tilt the
 //            accelerometer, Space shakes it; the scroll wheel goes to the apps' extensions (host_ext.h), or on a board
 //            with a knob (caps "knob") turns it, one detent a notch, as do [ and ] (\ or Enter presses it); P saves a
-//            screenshot, R starts and stops a recording (frames for a GIF); Esc quits. The bezel turns red for a moment after a frame the
+//            screenshot (the panel alone as sim-shot-N.png, and the round cut-out with transparent corners as
+//            sim-shot-N.round.png), R starts and stops a recording (frames for a GIF); Esc quits. The bezel turns red for a moment after a frame the
 //            profile's cost model says would miss its budget on the device. A board with LEDs (caps "leds") shows them
 //            round the glass, each at its place (fig_leds_angle), as glows (leds_view.c).
 //   socket:  a Unix socket (bin/figos passes one per checkout: $TMPDIR/figos-HASH.sock; without socket=, $TMPDIR/figos-sim.sock):
@@ -174,6 +175,17 @@ static void key(SDL_Keycode k, bool down)
         snprintf(line, sizeof line, "shot sim-shot-%d", ++shots);
         host_command(line, reply, sizeof reply);
         printf("%s\n", reply); fflush(stdout);
+        // the window cuts each shot to the round glass too (opt.round, on unless --no-round): point at the .round.png
+        if (!strncmp(reply, "ok ", 3)) {
+            char rp[1024];
+            snprintf(rp, sizeof rp, "%s", reply + 3);
+            size_t n = strlen(rp);
+            if (n >= 4 && !strcmp(rp + n - 4, ".png")) {
+                rp[n - 4] = 0; strcat(rp, ".round.png");
+                if (!access(rp, 0)) printf("  round: %s\n", rp);
+            }
+        }
+        fflush(stdout);
     } else if (k == SDLK_r) {
         if (recording) host_command("record stop", reply, sizeof reply);
         else { snprintf(line, sizeof line, "record %s/sim-rec-%d", out_dir(), ++recs); host_command(line, reply, sizeof reply); }

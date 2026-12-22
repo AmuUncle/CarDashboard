@@ -59,8 +59,10 @@ extern int probe_framebuffer_calls;
 
 // png.c
 bool png_write_rgb(const char *path, const uint8_t *rgb, int w, int h);
+bool png_write_rgba(const char *path, const uint8_t *rgba, int w, int h);   // 8-bit RGBA, for the round cut-out
 uint8_t *png_read_rgb(const char *path, int *w, int *h);
 void host_panel_rgb(uint8_t *out);               // the panel as RGB888 (565 expanded)
+void host_panel_rgba(uint8_t *out, int num, int den);   // the panel as RGBA: colour dimmed by num/den, alpha the round glass disc
 
 // host.c, for the simulator (sim.c)
 /// One command of the scenario language (plus info, log N, budgets), run now; the reply starts "ok" or "err".

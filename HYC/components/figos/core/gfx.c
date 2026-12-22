@@ -1,5 +1,4 @@
 #include "fig_os.h"
-#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 #include "gfx.h"
 #include "shapes.h"
 
@@ -418,7 +417,6 @@ void gfx_init(void)
         drawn[i] = (rect_t){ 0, 0, 0, 0 };
     }
     fb = fbs[0];
-    MEMPROBE("GFX-FBS");                               // PLAN-020: after 2x RGB888 framebuffers + DMA bands
     stp = heap_caps_calloc(1, sizeof *stp, MALLOC_CAP_SPIRAM);
     if (!stp) stp = calloc(1, sizeof *stp);
     tables_init();
@@ -430,6 +428,22 @@ void gfx_init(void)
     // above the tube's strips on the second core: it wakes for each band and keeps the panel's DMA fed
     xTaskCreatePinnedToCore(sender, "send", 4096, NULL, 6, NULL, 1);
     { extern void gfx_capture_init(void); gfx_capture_init(); }
+}
+
+// PLAN-020 2c: quiesce the sender (the same drain the panel snapshot and burst release use), hand the
+// two internal-DMA bands back for the boot model-load window, then take them again before the first
+// frame. Safe because no frame is queued before nav_init: the loop that calls gfx_flip has not started.
+void gfx_boot_park_bands(void)
+{
+    for (int i = 0; i < 2; i++) xSemaphoreTake(idle[i], portMAX_DELAY);   // (the sender is past any send)
+    for (int i = 0; i < 2; i++) if (band[i]) { heap_caps_free(band[i]); band[i] = NULL; }
+}
+
+void gfx_boot_resume_bands(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (!band[i]) band[i] = heap_caps_malloc(FIG_W * BAND_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    for (int i = 0; i < 2; i++) xSemaphoreGive(idle[i]);
 }
 
 uint8_t *gfx_rgb(void) { return fb; }
@@ -606,6 +620,41 @@ void gfx_snap_end(void)
     nraw = 0;
     clip_reset(); shape__clip_apply();
 }
+
+// ----- baking into a caller's own buffer (gfx.h gfx_bake_*): a dial's static base, kept between frames (face.c,
+// PLAN-021). The same fb redirect gfx_snap uses, but the frame being built is left untouched: its clip (fc), dirty
+// box (now), writer-outside-clip list (raw/nraw) and hash (hz_hold) are saved and restored, so the bake draws only
+// into buf and the caller's own blit of that buffer each frame is what the frame hashes.
+static bool bake_on;
+static uint8_t *bake_fb;
+static bool bake_saved_fc, bake_saved_hz;
+static rect_t bake_now, bake_raw[RAW_N];
+static int bake_nraw;
+static uint32_t bake_hz;               // the frame hash and dirty flag, kept out of the bake's own drawing
+static bool bake_hz_dirty;
+bool gfx_bake_begin(uint8_t *buf)
+{
+    if (probing || !buf || bake_on || lsnap_on) return false;
+    bake_on = true;
+    bake_fb = fb; bake_saved_fc = fc_on; bake_saved_hz = hz_hold;
+    bake_now = now; bake_nraw = nraw; memcpy(bake_raw, raw, sizeof raw);
+    bake_hz = hz; bake_hz_dirty = hz_dirty;      // a nested gfx_hash_hold(false) inside an image blit must not leak
+    fb = buf; fc_on = false;
+    now = (rect_t){ FIG_W, FIG_H, 0, 0 }; nraw = 0;
+    clip_reset(); shape__clip_apply();
+    hz_hold = true;                                  // the bake's drawing must not reach the frame's hash
+    return true;
+}
+void gfx_bake_end(void)
+{
+    if (!bake_on) return;
+    bake_on = false;
+    hz_hold = bake_saved_hz;
+    fb = bake_fb; fc_on = bake_saved_fc;
+    now = bake_now; nraw = bake_nraw; memcpy(raw, bake_raw, sizeof raw);
+    hz = bake_hz; hz_dirty = bake_hz_dirty;
+    clip_reset(); shape__clip_apply();
+}
 void gfx_snap_blit(float k, float tx, float ty, float a, float dcx, float dcy, float dr)
 {
     if (probing) { float v[7] = { k, tx, ty, a, dcx, dcy, dr }; gfx_hash_f(200, v, 7); hz_dirty = true; return; }
@@ -615,6 +664,29 @@ void gfx_snap_blit(float k, float tx, float ty, float a, float dcx, float dcy, f
     tx = gfx_px(tx); ty = gfx_px(ty); dcx = gfx_px(dcx); dcy = gfx_px(dcy); dr = gfx_px(dr);
 #endif
     int A = (int)(a * 256 + 0.5f); if (A > 256) A = 256;
+    // PLAN-022 B #1: a 1:1 copy — the sheet's identity (k 1, tx 0, ty 0, no disc, the face back under a leaving sheet).
+    // The general loop below reads the picture through an integer subpixel source position, checks every pixel against
+    // the row's drawn extent and against black, and steps sx by hand; with k 1 that mapping is si == x, sy == y exactly,
+    // so it is a straight row copy. Taking it off the per-pixel loop drops the shift/multiply/index arithmetic and lets
+    // an opaque first row be one memcpy. The picture is the only thing under this layer (the frame is black there), so
+    // writing the black corners through is a no-op the skipped-black test was only hiding.
+    if (k == 1.0f && tx == 0 && ty == 0 && dr <= 0) {
+        for (int y = 0; y < FIG_H; y++) {
+            if (y < cov_y0 || y >= cov_y1 || (fc_on && (y < fc.y0 || y >= fc.y1))) continue;
+            int gx0, gx1; shape_round_inset(y, &gx0, &gx1);
+            int ex0 = lsnap_x[2 * y], ex1 = lsnap_x[2 * y + 1];
+            int x0 = gx0 > ex0 ? gx0 : ex0, x1 = gx1 < ex1 ? gx1 : ex1;   // inside the glass and inside the drawn part
+            if (fc_on) { if (x0 < fc.x0) x0 = fc.x0; if (x1 > fc.x1) x1 = fc.x1; }
+            if (x1 <= x0) continue;
+            const uint8_t *p = lsnap + (y * FIG_W + x0) * 3;
+            uint8_t *d = fb + (y * FIG_W + x0) * 3;
+            int n = (x1 - x0) * 3;
+            if (A >= 256) memcpy(d, p, n);
+            else { for (int i = 0; i < n; i++) d[i] = (uint8_t)((p[i] * A) >> 8); }
+            gfx_touch(x0, y, x1, y + 1);
+        }
+        return;
+    }
     const float c = FIG_W / 2.0f;
     int32_t step = (int32_t)(65536.0f / k);                       // source px a destination px, 16.16
     for (int y = 0; y < FIG_H; y++) {

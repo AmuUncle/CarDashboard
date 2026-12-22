@@ -25,4 +25,11 @@ void face_sprite_c(uint8_t *fb, const face_sprite_t *s, float cx, float cy, floa
 void face_hatch_ellipse(uint8_t *fb, float cx, float cy, float rx, float ry, int period);
 float face_fade_in(float ph, float a, float b);
 
+/* PLAN-022 stage 2: the primitives draw into an internal supersampled grid; these drive it. All
+ * are no-ops while the grid is unallocated (a PSRAM shortage), so a caller must fall back. */
+int face_hi_begin(void);                                  /* 1: the grid is live and cleared */
+void face_hi_to_fb(uint8_t fb[FACE_FB_SIZE]);             /* grid -> 1 bpp SSD1306 page buffer */
+void face_hi_to_cov(uint8_t cov[FACE_W * FACE_H]);        /* grid -> per-source-pixel coverage 0..16 */
+void face_cov_release(void);                              /* free the grid when the dial is switched away */
+
 #endif

@@ -18,7 +18,7 @@
 #include "audio.h"
 #include "esp_err.h"
 
-void voiceInit(void);              // after bt + audio init: builds the queue and starts the SR engine
+void voiceInit(void);              // after audio init (needs the voice stream): builds the queue and starts the SR engine. PLAN-020 2c boots it BEFORE fig_bt_init so the model-load DMA peak doesn't stack on the BLE controller's resident block.
 void voiceStep(float dt);          // core0 frame loop: drain queue, capsule timing, phase-2 business
 void voiceDraw(void);              // overlay, after notifications, before the mic indicator
 void voiceConsole(const char *a, const char *b);  // `voice` read-only diagnostics (Q6: no threshold control)

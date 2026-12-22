@@ -5,12 +5,12 @@
 | 编号 | PLAN-020 |
 | 日期 | 2026-12-21 |
 | 级别 | **A（跨模块内存治理 + 验收标准）** |
-| 状态 | **阶段 0 已完成；阶段 1 实施中——1c（audio 懒分配）已实施并实测确认（PSRAM free 320 → 1,265 KB）；下一步 2a（MultiNet 按需加载）** |
+| 状态 | **阶段 0 已完成；1c、2a、**1a、1b** 均实测确认——**§1.1 全部指标首次带真实余量达标**（PSRAM free 4,147 KB / int8 minEver 46.0 KiB / DMA 38.5 KiB）。⚠️ **2026-12-22：2a 命令窗实测触发 Core1 崩溃，已回退 2a 恢复 MultiNet 开机常驻（见 §10.5）**；待验收：回退后语音功能 + 内存复测、halo 表盘功能回归、BLE 丢包；**2c 完整达标（§10.7+§10.8）**：先 park 面板 band 消除 8 B 崩溃谷底，再把 voiceInit 前置 fig_bt_init 错开两峰——实测 int8 minEver 14.5→**43.5 KiB**、intDMA 6.8→**36.0 KiB**，**§1.1 Internal/DMA 历史最低自 2a 回退以来首次重回 40/24 KiB 目标线以上，且语音保持开机常驻（未懒加载）、蓝牙实测正常**；2d 无需再做。待收尾：验证稳定后删 boot 探针出正式态 |
 | 分支 | `hyc-voice`（当前） |
 | 范围 | 固件 `HYC`（figOS）；健康指标适用于 ESP32-S3R8 / 8MB PSRAM / 32MB Flash / 466×466 圆屏，全功能开启 |
 | 铁律 | 助手不编译、不烧录、不提交；只静态检查 + 文档 + 打点代码；用户本地 `idf.py build` + `$MEM`/`heap` 实测贴日志 |
 | 说明 | 本文把用户 2026-12-21 给出的内存健康指标固化为**验收标准**，并规定"先实测归属、再定裁剪"的执行路线。所有优化动作必须在归属数据出来后才定，禁止凭估算砍缓存。 |
-| 当前焦点 | **PSRAM 优先**（用户 2026-12-21 决定：先攻 PSRAM，Internal/DMA 暂缓）。路线：1c audio 懒分配（✅ 实测确认，省 ~989 KB）→ 2a MultiNet 按需加载（待实施，再省 ~1,200–1,500 KB）。 |
+| 当前焦点 | **PSRAM 已达标**（1c + 2a 后 idle free 4,151 KB ≫ 1,536 目标）。待补 2a 命令窗峰值实测收尾，然后转 **Internal/DMA**（2a 已将 INT minEver 7.6→23.5 KB、DMA minEver 8 B→16 KB，但未达 40/24 目标）。 |
 | 实测登记规则 | 用户 2026-12-21 约定：**每实施一个优化步骤，实测数据必须登记到本文 §十，并给出与上一步及健康目标的对比**；同步抄录到 `docs/内存记录.md`。 |
 
 ---
@@ -220,8 +220,8 @@ largest in use: 65536 17408 9728 7680 7680 6144 4096 4096 4096 4096 4096 2560 21
 
 | # | 动作 | 改动点 | 预期收益 | 状态 |
 |---|---|---|---|---|
-| 1a | `s_rxq` 降槽 48→16 | `fig_bt_internal.h`: `FIG_BT_RXQ_SLOTS 16` | INT static **−16.5 KB** | ⏳ 待实施（PSRAM 优先，暂缓） |
-| 1b | `s_halo_lut` → PSRAM 按需分配 | `fig_dial_art.c`: 指针 + `heap_caps_malloc(MALLOC_CAP_SPIRAM)`，`fig__dial_art_release()` 里 free | INT static **−6 KB** | ⏳ 待实施（暂缓） |
+| 1a | `s_rxq` 降槽 48→16 | `fig_bt_internal.h`: `FIG_BT_RXQ_SLOTS 16`（已在 `fig_bt_gatt.c` 更新 pump 注释） | INT static **−16.5 KB** | ✅ **已实施并实测确认（§10.3）：INT/DMA 各 +16,896 B** |
+| 1b | `s_halo_lut` → PSRAM 按需分配 | `fig_dial_art.c`: 声明上移至文件顶（release() 需引用）+ `halo_lut()` 懒分配 SPIRAM + `fig__dial_art_release()` 里 free；读写两头加 NULL 降级 | INT static **−6 KB** | ✅ **已实施并实测确认（§10.4）：int8 minEver 40.0→46.0 KiB** |
 | 1c | **audio 录音缓冲改懒分配** | `audio.c`: 删 `audio_init()` 里 938 KB 开机 malloc；`audio_rec_start()` 首次用时分配；`audio_rec_stop()` injectOn 分支加 NULL 防护 | PSRAM **省 ~938 KB** | ✅ **已实施并实测确认（§10.1）：稳态 free 320 → 1,265 KB（+945 KB）** |
 
 **1c 预期**：BOOT-AUDIO 阶段 PSRAM 降幅从 956 KB → ~18 KB；稳态 PSRAM free 320 → **~1,258 KB**。距 1,536 目标还差 ~280 KB，由 2a 覆盖。
@@ -234,15 +234,25 @@ largest in use: 65536 17408 9728 7680 7680 6144 4096 4096 4096 4096 4096 2560 21
 
 ### 6.2 第二轮：语音策略优化（PSRAM 主攻）
 
-| # | 动作 | 改动点 | 预期收益 | 风险 |
-|---|---|---|---|---|
-| 2a | MultiNet 按需加载（唤醒后 create、命令窗关 destroy） | `voice.c`: `sr_engine_init` 拆两段；WakeNet 常驻，命中后才 `s_mn->create`；窗结束/超时 `s_mn->destroy` | 空闲态 PSRAM **省 ~1,200–1,500 KB** | 唤醒到首次可用延迟 ~1–2 s |
-| 2b | AFE feed buffer 512→256（若仍不够） | `voice.c` AFE config | PSRAM **省 ~100–200 KB** | 识别率微降，实测验证 |
-| 2c | 错开 model_loader 与 BLE init 时序 | `os.c` | DMA minEver **+20–30 KB** | 暂缓（Internal/DMA 后续再治） |
-| 2d | model_loader 走 PSRAM 读 | esp-sr 配置 | DMA peak 消除 | 暂缓 |
+| # | 动作 | 改动点 | 预期收益 | 风险 | 状态 |
+|---|---|---|---|---|---|
+| 2a | MultiNet 按需加载（唤醒后 create、命令窗关 destroy） | `voice.c`: 拆 `sr_engine_init`——开机只解析 MultiNet handle/名（不分配），WakeNet 常驻；`mn_acquire()` 命中唤醒词后才 `create`+注册命令；`mn_release()` 窗结束/超时 `destroy`+`esp_mn_commands_free` | 空闲态 PSRAM **省 ~1,200–1,500 KB** | 唤醒到首次可用延迟 ~1–2 s（落在 core1 fetch 任务，不堵主 loop） | ⏳ **代码已落地（2026-12-21），待实测** |
+| 2b | AFE feed buffer 512→256（若仍不够） | `voice.c` AFE config | PSRAM **省 ~100–200 KB** | 识别率微降，实测验证 | ⏸ 待 2a 实测后决定 |
+| 2c | 错开 model_loader 与 BLE init 时序 | `os.c`/`gfx.c` | DMA minEver **+20–30 KB** | **✅ 已实施并实测（§10.7）**：band 借还使 intDMA minEver 8→6,764 B、int8 7,748→14,504 B；崩溃谷底消除，但未达 24/40 KiB 目标，次高谷疑在 BLE init（park 前），待 `[BOOTMEM]` 逐段确认 → **BOOTMEM 已测：谷底实为 voice model-load 瞬态（非 BLE）；再抬需 voiceInit 前置于 BLE init（boot 重排，待实机验证 BLE 拿得到连续 DMA）** | ✅ **重排实测达标（§10.8）**：intDMA minEver 6,772→36,880、int8 14,504→44,572（≈+30KB＝BLE 常驻块移出 voice 窗口），§1.1 达标，蓝牙正常；待删 boot 探针收尾 |
+| 2d | model_loader 走 PSRAM 读 | esp-sr 配置 | DMA peak 消除 | 暂缓 | ⏸ 暂缓 |
 
-**2a 做完（叠加 1c）**：稳态 PSRAM free 预期 **~2,400–2,700 KB** ✅，命令窗态 ~1,200 KB（minEver 目标 1,024 KB 之上）。
-若不接受 2a 的延迟：备选 **2a' 砍 MultiNet 只留 WakeNet**（省同样多，离线命令功能没了）。
+**2a 实施说明（代码已落地）**：
+- 命令窗口生命周期全部跑在 core1 fetch_task：`on_wake` → `mn_acquire`（create ~1–2 s）→ `process_multinet` → `end_window`/超时 → `mn_release`；core0 的 `voiceStep` 不碰引擎，无跨线程竞争（`s_listening` 门控）。
+- 已核实 esp-sr API：`esp_mn_iface_t.destroy`、`esp_mn_commands_free`（alloc 内部自带"已存在则先 free"守卫，可反复配对）；`mn_release` 中"先 destroy model_data 再 commands_free"安全（commands_free 仅释放命令链表，不解引用 model_data）。
+- create 失败降级：重新使能 WakeNet、本次不进入命令窗（日志 `MultiNet create failed`，下次唤醒重试）。`voice` 控制台新增 `mn_loaded`/`mn_loads`/`mn_fails` 字段便于实测。
+- 副作用：MultiNet 模型加载的 flash DMA 峰值（DMA minEver=8 的元凶）从开机延后到首次唤醒；本次 PSRAM 优先不处理（归 2c/2d）。
+
+**2a 验收要点（实测看）**：
+1. `[MEMPROBE] BOOT-VOICE` 阶段 PSRAM 降幅从 3,285 KB 降到 ~2,000 KB 以内（少了 MultiNet 工作 RAM）；
+2. 稳态 `$MEM` PSRAM free ≥ 1,536 KB；
+3. 唤醒词仍即时响应；胶囊弹出后首次命令可用延迟 ≤ ~2 s；
+4. 一次命令窗结束（命中/超时）后 PSRAM 回落到接近空闲基线；`voice` 的 `mn_loaded` 回到 0；
+5. 连续多次唤醒/命令，`mn_loads` 递增且 `mn_fails` 保持 0（验证 alloc/free 无泄漏）。
 
 ### 6.3 第三轮：收尾优化
 
@@ -256,14 +266,16 @@ largest in use: 65536 17408 9728 7680 7680 6144 4096 4096 4096 4096 4096 2560 21
 
 ### 6.4 预期终态
 
-| 指标 | 改前 | 1c 后（**实测**） | 2a 后目标 | 全部完成 |
-|---|---:|---:|---:|---:|
-| PSRAM free | 320 KB | **1,265 KB**（实测 ✅） | ≥ 1,536 KB ✅ | ≥ 1,536 KB ✅ |
-| PSRAM minEver | 310 KB | **1,256 KB**（实测 ✅ 已达标） | ≥ 1,100 KB ✅ | ≥ 1,100 KB ✅ |
-| PSRAM largest | 280 KB | **1,216 KB**（实测 ✅ 已达标） | ≥ 512 KB ✅ | ≥ 512 KB ✅ |
-| INT free | 84.4 KB | **84.4 KB**（实测，不变） | 84.4 KB | ~106 KB（1a/1b 后）✅ |
-| INT minEver | 7.6 KB | **7.6 KB**（实测，不变） | 7.6 KB | ~40 KB（1a/1b/2c 后）✅ |
-| DMA minEver | 8 B | **8 B**（实测，不变） | 8 B | ~45 KB（2c/2d/1a 后）✅ |
+| 指标 | 改前 | 1c 后（实测） | 2a 后（实测 idle） | 1a 后（实测） | **1b 后（实测）** | 目标 |
+|---|---:|---:|---:|---:|---:|---:|
+| PSRAM free | 320 KB | 1,265 KB | **4,151 KB** | 4,149 KB | **4,147 KB** | ≥ 1,536 KB ✅✅ |
+| PSRAM minEver | 310 KB | 1,256 KB | **4,141 KB** | 4,141 KB | **4,138 KB** | ≥ 1,100 KB ✅✅ |
+| PSRAM largest | 280 KB | 1,216 KB | **4,096 KB** | 4,096 KB | **4,096 KB** | ≥ 512 KB ✅✅ |
+| INT free | 84.4 KB | 84.4 KB | 90.7 KB | 107.2 KB | **113.2 KB** | ≥ 80 KB ✅ |
+| INT minEver | 7.6 KB | 7.6 KB | 23.5 KB | 40.0 KB | **46.0 KB** | ≥ 40 KB ✅（余量 6 KiB） |
+| DMA minEver | 8 B | 8 B | 16.0 KB | 32.4 KB | **38.5 KB** | ≥ 24 KB ✅✅ |
+
+> **1b 后：§1.1 全部指标首次带真实余量达标**（1a 时 int8 minEver 只高 4 字节，现余 6 KiB）。剩余：2a 命令窗峰值、halo 表盘功能回归、BLE 丢包回归（均待设备可用）。2c/2d 可视情况缓行——目标已达成。
 
 > Internal/DMA 两项按用户决定放 PSRAM 达标后再治（1a/1b/2c/2d 届时恢复排期）。
 
@@ -274,10 +286,10 @@ largest in use: 65536 17408 9728 7680 7680 6144 4096 4096 4096 4096 4096 2560 21
 | 轮次 | 前置条件 | 实施内容 | 验收方式 | 状态 |
 |---|---|---|---|---|
 | **1c** | — | audio 懒分配 | 用户 build → flash → `$MEM` 对比 §2.2 | ✅ **实测确认（§10.1）** |
-| **2a**（当前） | 1c 已确认 | MultiNet 按需加载（或 2a' 砍掉） | 同上 + 语音功能回归，数据登记 §10.2 | ⏳ 待实施 |
+| **2a**（当前） | 1c 已确认 | MultiNet 按需加载（或 2a' 砍掉） | 同上 + 语音功能回归，数据登记 §10.2 | ✅ **idle 实测达标（§10.2）；待补命令窗峰值** |
 | **PSRAM 收尾** | 2a 实测 | 不足则补 2b；3b | 稳态 + 场景 2/3/5 全测 | — |
-| **Internal/DMA** | PSRAM 达标后 | 1a + 1b + 2c + 2d | `$MEM` + `heap` lowest | — |
-| **最终** | 全部通过 | 删 `[MEMPROBE]` 打点；3a/3c/3d/3e 按需 | §1.1 × §1.2 全场景 + `figos check` | — |
+| **Internal/DMA**（当前） | PSRAM 已达标 | **1a（实测达标）** + **1b（实测达标）** + 2c + 2d | `$MEM` + `heap` lowest；数据登记 §10.3/§10.4 | ✅ **1a+1b：§1.1 全指标带余量达标**；2c/2d 缓行（目标已达成） |
+| **最终** | 全部通过 | ~~删 `[MEMPROBE]` 打点~~（**2026-12-21 已删**）；3a/3c/3d/3e 按需 | §1.1 × §1.2 全场景 + `figos check` | ⏳ 打点已删，待正式态固件回归验证 |
 
 ---
 
@@ -300,6 +312,11 @@ largest in use: 65536 17408 9728 7680 7680 6144 4096 4096 4096 4096 4096 2560 21
 | 2026-12-21 | 阶段 0 完成：实测数据贴入 §2；数据冲突澄清（外部误引 intDMA minEver）；归属定位到 BOOT-AUDIO 956K + BOOT-VOICE 3,285K + DMA peak=model_loader；新增三轮优化计划与预期终态。 |
 | 2026-12-21 | 用户决定 PSRAM 优先，Internal/DMA 暂缓。**1c 实施**：BOOT-AUDIO 956 KB 根因确认为 `audio.c` 开机 malloc 的 938 KB 30 s 录音缓冲（Notes 移除后仅串口 `mic` 使用）；改 `audio_rec_start()` 懒分配 + `audio_rec_stop()` NULL 防护。预期稳态 PSRAM free 320 → ~1,258 KB。待用户本地 build/flash 实测。 |
 | 2026-12-21 | **1c 实测确认**（§10.1）：PSRAM free 1,265 KB / largest 1,216 KB / minEver 1,256 KB，三项回升 +945~1,030 KB，与预期吻合；minEver、largest 已达标，free 距 1,536 目标还差 ~271 KB，由 2a 覆盖。Internal/DMA/任务栈全部不变，零副作用。新增 §十逐步实测登记规则。下一步：2a。 |
+| 2026-12-21 | **2a 实施（代码落地）**：`voice.c` MultiNet 改按需加载——开机不 create，`mn_acquire()` 唤醒后建、`mn_release()` 窗结束销毁，释放 ~1.2–1.5 MB 工作 RAM。已核实 esp-sr API 与销毁顺序内存安全，create 失败降级为 wake-only，控制台加 mn_loaded/mn_loads/mn_fails。待用户本地 build/flash 实测（§10.2）。 |
+| 2026-12-21 | **2a idle 实测确认**（§10.2）：voice 阶段开机降幅 3,285→402 KB（省 ~2,886 KB，超预期）；idle PSRAM free 4,151 KB / largest 4,096 KB / minEver 4,141 KB，**PSRAM 全面达标**。意外收益：INT minEver 7.6→23.5 KB、DMA minEver 8 B→16 KB。待补命令窗峰值实测（设备语音测试不可行，已延后，不阻塞结论）。下一步：转 Internal/DMA。 |
+| 2026-12-21 | **1a 实测确认**（§10.3，第九次采样）：`$MEM` int8 free 109731 / minEver **40964（40.0 KiB，达标）**；intDMA minEver **33224（32.4 KiB，达标）**；`int8`/`intDMA` total 各 +16,896 B（289611→306507 / 281491→298387），印证 s_rxq .bss → 堆池。boot_init RAM 堆 189→205 KiB；OS 30 KB floor 告警消失。**§1.1 Internal/DMA minEver 首次全达标**，但 int8 minEver 零余量（40,964 仅高 4 字节）→ 待 1b 拉余量；BLE 丢包回归待设备可用时验证。 |
+| 2026-12-21 | **1b 实测确认**（§10.4，第十次采样）：INT/DMA 齐涨精确 +6,144 B（= sizeof s_halo_lut）；int8 minEver 40.0→**46.0 KiB**、DMA minEver 32.4→**38.5 KiB**、heap_init 205→211 KiB；PSRAM −1.4 KB 噪声级。**§1.1 全部指标首次带真实余量达标**。观察项：gfx drawing 样本 19.81→21.30ms（2 帧样本不足归因，halo 表盘时留意）。待补：halo 表盘功能回归、BLE 丢包、命令窗峰值。2c/2d 缓行。 |
+| 2026-12-21 | **删除 `[MEMPROBE]` 打点，出正式态固件**：删 `components/figos/core/memprobe.h`；`os.c` 删 memprobe() 定义 + BOOT-0/BLE/AUDIO/VOICE/NAV 五处调用（保留 #ifndef HOST 守卫内的 heap 命令部分）；`gfx.c` GFX-FBS、`text.c` TEXT-INIT、`face_classic.c` FACE-BASE 连 include 一并删。全仓 *.c/*.h 搜索 MEMPROBE 清零。`$MEM`/`heap` 命令保留（常驻诊断，非打点）。待用户 build 正式态回归验证。 |
 
 ---
 
@@ -342,7 +359,282 @@ PSRAM free 1265 KB, loop stack left 7516；59.0~59.1 loops/s, loop 3.4 ms, 稳�
 
 **下一步（2a）**：MultiNet 按需加载，目标再省 ~1,200–1,500 KB，把 PSRAM free 推到 ~2,400 KB、使用率降到 ≤ 80%。验收时同时看：唤醒到首次命令可用的延迟、命令窗关闭后 PSRAM 是否回落。
 
-### 10.2 2a MultiNet 按需加载（待实施）
+### 10.2 2a MultiNet 按需加载（idle 态实测确认，第八次采样 2026-12-21）
 
-（实测后登记）
+**改动**：`voice.c` 开机不再 `create` MultiNet（只解析 handle/模型名）；`mn_acquire()` 唤醒后建、`mn_release()` 窗结束销毁。
 
+**idle 态实测数据**（2026-12-21 第八次采样，完整序列见 `内存记录.md`）：
+
+```text
+> $MEM
+@OK MEM psram free=4250756 total=6881280 largest=4194304 minEver=4240744
+@OK MEM int8 free=92835 total=289611 largest=63488 minEver=24084
+@OK MEM intDMA free=85095 total=281491 largest=63488 minEver=16344
+@OK MEM rtc free=7740 total=8120
+[MEMPROBE] BOOT-AUDIO PSRAM 5319K → BOOT-VOICE 4917K  (voice 阶段 −402K，2a 前 −3,285K)
+```
+
+**对比 2a 前（§10.1 idle）与目标**：
+
+| 指标 | 2a 前 | 2a 后实测 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| PSRAM free (idle) | 1,265 KB | **4,151 KB** | +2,886 KB | ≥ 1,536 KB | ✅✅ 超额 |
+| PSRAM largest | 1,216 KB | **4,096 KB** | +2,880 KB | ≥ 512 KB | ✅✅ |
+| PSRAM minEver | 1,256 KB | **4,141 KB** | +2,885 KB | ≥ 1,024 KB | ✅✅ |
+| PSRAM 使用率 | 81.2% | **38.2%** | −43.0% | ≤ 80% | ✅✅ |
+| INT minEver | 7.6 KB | **23.5 KB** | +16.0 KB | ≥ 40 KB | ⚠️ 大幅改善，未达标 |
+| DMA minEver | 8 B | **16.0 KB** | +16.0 KB | ≥ 24 KB | ⚠️ 脱离危险区，未达标 |
+| loop 栈剩余 | 7,516 | 7,604 | +88 | ≥ 25% | ✅ |
+
+**结论**：
+- ✅ **PSRAM 全面达标且富余巨大**：voice 阶段降幅 −3,285→−402 KB（实际省 ~2,886 KB，超过预期 1,200–1,500 KB，因 MultiNet7 工作 RAM+命令图比估计更大）。日志确认 `mn lazy`、`SR ready ... 9 words`、BLE 正常。
+- ✅ **意外收益**：MultiNet 不再开机 create → mn7_cn flash DMA bounce 不再与 BLE 启动叠加 → BOOT-VOICE 阶段 DMA 最低 8 B→20,224；全启动 DMA 谷底移到 TEXT-INIT 16,344。int8 minEver 7.6→23.5 KB。OS 自身告警“internal RAM lowest 24084: under the 30 KB floor”仍在，但已远离 8 字节危险区。
+- ⚠️ **命令窗峰值实测延后**（用户 2026-12-21：设备暂时无法进行实际语音测试）。本日志止于 ~9.3s 且无唤醒事件。命令窗风险已在代码层静态验证（`mn_acquire`/`mn_release` 全在 core1 fetch_task 单线程、`s_listening` 门控所有 `s_mn_data` 使用、`esp_mn_commands_free` 可反复配对、销毁顺序内存安全），延期不引入未控风险。**待设备可用时补测**：① `mn_loaded` 窗结束后回 0；② 命令窗期间 PSRAM 谷底仍 ≥ 1,024 KB（idle 4,151 − ~2,886 峰值 ≈ 1,265 KB，预计达标）；③ 首次命令可用延迟 ≤ ~2 s；④ `mn_fails` 保持 0。
+
+**下一步**：命令窗实测延后（设备语音测试不可行时），**不阻塞 PSRAM 已达标的结论**。可并行推进 **Internal/DMA**（恢复 1a s_rxq 降槽 + 1b halo_lut 迁 PSRAM + 2c/2d），把 INT minEver 23.5→≥40 KB、DMA 16→≥24 KB——这些改动不需要语音实测。
+
+### 10.3 1a `s_rxq` 降槽 48→16（实测确认，第九次采样 2026-12-21）
+
+**改动**：`fig_bt_internal.h` `FIG_BT_RXQ_SLOTS` 48→16；`fig_bt_gatt.c` pump 循环注释同步。
+
+**实测数据**（`$MEM`，补抓）：
+
+```text
+> $MEM
+@OK MEM psram free=4248192 total=6881280 largest=4194304 minEver=4238180
+@OK MEM int8 free=109731 total=306507 largest=63488 minEver=40964
+@OK MEM intDMA free=101991 total=298387 largest=63488 minEver=33224
+@OK MEM int32 free=109731 total=306507 largest=63488
+@OK MEM rtc free=7740 total=8120
+```
+
+heap_init：`At 3FCB60A0 len 00033670 (205 KiB): RAM`（上轮 189 KiB → +16 KiB）。58.2~59.0 loops/s。
+
+**对比 1a 前（§10.2 idle）与目标**：
+
+| 指标 | 1a 前 | 1a 后实测 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| int8 free | 90.7 KB | **107.2 KB** | +16.5 KB | ≥ 80 KB | ✅ |
+| int8 minEver | 23.5 KB | **40.0 KB** (40964) | +16.5 KB | ≥ 40 KB | ✅ 刚达标（零余量） |
+| DMA minEver | 16.0 KB | **32.4 KB** (33224) | +16.5 KB | ≥ 24 KB | ✅✅ |
+| PSRAM free | 4,151 KB | 4,149 KB | ≈0 | ≥ 1,536 KB | ✅（不变，预期） |
+| loop 栈剩余 | 7,604 | 7,524 | −80 | ≥ 25% | ✅ |
+
+**结论**：
+- ✅ **收益精准**：每阶段 INT/DMA free 均恰好 +16,896 B（= 32 槽 × 528 B），确认是 s_rxq 静态 .bss 缩小的直接效果，零副作用。boot_init RAM 堆 189→205 KiB。
+- ✅ **Internal 与 DMA minEver 双双达标**：int8 minEver 23.5→40.0 KiB、DMA minEver 16→32.4 KiB。OS “under the 30 KB floor” 告警消失。
+- ⚠️ **int8 minEver 零余量**：40,964 B 仅比 40 KiB（40,960）高 4 字节，任何新增内部静态/分配就会回落 → **接着做 1b**（halo_lut 迁 PSRAM，再省 ~6 KiB）拉回余量。
+- ⚠️ **BLE 丢包回归未测**（本次日志未做快速连续推送/批量场景）；功能上 16 槽对 #z/#TIME 低流量有 ~3× 余量，但建议设备可用时验证一次重连/批量推送。
+
+### 10.4 1b `s_halo_lut` 迁 PSRAM（实测确认，第十次采样 2026-12-21）
+
+**改动**：`fig_dial_art.c` —— `s_halo_lut` 由 `static uint8_t[2048*3]`（6,144 B .bss）改为指针，声明上移到文件顶（`fig__dial_art_release()` 要 free 它）；`halo_lut()` 首次使用时 `heap_caps_malloc(MALLOC_CAP_SPIRAM)`；切表盘时 `fig__dial_art_release()` 释放并重置 `s_halo_hue=-1`，下次绘制重建。
+
+**安全性依据**（已核）：
+- 读写两头（`halo_lut` 写、`halo_paint_range` 逐像素 memcpy 读）都是帧循环绘制代码，cache 开启，无临界区/ISR 访问 → 可 PSRAM；
+- 同文件的 `s_blob`（更大的 RGB888 图源）早已是 PSRAM 且在同一绘制热路径逐像素读 → 性能模式已有先例；
+- 分配失败降级：`halo_paint_range` 直接 return，光环表盘显示冷色底图不崩溃；
+- HOST 保留 malloc 路径（沿用文件既有 `#ifdef HOST` 模式）。
+
+**实测数据**（`$MEM`）：
+
+```text
+@OK MEM psram free=4246784 total=6881280 largest=4194304 minEver=4236772
+@OK MEM int8 free=115875 total=312651 largest=63488 minEver=47124
+@OK MEM intDMA free=108135 total=304531 largest=63488 minEver=39384
+@OK MEM rtc free=7740 total=8120
+```
+
+heap_init 211 KiB（上轮 205）；58.2 loops/s。
+
+**对比 1b 前（§10.3）与目标**：
+
+| 指标 | 1b 前 | 1b 后实测 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| int8 minEver | 40.0 KB | **46.0 KB (47124)** | **+6.0 KB** | ≥ 40 KB | ✅ 余量真实 |
+| int8 free | 107.2 KB | **113.2 KB** | +6.0 KB | ≥ 80 KB | ✅ |
+| int8 total | 306507 | **312651** | +6144 | — | .bss→堆池铁证 |
+| DMA minEver | 32.4 KB | **38.5 KB (39384)** | +6.0 KB | ≥ 24 KB | ✅✅ |
+| PSRAM free | 4,148.6 KB | 4,147.3 KB | −1.4 KB（噪声级） | ≥ 1,536 KB | ✅ |
+
+**结论**：
+- ✅ **§1.1 全部指标首次带真实余量达标**：PSRAM 4,147/4,138 KB，int8 minEver 46.0 KiB（目标 40），DMA minEver 38.5 KiB（目标 24）。收益同样是精确 +6,144 B（= sizeof 数组），零副作用。
+- 👁 **观察项**：本次 gfx 样本 drawing 19.81→21.30 ms（仅 2 帧，且当前表盘非 halo、LUT 大概率未分配）——不足以归因；切光环表盘时留意帧率，若可见下降再评估降级（换回内部 RAM 缩到 1024 项）。
+- 待补功能验证（设备可用时）：切光环表盘画面正常、切离再切回 LUT 重建、其他表盘不受影响；BLE 丢包回归（1a 遗留）。
+
+
+---
+
+### 10.5 2a 命令窗实测崩溃 → 回退 2a（2026-12-22，事故记录）
+
+**触发**：用户实机语音测试——唤醒正常，一说命令（"打开巡航"）即 Core1 StoreProhibited 重启。崩溃前最后日志 `Build fst from commands.`。
+
+**根因（ELF SHA 匹配，addr2line 铁证）**：崩溃固件 `HYC.elf` SHA256 `828eace91…` 与日志 `ELF file SHA256: 828eace91` 完全一致，backtrace 解析可信：
+
+```
+PC 0x4212288c  EXCCAUSE 0x1d (StoreProhibited)  EXCVADDR 0x00000000
+fst_copy_fst              fst.c:139          ← 往地址 0 写，空指针
+fst_state_add             fst.c:93
+fst_compile_from_commands fst.c:255
+build_fsts                multinet7_quantized.c:558
+model_init                multinet7_quantized.c:2049
+mn_acquire                voice.c:235        ← s_mn->create(...)  ← 崩点
+vPortTaskWrapper          freertos port.c:143
+```
+
+内存曲线（同一份日志）：
+
+| 时刻 ms | PSRAM free | 事件 |
+|---:|---:|---|
+| 10846 | **3076 KB** | 运行中 idle（已非开机 4151K） |
+| 15239 起 | — | slow frame 41→51→63ms，over 4ms |
+| 15874 | **84 KB** | internal RAM lowest 24260（跌破 30K floor） |
+| 紧接着 | — | `Build fst from commands.` → StoreProhibited → coredump → 重启 |
+
+**因果**：`on_wake()` 后 `mn_acquire()` 在 core1 fetch_task 里**同步**调 `s_mn->create()` → MultiNet `model_init` 编译命令 FST，一次性申请约 2.9 MB → 此刻 PSRAM 已被双帧缓冲/字体/表盘占用，只剩 3076K → 分配失败 → esp-sr 库内部未检查 NULL → `fst_copy_fst` 写 0 地址。**与"巡航"业务无关**：崩溃在 `detect()` 之前，任何命令都会触发。
+
+**定性**：这是 2a 的设计缺陷，不是实现 bug。2a 把一次性 2.9 MB 分配从"开机 PSRAM 充裕时"挪到"运行中内存紧张时"，且每命令窗结束后 destroy、下次重新 create——收益（idle +2.9 MB）远小于代价（命令窗崩溃 + 1~2s 加载延迟 + 反复分配）。§10.2 当时"静态验证内存安全、延期不引入未控风险"的判断被实机推翻。
+
+**佐证**：全仓搜索 `Build fst from commands`，该字符串只存在于预编译库 `libmultinet.a`（HYC 与 MotoNav 的 esp-sr `lib/esp32s3/` 下），本地组件**无 `fst.c` 源码**——backtrace 里的 `/home/sunxiangyu/workspace/esp_sr_lib/` 是库作者编译机路径。即崩溃在 esp-sr 库内部、无法从本项目修，只能保证 create 时内存充足。另 `VoiceProbe-1.75C/docs/boot-log-20261211.txt` 也含此日志，出自原生**开机常驻 create** 的正常启动流程——印证常驻 create 走这条路无问题，崩的只是 2a 的运行中 create。
+
+**处置（用户 2026-12-22 选方案 A）**：只回退 2a，保留 1c/1a/1b 等已达标优化（不用 `git revert`，因 `b82787b` 是 voice.c 首次提交且含其它优化）。`components/figos/sys/voice.c` 改动：
+- `sr_engine_init()` 恢复开机常驻：AFE 初始化后（**必须在 `s_fetch_chunk` 已知之后**，因 `s_mn_cap` 依赖它）create MultiNet → set_det_threshold → 分配 `s_mn_buf` → `register_commands()`；任一失败返回 ESP_FAIL/NO_MEM。
+- `on_wake()` 改为 `s_listening=1` + 记时，不再 create；`end_window()` 不再 destroy，`enable_wakenet` + `s_listening=0`。
+- 删除 `mn_acquire()`/`mn_release()` 及 `s_mn_name`/`s_mn_loads`/`s_mn_fails`；console 去掉三个 2a 字段（无外部脚本依赖，仅历史文档提及）。
+- 业务函数（`apply_business`/词表/胶囊/绘制）零改动。
+
+**预期代价**：idle PSRAM 从 4151K 回落到约 1265K（1c 实测基线 + 1a/1b 微增），**低于 1536K 目标但高于 1024K 警戒线**；换回命令零加载延迟、无反复分配、不再崩溃。
+
+**待用户验收**：本地 `idf.py build` → flash → ① 唤醒 + "打开巡航"不重启、② 各命令可用、③ `$MEM`/`heap` 复测 idle 与命令窗谷底、④ 长跑无回归。未编译、未烧录、未提交。
+
+**回退后首次实测（2026-12-22，第十一次采样，idle 态）**：用户贴 `$MEM`，采样时点约 340 s 稳定运行、59 loops/s、loop 3.7 ms、画面静止自动跳过绘制。
+
+| 指标 | 回退前（2a idle） | 回退后实测 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| PSRAM free | 4147 K | **1273 K** | −2874 K | ≥1536 K | ❌ 差 263 K（预测 1265K，实测吻合） |
+| PSRAM largest / minEver | 4096 / 4137 K | **1152 / 1265 K** | −2944 / −2872 K | ≥512 / ≥1024 K | ✅ 且 largest≈free 无碎片 |
+| int8 free / minEver | 113.2 / 46.0 K | **106.7 / 7.6 K** | −6.5 / **−38.4 K** | ≥80 / ≥40 K | free ✅ / minEver ❌❌ |
+| intDMA free / minEver | 105.6 / 38.5 K | **99.1 K / 8 B** | −6.5 K / **−38.5 K** | ≥64 / ≥24 K | free ✅ / minEver ❌❌ |
+
+**两点必须记清**：
+- **PSRAM 稳态符合预测**：idle 1273 K 是 MultiNet 常驻架构的物理下限（少掉的 2.9 MB 正是 MN 工作 RAM + 命令图），无碎片、`minEver` 达标。要回到 2a 的 4151 K 只能重开 2a，但那会恢复运行中 create 崩溃。
+- **⚠️ 连带损失**：int8/intDMA 的 `minEver` 从 46/38.5 K **打回 7.6 K / 8 B**。此前 1a/1b 让 minEver 达标，是建立在 2a"开机不 create MultiNet"之上（开机 DMA 谷底避开 mn7 模型 bounce）；回退后开机 create 瞬态峰值回归，1a/1b 救不了（它们只改善稳态 total/free，不改开机瞬态）。`minEver` 是历史最低而非当前值，运行时未复发——当前 `free` 三项全部达标、系统稳定。
+- **仍未验收**：本次是 idle 采样，**未含语音命令测试**。"打开巡航"是否不再崩溃须用户实机确认；确认后在命令窗内补采一次 `$MEM`/`heap`（补上 §10.2 延后的那次实测）。详见 `内存记录.md` 第十一次采样。
+
+### 10.6 回退后唤醒仍崩 → 定性 fst 延迟构建 + 修复（2026-12-22，事故续）
+
+**实机验收推翻 §10.5 的乐观判断**：用户回退 2a（开机常驻 create）后语音测试，**唤醒 → 说指令仍崩溃/内存不足重启**。故"开机 create 走这条路无问题"的推断错误。
+
+**崩溃日志（pasted-text，第 11 次现场）**：
+```
+I (15874) figos: internal RAM free 89107 (lowest 24260), ... PSRAM free 84 KB   ← 压测开 app/切盘后 PSRAM 见底
+W (15873) figos: internal RAM lowest 24260: under the 30 KB floor
+Build fst from commands.                                                        ← 命令 fst 此刻(16.5s)才构建，不是开机
+Guru Meditation Error: Core 1 panic'ed (StoreProhibited). EXCVADDR: 0x00000000   ← fst 拷贝循环里 NULL 解引用
+Backtrace: 0x42122889 … （libmultinet.a，本地无 fst.c 源码，不可改）
+```
+
+**根因（关键认知纠正）**：esp-sr 不在 `esp_mn_commands_update()` 里分配 fst，而是**推迟到第一次 `detect()`**。`s_listening` 门控使首次 detect 落在**第一次唤醒**——届时开机 create 虽已完成，但真正吃内存的 fst 构建还没跑。用户压测（开 cruise/weather + 切 art 盘 dog）已把 PSRAM 逼到 84 KB，fst 要再分配 ~2.9 MB → `malloc` 返回 NULL → 库内不判空 → StoreProhibited。**所以回退只搬走了 create，没搬走 fst 峰值；崩溃点从"运行中 create"变成"运行中 detect 建 fst"，本质没解。**
+
+**修复（本次落地，只写码未编译）**：
+1. `voice.c` `sr_engine_init`：`register_commands()` 成功后、起 fetch_task 前，喂 8 帧静音主动调 `s_mn->detect()`，**把 fst 构建逼到开机 PSRAM 充裕时（~5 MB free）**；结果丢弃（直调 detect，不 emit）。常驻引擎之后唤醒不再触发该大分配。
+2. **删除 dog 表盘（招财犬/mn9）**——最重的 art 盘（7 张 RGBA8888，加载占 ~1.33 MB PSRAM）：`face.c` FACES[] 标 hidden + 删 `draw_mn_dial` 的 `case F_MN9` + `face_is_art` 去 F_MN9；`fig_dial_art.c` 删 `dog_draw/dog_sprite/DOG_WX_TEXT` 整段 + thumb_bake/draw 两处 dog 分支；`voice.c` DIAL_NEXT `order[]` 去 "mn9"。**按项目既定约定保留 `F_MN9` 枚举与 `E_DOG_*`/`FIG_DIAL_ART_DOG`**（否则 halo/summer/driver 下标连锁乱）；dog 不再被选中即永不加载 → PSRAM 峰值释放，bank 里那点数据仅占 flash、无害。
+
+**遗留（未动）**：`intDMA minEver=8 B` 仍是开机 create 的模型 flash-load bounce 与 BLE/panel 叠加所致——本次修复针对"命令时崩溃"，不改开机瞬态。若要再抬 minEver，需在 boot 里把 MultiNet create 错开到 BLE/panel 初始化之后（独立步骤，待验收后议）。§10.5 的"开机 create 无问题"结论作废，以本节为准。
+
+**待用户验收**：`idf.py fullclean; idf.py -p COM3 flash monitor` → ① 开机日志应见 `Build fst from commands.` 紧邻 `MultiNet ready`（即 boot 期，非唤醒期）；② 唤醒 + "打开巡航/切换表盘…" 连测不再重启；③ 复现原压测路径（开 app + 切盘后唤醒下指令）确认不崩；④ picker 里招财犬消失、语音切盘跳过它。未编译、未烧录、未提交。
+
+**修复后 idle 实测（2026-12-22，第十二次采样，新 build 已烧录）**：
+
+| 指标 | 上一条 idle（回退后，第十一次） | 本次（boot 预热 fst + 删 dog） | Δ | 解读 |
+|---|---:|---:|---:|---|
+| PSRAM free | 1,303,612 | **1,259,092** | −44,520 B | 基本持平（−44K 属开机 fst 构建常态波动；dog 不在 idle 加载，不影响稳态） |
+| PSRAM largest | 1,179,648 | **1,146,880** | −32,768 B | 无碎片化（largest≈free） |
+| **PSRAM minEver** | 1,295,628 | **1,259,092（=free）** | — | **✅ 关键：开机以来历史最低=当前 idle，运行时不再下探 → fst 大分配已挪到 boot 期完成，唤醒路径无深谷** |
+| int8 free / minEver | 109,215 / 7,748 | **109,207 / 7,748** | ≈0 / 0 | 未改 boot create 时机，开机谷底如预期不动 |
+| intDMA free / minEver | 101,475 / 8 | **101,467 / 8** | ≈0 / 0 | 同上（独立遗留项） |
+
+**结论**：idle 指纹与"fst 挪到开机建"一致（minEver==free，无运行时深谷）。但 **idle $MEM 不能单独证明崩溃已消**——仍需用户确认：① 开机日志 `Build fst from commands.` 是否紧邻 `MultiNet ready`（而非出现在唤醒后）；② 复现原压测路径（开 cruise/weather + 切盘后唤醒下指令）实机不再重启。两项通过则 §10.6 修复闭环。
+
+### 10.7 2c boot 错峰：voiceInit 窗口临时归还面板 band（实测确认，第十六次采样 2026-12-22）
+
+**约束**（用户 2026-12-22 定）：**可以错峰，但不得懒加载语音**——MultiNet 保持开机常驻 create + §10.6 的 boot 预热 fst，只挪**时间/顺序**，不改成运行中 create。
+
+**改动**：
+- `gfx.c`：新增 `gfx_boot_park_bands()`（先 `xSemaphoreTake(idle[i])` 排空 sender，再 `heap_caps_free` 两块内 DMA band，共 2 × FIG_W×BAND_LINES×2 = **14,912 B**）与 `gfx_boot_resume_bands()`（用与 `gfx_init` [gfx.c:414](../../components/figos/core/gfx.c) **完全相同**的表达式重新申请、归还令牌）。
+- `os.c`：`voiceInit()` 前 park、后 resume（均在 `#ifndef HOST` 内，模拟器不受影响）；新增 `boot_mem_probe()` 在 5 个 boot 阶段打 int/DMA 的 free/largest/**minEver** + psram。
+- 安全依据：面板 band 只在 `nav_init` 之后的帧循环才用到，voiceInit 窗口内无帧提交，借还不影响绘制；运行全程 band 常驻 → 语音未变懒。
+
+**实测数据**（`$MEM`，新 build 已烧录）：
+
+```text
+@OK MEM psram free=1908720 total=6881280 largest=1769472 minEver=1767216
+@OK MEM int8 free=109083 total=312339 largest=63488 minEver=14504
+@OK MEM intDMA free=101343 total=304219 largest=63488 minEver=6764
+@OK MEM int32 free=109083 total=312339 largest=63488
+@OK MEM rtc free=7740 total=8120
+```
+
+**对比 2c 前（§10.6 尾基线：int8 minEver 7,748 / intDMA minEver 8）与目标**：
+
+| 指标 | 2c 前 | 2c 后实测 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| intDMA minEver | **8 B** | **6,764 B** | **+6,756 B** | ≥ 24 KiB | ❌ 未达，但崩溃级谷底(≈0)已消除 |
+| int8 minEver | 7,748 B | 14,504 B | **+6,756 B** | ≥ 40 KiB | ❌ 未达，近乎翻倍 |
+| int8 free / intDMA free | 109,207 / 101,467 | 109,083 / 101,343 | ≈0 | ≥ 80 / ≥ 64 KiB | ✅ |
+| PSRAM free / minEver | 1,259,092 / 1,259,092 | 1,908,720 / 1,767,216 | +649K / +508K | ≥ 1536 / ≥ 1024 KiB | ✅（非 2c 贡献，见下） |
+
+**判读**：
+- ✅ **8 字节的开机 DMA 谷底被抬离**：语音模型加载的瞬态 DMA bounce 不再叠在两块常驻 band 之上。**int8 与 intDMA minEver 增量精确相等（均 +6,756 B）**——同一内部堆池，这是"归还 band"生效的指纹（同 1a/1b 的字节级指纹法）。
+- 👁 **收益 6,756 B < 归还总量 14,912 B**：park 把两块 band 共 14,912 B 在 voice 窗口全归还，但谷底只抬 6,756——因为真正的谷底从来不在"band 是否常驻"这一维，而在 voice 模型加载本身那一瞬的巨峰（见下方 BOOTMEM）。park 只是削薄了叠加量。
+- **PSRAM 本次高 649 KB 不能记到 2c 头上**：2c 只动内部 DMA，不碰 PSRAM；差异是采样工作集不同（机器人 AA 缓冲已 release、本次未见巡航/光环同量占用）。free/minEver/largest 三项看 PSRAM 依旧健康、无碎片。
+- **结论**：2c **达成其设计目标**（消除崩溃级开机谷底，且不改懒加载），但 intDMA/int8 仍未到 24/40 KiB——从危险区(8 B)进入可诊断区。
+
+**BOOTMEM 逐段（2026-12-22 实测，新 build）**：
+
+```text
+[BOOTMEM] after board+gfx        int minEver 100732 | DMA minEver 92992
+[BOOTMEM] after BLE controller   int minEver  70576 | DMA minEver 62836   ← BLE 常驻 ~30 KB DMA
+[BOOTMEM] before voice (parked)  int minEver  63512 | DMA minEver 55772   ← 此刻 free 135871（band 已 park）
+[BOOTMEM] after voice (back)     int minEver  14512 | DMA minEver  6772   ★ 全局谷底 = model-load 瞬态
+[BOOTMEM] after nav_init         int minEver  14512 | DMA minEver  6772
+```
+
+**结论修正（推翻上一步"次高谷在 BLE"的猜测）**：`DMA minEver` 从 `before voice` 的 55,772 直落到 `after voice` 的 **6,772**——谷底就落在 voice 模型加载这一瞬（model-load 峰值独吞 ~49 KB 内 DMA，叠在已常驻的 BLE ~38 KB + audio 之上）。BLE init 自己的谷（62,836）远高于 voice 谷，**不是瓶颈**。park band 只把该谷从 8 抬到 6,772，已接近 park 能给的上限。
+
+**下一步（真错峰的唯一杆杆）**：要在不懒加载的前提下再抬谷底，必须让 **model-load 峰值不与 BLE 控制器常驻内 DMA 叠加**——即把 `voiceInit()`（连同其依赖的 `audio_init()`）**提到 `fig_bt_init()` 之前**，两个最大内-DMA 消费者在时间上分开。预计 voice 谷底 ≈ 6,772 + BLE 常驻 ~38 KB → 越过 24 KiB DMA 目标。**风险**：现顺序刻意让 BLE 先占连续内 DMA（[os.c:1068](../../components/figos/sys/os.c) 注释）；voice 先跑后 BLE 需实机验证 controller 仍能拿到其 ~30 KB 连续块（否则蓝牙静默失效）。属 boot 顺序改动、需用户实机回归。**已实施（2026-12-22）**：os.c 将 `voiceInit()`（连同 `pm_init`/`audio_init` 与 park/resume）前置到 `fig_bt_init()` 之前，BLE 探针对应改名为 `after BLE controller` 排在最后；同步修正 `voice.h`、`fig_bt.h` 的过时顺序注释。未编译、未烧录。
+
+**验收要点（重排后新 build）**：① `[BOOTMEM] after voice` 的 int/DMA minEver 应较 6,772 显著抬升（预期 +~38 KB）；② `after BLE controller` 行 DMA minEver 仍 ≥ 24 KiB 且 largest 足够；③ 开机日志**无 `fig_bt` init 失败**、蓝牙能广播/被连；④ 唤醒下指令不重启（验 §10.6 fst 预热仍未受重排影响）。若 BLE 拿不到连续块（谷底的 largest 不够），则回退回原顺序并改走 2d（model_loader 走 PSRAM 读）。
+
+### 10.8 2c boot 重排：voiceInit 前置 fig_bt_init（实测确认，第十七次采样 2026-12-22）
+
+**改动**：`os.c` 把 `pm_init`→`audio_init`→park→`voiceInit`→resume 整段移到 `fig_bt_init` 之前（BLE 探针改名 `after BLE controller` 排到 voice 之后）；`voice.h`/`fig_bt.h` 过时顺序注释同步修正。voice 保持开机常驻（**未懒加载**）。
+
+**实测 `[BOOTMEM]`**（新 build，用户确认**蓝牙正常**；三列 = free / largest / **minEver**）：
+
+```text
+[BOOTMEM] after board+gfx        int 165551/90112/100732 | DMA 166363/90112/92992 | psram 5487236
+[BOOTMEM] before voice (parked)  int 182423/90112/100732 | DMA 174683/90112/92992 | psram 5474924
+[BOOTMEM] after voice (back)     int 148223/63488/53324  | DMA 140483/63488/45584 | psram 2110812
+[BOOTMEM] after BLE controller   int 109351/63488/44620  | DMA 101611/63488/36880 | psram 2082616
+[BOOTMEM] after nav_init         int 109351/63488/44572  | DMA 101611/63488/36880
+```
+
+**对比 2c 重排前（§10.7 park-only：int8 minEver 14,504 / DMA 6,772）与目标**：
+
+| 指标 | 重排前 | 重排后 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| int8 minEver | 14,504 | **44,572** | **+30,068** | ≥ 40,960 (40 KiB) | ✅ 回退以来首次达标 |
+| intDMA minEver | 6,772 | **36,880** | **+30,108** | ≥ 24,576 (24 KiB) | ✅✅ |
+| int8 free / DMA free（稳态） | 109,083 / 101,343 | 109,351 / 101,611 | ≈0 | ≥ 80 / ≥ 64 KiB | ✅ |
+| PSRAM free（boot 末） | 1,908,720 | 2,082,616 | +174K | ≥ 1,536 KiB | ✅ |
+
+**判读**：
+- ✅ **谷底从 voice 窗口搬走**：重排前 voice 瞬态叠 BLE 常驻砸到 DMA 6,772；重排后 voice 窗口谷底升到 **45,584**（BLE 尚未常驻），最深切点变成 BLE init 取常驻块那一下（**36,880**）——健康，BLE 常驻一次性、不再叠加大瞬态。
+- ✅ **int8/intDMA 增益几乎相等（+30,068 / +30,108）**，正对应 BLE controller 常驻内 DMA 的量级（1a 时测得 166,363→127,567≈ 38 KB，扣除 park band 已借出部分即 ~30 KB）——两个峰不再叠加的指纹。
+- ✅ **§1.1 Internal/DMA 历史最低自 §10.5 回退以来首次回到 40/24 KiB 以上**（int8 43.5 KiB、DMA 36.0 KiB），且是**在语音保持开机常驻**下做到，不牺牲加载延迟、不懒加载。
+- ✅ **蓝牙实测正常**——fig_bt.h "先占连续 DMA" 的启发式在 HYC 被安全推翻：voice 瞬态落定后仍有 ≥ 36 KiB 连续块给 controller。
+
+**结论**：2c（park + 重排）**完整达标**；本可搁置的 2d（model_loader 走 PSRAM 读）确认无需再做。§10.5/§10.6 因回退 2a 而崩掉的 Internal/DMA 谷底，至此在"语音常驻"前提下修复回目标线以上。
+
+**收尾待定**：boot 探针 `boot_mem_probe` + 5 处 `[BOOTMEM]` 调用属诊断代码，验证稳定后应像 §10 里 `[MEMPROBE]` 那样删除出正式态固件（用户决定何时删）。

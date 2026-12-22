@@ -274,7 +274,7 @@ static void main_draw_moving(const fig_xf_t *f, float a)
     if (no_data()) {
         const fig_theme_t *th = fig_theme();
         fig_rrect(f, 0, 0, 466, 466, 0, fig_color_dim(th->onSurface, 0.0f), a * 0.62f);
-        fig_text_mid(&FIG_TYPE_DISPLAY_MEDIUM, "NO DATA", f, 233, 233, th->error, a);
+        //fig_text_mid(&FIG_TYPE_DISPLAY_MEDIUM, "NO DATA", f, 233, 233, th->error, a);
         return;
     }
     const fig_cruise_now_t *n = fig_cruise_now();
@@ -293,13 +293,13 @@ static void main_draw_moving(const fig_xf_t *f, float a)
     journey_rect(n->layout, &x0, &y0, &x1, &y1);
     if (box_visible(x0, y0, x1, y1)) draw_journey(f, a, n);
 
-    if (n->road[0]) {
-        marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
-        if (box_visible(x0, y0, x1, y1)) draw_marquee(f, a, false);
-    }
     if (n->warn[0]) {
         marquee_rect(n->layout, true, &x0, &y0, &x1, &y1);
         if (box_visible(x0, y0, x1, y1)) draw_marquee(f, a, true);
+    }
+    else if (n->road[0]) {
+        marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
+        if (box_visible(x0, y0, x1, y1)) draw_marquee(f, a, false);
     }
 }
 

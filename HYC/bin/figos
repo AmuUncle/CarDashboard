@@ -11,8 +11,11 @@ project's apps/ and figOS's apps/.
         registered in the project's main/ (main.c, main/CMakeLists.txt) so the board's build has it; --no-register:
         only the simulator knows it.
   figos sim [APP] [SCENARIO] [--profile ID] [--out DIR] [--headless] [--zoom Z] [--no-video] [--net] [--link]
-            [--full] [--glass] [--ppi N] [--finger] [--pace]
+            [--full] [--glass] [--round] [--no-round] [--ppi N] [--finger] [--pace]
         --full: contact sheet and films at full scale; --glass: shots also through the glass view (uncalibrated);
+        --round: shots also as NAME.round.png, the panel cut to the round glass as RGBA (transparent, feathered corners);
+        on by default with no SCENARIO (the window), so P and figos dev shot give you the round screen; --no-round: keep
+        only the square NAME.png; for a headless SCENARIO pass --round to get the cut-outs too;
         --ppi N: the Mac display's real pixels per inch, so the window shows the glass at its true diameter (or
         FIGOS_SIM_PPI, or ~/.figos/sim/display.json {"ppi": N}); --finger: the mouse as a fingertip; --pace: the window
         at the board's cadence.
@@ -21,7 +24,8 @@ project's apps/ and figOS's apps/.
         APP and a SCENARIO (a .scn file, or the name of one in APP/scenarios): run it headless on the fake clock and
         write the shots, a contact sheet, films, a GIF and an MP4, and the cost model's report; print their paths.
         No SCENARIO: the interactive simulator (a window at the panel's true pixel size: the mouse is the finger,
-        Up/Down the buttons, P a screenshot, R a recording, Esc quits); --headless: no window, driven by figos dev.
+        Up/Down the buttons, P a screenshot (a round NAME.round.png too, unless --no-round), R a recording, Esc quits);
+        --headless: no window, driven by figos dev.
         No APP: the whole firmware (the project's main.c and every app). The simulator's settings (its NVS) live in
         ~/.figos/sim/APP/nvs.txt (key=value lines). --net: built with esp_http_client over libcurl (an app's host.mk
         adds its own network client), so apps reach the network. --link: figOS Link on real sockets and DNS-SD: the
@@ -106,11 +110,32 @@ if WIN:
 MSYS2 = os.environ.get('MSYS2_ROOT') or r'C:\msys64'
 
 
+def _seed_flash_dir():
+    """The host's simulated assets_1 (core/part.c): point FIGOS_FLASH_DIR at ~/.figos/sim/flash and (re)seed
+    assets_1.bin from the repo's dial_bank.bin when it's missing or older, so the art dials show their bank art
+    in the simulator instead of the placeholder. The board embeds the bank in the app image; HOST reads this file."""
+    bank = os.path.join(FIGOS, 'components', 'figos', 'assets', 'dials', 'dial_bank.bin')
+    if not os.path.isfile(bank): return
+    d = os.path.join(SIMHOME, 'flash')
+    os.makedirs(d, exist_ok=True)
+    dst = os.path.join(d, 'assets_1.bin')
+    try:
+        if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(bank)
+                and os.path.getmtime(dst) >= os.path.getmtime(bank)):
+            shutil.copyfile(bank, dst)
+    except OSError:
+        pass
+    return d
+
+
 def tool_env(extra=None, require=True):
     """The environment for make, clang and the harness: on Windows MSYS2's clang64 and usr/bin first on PATH, and the
     Python that runs this for the Makefile's and the scripts' python (PYTHON). require: stop when there's no MSYS2."""
     env = {**os.environ, **(extra or {})}
     env.setdefault('PYTHON', mk(sys.executable))
+    if not env.get('FIGOS_FLASH_DIR'):
+        d = _seed_flash_dir()
+        if d: env['FIGOS_FLASH_DIR'] = mk(d)
     if WIN:
         bins = [os.path.join(MSYS2, 'clang64', 'bin'), os.path.join(MSYS2, 'usr', 'bin')]
         if not os.path.isfile(os.path.join(bins[1], 'make.exe')):
@@ -309,7 +334,7 @@ def video(frames, out_base, fps=30):
     return made
 
 
-def run_scenario(app, scn, profile=None, out=None, videos=True, quiet=False, full=False, glass=False):
+def run_scenario(app, scn, profile=None, out=None, videos=True, quiet=False, full=False, glass=False, rnd=False):
     size = profile_size(profile)
     exe, bdir = build(app, size=size)
     sp = scenario_path(app, scn)
@@ -331,6 +356,7 @@ def run_scenario(app, scn, profile=None, out=None, videos=True, quiet=False, ful
     if videos: cmd += ['--record', frames]
     if full: cmd += ['--contact-scale', '1']        # --full: the contact sheet and films at full scale (the dither's grain)
     if glass: cmd += ['--glass']                    # --glass: shots also as NAME.glass.png (uncalibrated panel view)
+    if rnd: cmd += ['--round']                      # --round: shots also as NAME.round.png (the disc, transparent corners)
     t0 = time.time()
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=HOST, timeout=600)
@@ -354,6 +380,7 @@ def run_scenario(app, scn, profile=None, out=None, videos=True, quiet=False, ful
         made = video(frames, os.path.join(out, name))
     if videos and made: shutil.rmtree(frames, ignore_errors=True)
     shots = sorted(p for p in glob.glob(os.path.join(out, '*.png')) if not p.endswith('.rgb.png') and not p.endswith('.film.png')
+                   and not p.endswith('.round.png')
                    and os.path.basename(p) != 'contact.png' and not os.path.basename(p).startswith(('stale-', 'expect-fail-', 'layout-', 'colour-')))
     for p in glob.glob(os.path.join(out, '*.rgb.png')): os.remove(p)       # the pre-dither frames: the tests' business
     films = sorted(glob.glob(os.path.join(out, '*.film.png')))
@@ -395,7 +422,7 @@ def golden(args):
     if len(args) < 2: die('usage: figos golden APP SCENARIO')
     app, scn = args[0], os.path.splitext(os.path.basename(args[1]))[0]
     out = os.path.join(BUILD, 'sim', app, scn)
-    shots = [p for p in glob.glob(os.path.join(out, '*.png')) if not p.endswith('.film.png') and os.path.basename(p) != 'contact.png'
+    shots = [p for p in glob.glob(os.path.join(out, '*.png')) if not p.endswith('.film.png') and not p.endswith('.round.png') and os.path.basename(p) != 'contact.png'
              and not os.path.basename(p).startswith(('stale-', 'expect-fail-', 'layout-', 'colour-'))]
     if not shots: die(f'no shots in {out}: run bin/figos sim {app} {scn} first')
     g = os.path.join(app_dir(app), 'golden', scn)
@@ -414,6 +441,8 @@ def sim(args):
     ppi_arg = arg(args, '--ppi')
     finger = flag(args, '--finger')
     glass = flag(args, '--glass')
+    round_ = flag(args, '--round')
+    noround = flag(args, '--no-round')
     pace = flag(args, '--pace')
     full = flag(args, '--full')
     net = flag(args, '--net')
@@ -422,7 +451,7 @@ def sim(args):
     if app in ('firmware', 'all', '-'): app = None
     scn = args[1] if len(args) > 1 else None
     if scn:
-        rc, _, _ = run_scenario(app, scn, profile, out, not novideo, full=full, glass=glass)
+        rc, _, _ = run_scenario(app, scn, profile, out, not novideo, full=full, glass=glass, rnd=round_)
         sys.exit(rc)
     size = profile_size(profile)
     if link and WIN: die('figos sim --link is macOS only for now: its DNS-SD is mDNSResponder\'s (dns_sd); the simulator '
@@ -439,6 +468,7 @@ def sim(args):
         open(boot, 'w').write(f'wait 0.3\nopen {manifest(app_dir(app))["id"]}\n')
         cmd.insert(2, boot)
     if headless: cmd += ['--sim-opt', 'headless']
+    if noround: cmd += ['--no-round']               # the window is round by default; --no-round keeps only the square NAME.png
     if zoom: cmd += ['--sim-opt', f'zoom={zoom}']
     # the Mac display's real pixels per inch, so the glass shows at its true diameter (one setting: --ppi, FIGOS_SIM_PPI,
     # or ~/.figos/sim/display.json {"ppi": N}; until it is measured, the profile's sim_display_ppi)

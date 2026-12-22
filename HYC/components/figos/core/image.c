@@ -55,6 +55,28 @@ void fig_image_draw_rgb565(const fig_xf_t *f, const uint8_t *pixels, int w, int 
     gfx_hash_hold(true);
     bool opaque = alpha >= 0.996f;
     uint8_t *fb = gfx_rgb();
+    // PLAN-023: like the RGB888 memcpy path, an RGB565 image drawn through an identity transform at integer x/y
+    // needs no per-pixel FIG_X/FIG_Y or bounds test - it is a row-wise 565->888 expand. This keeps the picker's 1:1
+    // bank thumbnail blit off the transformed path (the transform path is what forced the picker to text-only).
+    bool identity = f->k == 1.0f && f->tx == 0.0f && f->ty == 0.0f && floorf(x) == x && floorf(y) == y;
+    if (opaque && identity) {
+        int raw_x0 = (int)x + col0;
+        int px0 = raw_x0, px1 = (int)x + col1;
+        if (px0 < cx0) px0 = cx0;
+        if (px1 > cx1) px1 = cx1;
+        int n = px1 - px0;
+        int skip = px0 - raw_x0;                        // source columns dropped by the clip
+        for (int row = row0; row < row1 && n > 0; row++) {
+            int py = (int)y + row;
+            if (py < cy0 || py >= cy1) continue;
+            const uint16_t *src = (const uint16_t *)(pixels + (size_t)row * w * 2) + col0 + skip;
+            uint8_t *dst = fb + ((size_t)py * FIG_W + px0) * 3;
+            for (int c = 0; c < n; c++, dst += 3) {
+                uint16_t p = src[c];
+                dst[0] = r5(p); dst[1] = g6(p); dst[2] = b5(p);
+            }
+        }
+    } else {
     for (int row = row0; row < row1; row++) {
         int py = (int)(FIG_Y(f, y + row) + 0.5f);
         if (py < cy0 || py >= cy1) continue;
@@ -71,6 +93,7 @@ void fig_image_draw_rgb565(const fig_xf_t *f, const uint8_t *pixels, int w, int 
                 gfx_over(px, py, r5(p) / 255.0f, g6(p) / 255.0f, b5(p) / 255.0f, alpha);
             }
         }
+    }
     }
     gfx_hash_hold(false);
     gfx_touch((int)(FIG_X(f, x) - 1), (int)(FIG_Y(f, y) - 1),

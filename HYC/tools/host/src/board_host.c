@@ -19,7 +19,6 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
-#include "net.h"
 #include "settings.h"
 
 uint16_t host_panel[FIG_W * FIG_H];
@@ -212,7 +211,8 @@ void fig_sfx(fig_sfx_t kind) { extern void fig__leds_sfx(int k); fig__leds_sfx(k
 void fig_sfx_gain(fig_sfx_t kind, float gain) { (void)gain; extern void fig__leds_sfx(int k); fig__leds_sfx(kind); if (!recording) host_sfx(kind); }
 
 // ----- settings.h, console.h -----
-// (net.h: src/net_host.c)
+// (hyc_diag is ESP-IDF-only serial diagnostics: a no-op here, see src/hyc_diag_host.h)
+void hyc_diag_init(void) {}
 bool settings_init(void) { return true; }
 const char *settings_failure(void) { return ""; }
 void settings_namespace(const char *ns) { (void)ns; }

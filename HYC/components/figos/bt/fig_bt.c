@@ -252,12 +252,17 @@ static void make_name(void)
     }
 }
 
-static void cmd_ble(const char *a, const char *b)
+void fig_bt_diag(void)
 {
-    (void)a; (void)b;
     printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d bonds=%d last_rx_ms=%" PRIu32 "\n",
            fig_bt_name(), (int)fig_bt_connected, (int)fig_bt_authenticated,
            (int)fig_bt_tx_subscribed(), bond_count(), fig_bt_last_rx());
+}
+
+static void cmd_ble(const char *a, const char *b)
+{
+    (void)a; (void)b;
+    fig_bt_diag();
 }
 
 void fig_bt_init(void)

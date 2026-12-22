@@ -109,6 +109,13 @@ bool face_set_activity_name(face_t *f, const char *name); /* "none" also returns
 
 void face_tick(face_t *f, float dt);                /* dt in seconds; <= 0 or NaN does nothing */
 void face_render(const face_t *f, uint8_t fb[FACE_FB_SIZE]);
+/* PLAN-022 stage 2 (figOS round screen): render with FACE_SS× supersampling and write per-source-
+ * pixel coverage 0..16 into cov[FACE_W*FACE_H] instead of a 1 bpp buffer. Returns 1 on success; 0
+ * if the supersampling grid could not be allocated (the caller should fall back to a hard draw). */
+#define FACE_COV_FULL 16   /* == FACE_SS*FACE_SS in robot_face_draw.c: a fully covered source pixel */
+int face_render_cov(const face_t *f, uint8_t cov[FACE_W * FACE_H]);
+/* Free the supersampling grid (call when the robot dial is switched away). */
+void face_cov_release(void);
 
 bool face_emotion_from_name(const char *name, face_emotion_t *out);
 bool face_state_from_name(const char *name, face_state_t *out);

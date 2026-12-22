@@ -15,7 +15,6 @@
 #include "fig_store_int.h"
 #include "fig_perm_int.h"
 #include "console.h"
-#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
 #include "fig_dialog.h"
 #include "menu.h"
 #include "esp_heap_caps.h"
@@ -129,6 +128,13 @@ static volatile const char *phase = "start";
 static volatile uint32_t loops;
 static volatile bool asleep;          // the loop waits on purpose (the screen off: pm_wait)
 
+// PLAN-023 diag: a snapshot of the every-5 s frame-rate log (below, in the frame loop), copied where the numbers are
+// already computed so a `$DIAG` can print the rate on demand without touching the hot loop. fig__perf_diag reads it.
+static float diag_loops_ps, diag_drawn_ps, diag_loop_ms;
+static int diag_skipped, diag_retained, diag_depth;
+static int64_t diag_stat_us;          // esp_timer when the window was snapshotted (0: never yet)
+static char diag_screen[32];
+
 static void heartbeat(void *arg)
 {
     uint32_t seen = 0;
@@ -146,6 +152,23 @@ static void heartbeat(void *arg)
         else still = 0;
         seen = loops;
     }
+}
+
+// PLAN-020 2c: boot-stage memory probe. heap_caps_get_minimum_free_size is cumulative since boot, so
+// printing it at each stage shows which stage bottoms int8/intDMA out — the point of staggering.
+static void boot_mem_probe(const char *at)
+{
+#ifndef HOST
+    ESP_LOGI(TAG, "[BOOTMEM] %s: int free %u largest %u minEver %u | DMA free %u largest %u minEver %u | psram free %u",
+             at,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#else
+    (void)at;
+#endif
 }
 
 // The board is set up from core 1: the panel's SPI interrupt lands on the core that sets it up, and the task that
@@ -241,6 +264,23 @@ static void wake(double tn)
 
 static struct { bool was, held, taken, used, power; double t0; const fig_screen_t *s; const fig_app_t *app; int by; } top;
 static struct { bool was, held, used; int presses; double t0, up; } bot;   // presses: 1 after a first press's release
+
+// ----- the screen lock (童锁): the display stays on, every touch and button is frozen, a lock badge shows at 12
+// o'clock; holding the bottom (BOOT) key clears it. Entered from the power menu's Lock button (power.c: a tap, so
+// BOOT is already released when it engages - the bot re-baseline below stops that press from unlocking at once). -----
+static bool screenLock;
+void fig__screen_lock(bool on)
+{
+    if (screenLock == on) return;
+    screenLock = on;
+    if (on) {                                   // drop what a finger or a sheet was doing, then freeze interaction
+        fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel();
+        fig_dialogs_close_now(); if (fig_menu_up()) fig_menu_close();
+        top.was = board_top(); bot.was = board_bottom();
+        bot.held = false; bot.presses = 0;
+    }
+    gfx_invalidate();
+}
 
 /// show_face (nav-model §1, §4.7): screens above the face go with the home motion; with none, from another page of the
 /// home the face zooms in; on the face, a nudge (a press always does something visible).
@@ -407,6 +447,13 @@ static void buttons(double tn)
         top.was = t; bot.was = b;
         return;
     }
+    if (screenLock) {                            // frozen: the only action is a bottom (BOOT) hold to unlock
+        bool b = board_bottom();
+        if (b && !bot.was) { bot.t0 = tn; bot.held = false; }
+        if (b && !bot.held && tn - bot.t0 >= BOTTOM_HOLD) { bot.held = true; fig_sfx(FIG_SFX_CLICK); fig__screen_lock(false); }
+        top.was = board_top(); bot.was = b;
+        return;
+    }
     // top
     bool on = board_top();
     if (on && !top.was) { top.t0 = tn; top.held = top.taken = top.power = false; top.used = locked; if (locked) wake(tn); }
@@ -450,7 +497,7 @@ static void buttons(double tn)
 static volatile int devReq;                      // 1 open, 2 home, 3 tour, 4 notify, 5 face, 6 lock, 7 close (devApp)
 static const fig_app_t *volatile devApp;
 
-static void cmd_info(const char *a, const char *b)
+void fig__info_diag(void)
 {
     const fig_app_t *fg = fig_app_foreground();
     printf("@OK info {\"screen\": \"%s\", \"page\": %d, \"notifications\": %d, \"tour\": %s, \"app\": \"%s\", \"depth\": %d, \"moving\": %s, \"dialog\": %s, \"locked\": %s, "
@@ -459,27 +506,26 @@ static void cmd_info(const char *a, const char *b)
            locked ? "true" : "false", fig_now(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 }
+
+static void cmd_info(const char *a, const char *b)
+{
+    (void)a; (void)b;
+    fig__info_diag();
+}
+
+// The last frame-rate window, for `$DIAG`: loops/s (the loop's cadence), frames drawn/s (motion: 0 at rest), the mean
+// per-frame drawing time, and how stale the window is (the loop logs only while the screen is on).
+void fig__perf_diag(void)
+{
+    double age = diag_stat_us ? (esp_timer_get_time() - diag_stat_us) / 1e6 : -1.0;
+    printf("@OK perf loops=%.1f/s drawn=%.1f/s loop_ms=%.1f skipped=%d retained=%d screen=%s depth=%d window_ago=%.1fs%s\n",
+           diag_loops_ps, diag_drawn_ps, diag_loop_ms, diag_skipped, diag_retained,
+           diag_screen[0] ? diag_screen : "-", diag_depth, age, locked ? " (screen off)" : "");
+}
 // the lowest free internal RAM the board should see in use (Wi-Fi reconnects and a TLS handshake need what is left)
 #define FIG_INTERNAL_FLOOR (30 * 1024)
 
 #ifndef HOST
-// PLAN-020: one-line global water mark. Search MEMPROBE to remove all probes after the audit.
-// PSRAM free/largest, internal 8-bit free/lowest/largest, DMA free/lowest/largest. A delta between two
-// consecutive tags = everything allocated (including third-party libs) in that boot stage.
-void memprobe(const char *tag)
-{
-    printf("[MEMPROBE] %-10s PSRAM free=%6uK largest=%6uK | INT free=%6u low=%6u largest=%6u | DMA free=%6u low=%6u largest=%6u\n",
-           tag,
-           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-}
-
 // heap: internal RAM now, its lowest and largest free block, DMA's, and the largest blocks in use (a 4–16 KB one is
 // usually a task's stack; `info` and the 5 s stat line give the frame loop's). Internal RAM is the network's (Wi-Fi,
 // TLS) and the panel's DMA bands; the frame loop warns when its lowest falls under FIG_INTERNAL_FLOOR.
@@ -643,6 +689,12 @@ static void draw_all(void)
     if (fig_tour_on()) fig_tour_draw();
     voiceDraw();                                 // PLAN-019: speech result capsule, over notifications
     fig__mic_draw();                             // the live-mic indicator, over everything (fig_perm.h)
+    if (screenLock) {                            // the lock badge at 12 o'clock, over every layer (the 童锁)
+        fig_xf_t f = { .k = 1 };
+        const fig_theme_t *th = fig_theme();
+        fig_rrect(&f, 233 - 26 + 10, 10, 32, 32, 16, th->onPrimary, 1);
+        fig_icon(&f, FIG_ICON_LOCK, 233, 26, 22, th->onSurfaceVariant, 1);
+    }
     nav_prof_add("over", tc);                    // (the slow-frame log: menus, dialogs, TimeText, the card, the mic)
 }
 
@@ -730,7 +782,7 @@ static void frame(float dt, double tn)
     if (on && !was_on) { extern volatile int64_t gfx_mark_t0; gfx_mark_t0 = esp_timer_get_time(); }   // touch-to-photon: this frame's send is timed
     was_on = on;
     phase = "input";
-    bool taken = locked || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
+    bool taken = locked || screenLock || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
                  fig__menu_touch(on, px, py, tn);
     if (taken && !locked) fig_nav_touch_cancel();                       // a layer over the screens took the finger: its gesture ends
     if (!taken) {
@@ -746,7 +798,7 @@ static void frame(float dt, double tn)
     if ((on && !was_on_led) || (board_top() && !top.was) || detents) { extern void fig__leds_input(void); fig__leds_input(); }
     { extern void fig__touch_finger(bool on); fig__touch_finger(on && !taken); }   // (a pager's light: rotary.c)
     was_on_led = on;
-    screen_timer(tn, on || board_top() || board_bottom() || detents);
+    screen_timer(tn, on || board_top() || board_bottom() || detents || screenLock);   // a lock keeps the display lit
     dev_requests(tn);
     if (lockReq) { lockReq = false; lock(tn); }
     fig_power_step();
@@ -1028,7 +1080,6 @@ void fig_run(void)
     esp_task_wdt_add(NULL);
     logring_init();                                  // every log line, redacted, in a ring (`logs`, Link's sys/logs)
     console_start();
-    MEMPROBE("BOOT-0");                              // PLAN-020: earliest baseline (settings/logring up)
     phase = "boot: recovery";
     recovery_early();                                // why it restarted, the fault streak, quarantine, safe mode (recovery.h)
     esp_task_wdt_reset();
@@ -1061,28 +1112,41 @@ void fig_run(void)
     vSemaphoreDelete(up);
     esp_task_wdt_reset();
     recovery_poll();
+    boot_mem_probe("after board+gfx (bands allocated)");
     { extern void fig__weather_init(void); fig__weather_init(); }   // PLAN-014: RAM weather snapshot + `weather` command
     { extern void fig__cruise_init(void); fig__cruise_init(); }     // PLAN-015: RAM cruise snapshot + `cruise` command
     { extern void fig__userbg_init(void); fig__userbg_init(); }     // PLAN-015: load the uploaded cruise background
-#ifndef HOST
-    phase = "boot: bluetooth";
-    { extern void fig_bt_init(void); fig_bt_init(); }   // before pm/audio: the controller takes its internal DMA first
-    MEMPROBE("BOOT-BLE");                            // PLAN-020: BLE controller's internal DMA cost
-#endif
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)
     audio_init();                                    // creates outLock/mic state the voice stream needs
-    MEMPROBE("BOOT-AUDIO");                          // PLAN-020: audio c handles
     phase = "boot: speech";
-    voiceInit();                                     // PLAN-019: after BLE (controller DMA) and audio (c handles)
-    MEMPROBE("BOOT-VOICE");                          // PLAN-020: AFE + MultiNet + two task stacks (prime suspect)
+#ifndef HOST
+    { extern void gfx_boot_park_bands(void); gfx_boot_park_bands(); }   // PLAN-020 2c: hand the panel's ~15 KB internal DMA back for the model-load window
+#endif
+    boot_mem_probe("before voice (bands parked)");
+    voiceInit();                                     // PLAN-020 2c: the model-load DMA transient runs here while the heap is near-empty and the BLE controller is NOT yet resident
+#ifndef HOST
+    { extern void gfx_boot_resume_bands(void); gfx_boot_resume_bands(); }   // take the bands straight back; the first frame goes out from nav_init below
+#endif
+    boot_mem_probe("after voice (bands back)");
+#ifndef HOST
+    phase = "boot: bluetooth";
+    // PLAN-020 2c (boot stagger, not lazy): the voice model-load peak (esp-sr reads flash through an internal-DMA
+    // bounce) is ~49 KB and was bottoming intDMA to 6 KB once it stacked on the BLE controller's ~38 KB resident
+    // block. fig_bt.h prefers the controller first ("before the display and audio DMA users") so it lands a
+    // contiguous block, but voiceInit does not need BLE and the block is still free after the transient settles,
+    // so voice now runs first while the heap is near-empty and the controller is inited after it. VERIFY on device
+    // that BLE still comes up (watch for a fig_bt init failure / no advertising).
+    { extern void fig_bt_init(void); fig_bt_init(); }
+#endif
+    boot_mem_probe("after BLE controller");
     esp_task_wdt_reset();
     fig_device_apply();
     audio_tone();                                    // a chime at start: the speaker works
     esp_task_wdt_reset();
     extern const fig_screen_t FIG_SCREEN_SAFE, FIG_SCREEN_RESETTING;
     nav_init(fig_resetting() ? &FIG_SCREEN_RESETTING : fig_safe_mode() ? &FIG_SCREEN_SAFE : &FIG_SCREEN_FACE);
-    MEMPROBE("BOOT-NAV");                            // PLAN-020: boot complete, before first full repaint
+    boot_mem_probe("after nav_init (first frame up)");
     { extern void hwinfo_init(void); hwinfo_init(); }   // flash, i2c, rtc, flashbench (design/os/foundation.md)
     fig_console_add("info", cmd_info);
     fig_console_add("open", cmd_open);
@@ -1188,6 +1252,14 @@ void fig_run(void)
             ESP_LOGI(TAG, "%.1f loops/s, %.1f frames drawn/s (%d unchanged, skipped; %d only a moving part), loop %.1f ms, screen %s, depth %d%s",
                      frames / (t - statT), (frames - gfx_skipped) / (t - statT), gfx_skipped, fig__retained_frames, drawSum / frames * 1000,
                      fig_nav_top()->name, fig_nav_depth(), locked ? ", locked" : "");
+            if (frames > 0) {                       // snapshot for `$DIAG` before the counters are reset (fig__perf_diag)
+                diag_loops_ps = (float)(frames / (t - statT));
+                diag_drawn_ps = (float)((frames - gfx_skipped) / (t - statT));
+                diag_skipped = gfx_skipped; diag_retained = fig__retained_frames; diag_depth = fig_nav_depth();
+                diag_loop_ms = (float)(drawSum / frames * 1000);
+                snprintf(diag_screen, sizeof diag_screen, "%s", fig_nav_top()->name);
+                diag_stat_us = esp_timer_get_time();
+            }
             gfx_skipped = 0; fig__retained_frames = 0;
             extern volatile int64_t gfx_send_us, gfx_send_px; extern volatile int gfx_sends;
             if (gfx_sends) ESP_LOGI(TAG, "panel %d MHz: %d sends, %.1f ms each, %.0fk px each, %.1f ns/px", board_pclk_mhz, gfx_sends,

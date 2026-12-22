@@ -2,20 +2,25 @@
 // from MotoNav-1.75C-IDF/res/logo.png as RGB888. Direct framebuffer writers hash their own token, hold the
 // frame hash while writing (the same contract as core/image.c) and touch the panel rectangle they changed.
 #include "face_classic.h"
+#include "fig_dial_art.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "memprobe.h"                                  // PLAN-020: temporary memory attribution probe
+#include <time.h>
 
 #ifndef HOST
 #include "esp_heap_caps.h"
 #endif
 
 #include "classic_brand_rgb888.h"
+#include "fig_clock.h"
+#include "fig_lunar.h"
 #include "fig_gfx.h"
 #include "fig_image.h"
 #include "fig_text.h"
+#include "fig_weather.h"
 #include "fig_widgets.h"
 #include "gfx.h"
 
@@ -29,6 +34,8 @@ static uint8_t *dc_fb;
 static bool dc_live;
 static uint8_t *s_base;
 static bool s_base_ok;
+static bool s_base_local;
+static int s_variant;  // 0=classic (dark), 1=simple3d (white)
 
 static inline void dc_hash(int tag, const float *v, int n) { if (dc_live) gfx_hash_f(tag, v, n); }
 static inline void dc_hold(bool on) { if (dc_live) gfx_hash_hold(on); }
@@ -442,28 +449,70 @@ static void dc_render_base(void)
     dc_live = false;
 }
 
+void fig__classic_set_variant(int v)
+{
+    if (s_variant == v) return;
+    s_variant = v;
+    // Invalidate cached base so next draw loads the correct variant
+    s_base = NULL;
+    s_base_ok = false;
+    s_base_local = false;
+}
+
 static void dc_ensure_base(void)
 {
 #if FIG_W == FIG_REF_W
     if (gfx_probing()) return;
-    if (!s_base) {
+    if (s_base) return;
+    // PLAN-022 stage 3: prefer the bank's pre-baked plate (XIP on 32 MiB board, zero PSRAM).
+    s_base = (uint8_t *)(s_variant == 0 ? fig__dial_art_classic_base() : fig__dial_art_simple3d_base());
+    if (s_base) { s_base_ok = true; s_base_local = false; return; }
+    // Fallback: PSRAM alloc + runtime bake (HOST or bank-unavailable).
 #ifndef HOST
-        s_base = heap_caps_malloc((size_t)FIG_W * FIG_H * 3, MALLOC_CAP_SPIRAM);
+    s_base = (uint8_t *)heap_caps_malloc((size_t)FIG_W * FIG_H * 3, MALLOC_CAP_SPIRAM);
 #else
-        s_base = malloc((size_t)FIG_W * FIG_H * 3);
+    s_base = (uint8_t *)malloc((size_t)FIG_W * FIG_H * 3);
 #endif
-    }
-    MEMPROBE("FACE-BASE");                             // PLAN-020: classic dial background (651 KB RGB888)
     if (s_base && !s_base_ok) {
         dc_render_base();
         s_base_ok = true;
+        s_base_local = true;
     }
 #endif
 }
 
-void fig__classic_draw(const fig_xf_t *f, float a, int hour, int minute, float second, bool valid)
+// PLAN-022 stage 3: when s_base points into the bank (XIP), ownership stays with fig__dial_art_release — only NULL the
+// local reference. When s_base is a fallback PSRAM alloc (bank unavailable), free it here.
+void fig__classic_release(void)
 {
-    fig_color_t white = fig_hex(0xffffff), red = fig_hex(0xff0000);
+    if (!s_base) return;
+    if (s_base_local) {
+#ifndef HOST
+        heap_caps_free(s_base);
+#else
+        free(s_base);
+#endif
+    }
+    s_base = NULL;
+    s_base_ok = false;
+    s_base_local = false;
+    dc_fb = NULL;
+    dc_live = false;
+}
+
+// PLAN-022: the classic/simple3d base plate is a fig__dial_art blob; when it is available dc_ensure_base caches
+// s_base as a pointer into it with s_base_local=false. fig__dial_art_release() frees those blobs on HOST/CrowPanel,
+// which would leave that cache dangling (blitting freed memory). fig__dial_art_release calls this to drop the foreign
+// pointer; the next fig__classic_draw re-acquires a valid one through dc_ensure_base. Only the non-local cache is
+// dropped - a fallback PSRAM/RAM bake (s_base_local) is owned here and freed by fig__classic_release, not by dial_art.
+void fig__classic_invalidate(void)
+{
+    if (!s_base_local) { s_base = NULL; s_base_ok = false; }
+}
+
+void fig__classic_draw(const fig_xf_t *f, float a, int hour, int minute, float second, bool valid, bool hands)
+{
+    fig_color_t white = fig_hex(0xffffff);
     fig_color_t grey = fig_hex(0x7b7d7b);
     bool cached = false;
 
@@ -510,20 +559,165 @@ void fig__classic_draw(const fig_xf_t *f, float a, int hour, int minute, float s
 
     if (!valid) dc_text(f, a, "--:--", C, 185, 18, grey);
 
-    dc_hand(f, a, (hour % 12 + minute / 60.0f) * 30.0f, 98, 13, 8, white);
-    dc_hand(f, a, (minute + second / 60.0f) * 6.0f, 148, 9, 5, white);
+    // PLAN-021: the hands are the moving part. A whole frame (the picker, a neighbour, a transition) draws them here;
+    // the settled live face leaves them to fig__classic_draw_moving so only their box is redrawn and sent.
+    if (hands) fig__classic_draw_moving(f, a, hour, minute, second, valid);
+}
 
+// PLAN-021: 三根指针画在已经 blit 好的底板上。扫秒秒针是浮点数、每帧都变，以前会强制整屏重 blit 底板；
+// 从 fig__classic_draw 拆出来后，它变成 face screen 的 .draw_moving，保留帧只重画并发送
+// fig__classic_moving_box 声明的那块矩形。
+// PLAN-022: variant 0（经典黑盘）的指针。独立成函数方便以后单独调长度、针形、中枢样式，
+// 不会连带影响简约立体白 variant。
+static void draw_moving_classic(const fig_xf_t *f, float a, int hour, int minute, float second, bool valid)
+{
+    (void)valid;                              // valid=false 时底板会画 "--:--"，指针照旧扫
+    fig_color_t red = fig_hex(0xff0000);      // 秒针本体、V 形箭头、中枢内圈
+    fig_color_t hand = fig_hex(0xffffff);     // 时针、分针（黑底上白针）
+    fig_color_t hub = fig_hex(0xffffff);      // 中枢外圈
+    dc_fb = gfx_rgb();                        // 后续 dc_* 写入实时帧缓冲，并打开帧哈希/touch，
+    dc_live = true;                           // 让 OS 只对指针外接框做增量发送
+    dc_hand(f, a, (hour % 12 + minute / 60.0f) * 30.0f, 98, 13, 8, hand);   // 时针：12 小时制，长 98
+    dc_hand(f, a, (minute + second / 60.0f) * 6.0f, 148, 9, 5, hand);       // 分针：60 分钟制，长 148
+
+    float dx, dy;                             // 秒针单位方向向量
+    dc_point(second * 6.0f, 1.0f, &dx, &dy);  // 半径 1 的绝对点
+    dx -= C;                                  // 减圆心 → 单位方向（因半径为 1，天然归一化）
+    dy -= C;
+    float tipX = C + dx * 158.0f, tipY = C + dy * 158.0f;                   // 针尖在圆心前方 158
+    dc_needle(f, a, C - dx * 34.0f, C - dy * 34.0f, tipX, tipY, 3, red);    // 主针：尾部 -34 配重，宽 3
+    float px = -dy, py = dx;                  // 垂直方向，用于张开 V 箭头
+    dc_needle(f, a, tipX - dx * 9.0f + px * 5.0f, tipY - dy * 9.0f + py * 5.0f, tipX, tipY, 2.5f, red);
+    dc_needle(f, a, tipX - dx * 9.0f - px * 5.0f, tipY - dy * 9.0f - py * 5.0f, tipX, tipY, 2.5f, red);
+    dc_disc(f, a, C, C, 9, hub);              // 中枢外圈：先画大的
+    dc_disc(f, a, C, C, 4, red);              // 中枢内圈：后画小的红点，叠在白圈上
+}
+
+// PLAN-022: 简约立体白的信息层（日期、星期、天气图标、温度）。
+// 布局参考用户提供的示意图：天气在上方，日期在左，星期在右。全部在移动件框内（r≤168），
+// 每帧随指针一起重绘，不需要额外的脏区。
+static void draw_info_simple3d(const fig_xf_t *f, float a, int hour, int minute, float second)
+{
+    (void)second;        
+    fig_color_t ink = fig_hex(0x2b2b2b);     // 主文字色（深灰，和指针一致）
+    fig_color_t sub = fig_hex(0x5f5f5f);     // 辅助文字色（中灰）
+
+    // --- 天气图标 + 温度（上方） ---
+    const fig_weather_now_t *w = fig_weather_now();
+    if (w) {
+        // 天气图标：圆心正上方 95 px，即 (233, 138)
+        int icon = fig_weather_icon(w->icon);
+        if (icon > 0) fig_icon(f, icon, 233, 138, 30, ink, a);
+        // 温度：图标下方 36 px，即 (233, 174)
+        char buf[16];
+        snprintf(buf, sizeof buf, "%d\xc2\xb0", (int)w->temp);  // "25°"
+        fig_text_c(&FIG_TYPE_BODY_SMALL, buf, f, 233, 162, ink, a);
+    }
+
+    // --- 日期（左侧）+ 星期（右侧） ---
+    struct tm tm;
+    if (fig__clock_now(&tm)) {
+        // 日期：圆心左侧 85 px，即 (148, 240)，格式 "MM/DD"
+        char date[16];
+        snprintf(date, sizeof date, "%02d/%02d", tm.tm_mon + 1, tm.tm_mday);
+        fig_text_c(&FIG_TYPE_BODY_MEDIUM, date, f, 122, 200, sub, a);
+
+        // 农历：日期正下方一行，月名+日名（如"十月十二"，闰月自动带"闰"前缀）
+        fig_lunar_t l;
+        if (fig__lunar_from_ymd(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, &l)) {
+            const char *lm = fig__lunar_month_name(l.month, l.leap);
+            const char *ld = fig__lunar_day_name(l.day);
+            if (lm && ld) {
+                char lunar[24];
+                snprintf(lunar, sizeof lunar, "%s%s", lm, ld);
+                fig_text_c(&FIG_TYPE_CN_BODY_SMALL, lunar, f, 122, 238, sub, a);
+            }
+        }
+
+        // 星期：圆心右侧 85 px，即 (318, 240)
+        static const char *WDAY[] = { "\xe5\x91\xa8\xe6\x97\xa5",  // 周日
+                                      "\xe5\x91\xa8\xe4\xb8\x80",  // 周一
+                                      "\xe5\x91\xa8\xe4\xba\x8c",  // 周二
+                                      "\xe5\x91\xa8\xe4\xb8\x89",  // 周三
+                                      "\xe5\x91\xa8\xe5\x9b\x9b",  // 周四
+                                      "\xe5\x91\xa8\xe4\xba\x94",  // 周五
+                                      "\xe5\x91\xa8\xe5\x85\xad" }; // 周六
+        int wd = tm.tm_wday;
+        if (wd >= 0 && wd <= 6)
+            fig_text_c(&FIG_TYPE_CN_BODY_SMALL, WDAY[wd], f, 358, 200, sub, a);
+
+        char time[16];
+        snprintf(time, sizeof time, "%02d:%02d", hour, minute);
+        fig_text_c(&FIG_TYPE_BODY_MEDIUM, time, f, 345, 240, sub, a);
+    }
+}
+
+// PLAN-022: variant 1（简约立体白）的指针。几何暂时和经典盘完全一样，独立分支是为了以后
+// 可以单独调（例如换更细的针、改中枢样式、换秒针颜色），互不影响。
+//
+// 参考系：面板 466×466，圆心 C=(233,233)。角度从 12 点起顺时针（dc_point 内部做了 -90° 位移，
+// 使 0° 朝上）。所有半径/长度都是参考像素，f（变换）会按 picker 缩略图缩放，a 是 alpha 淡入。
+//
+// 白底配色：指针/中枢用深灰 0x252331（与盘上印刷数字的墨色一致），秒针 + 中枢内圈保留红
+// 0xff0000（和经典盘同款强调色，让两个 variant 视觉上有亲缘关系）。
+static void draw_moving_simple3d(const fig_xf_t *f, float a, int hour, int minute, float second, bool valid)
+{
+    (void)valid;                              // valid=false 时底板会画 "--:--"，指针照旧扫
+    fig_color_t red = fig_hex(0x26537a);      // 秒针本体、V 形箭头、中枢内圈
+    fig_color_t hand = fig_hex(0x2b2b2b);     // 时针、分针（黑底上白针）
+    fig_color_t hub = fig_hex(0x2b2b2b);      // 中枢外圈
+
+    // 把后续 dc_* 写入路由到实时帧缓冲，并打开帧哈希/touch，让 OS 只重画并发送指针外接框
+    // （见 fig__classic_moving_box）。dc_live=true 标记当前处于 moving-part 通道。
+    dc_fb = gfx_rgb();
+    dc_live = true;
+
+    // 信息层（日期/星期/天气）先画，指针后画——这样针会盖在文字上方，和参考图一致。
+    draw_info_simple3d(f, a, hour, minute, second);   
+
+    // 时针：12 小时制 → 每小时 360°/12 = 30°；minute/60 让它在整点之间也平滑爬行（模拟扫针）。
+    // 锥形抗锯齿针：长 98 px，根部宽 13 px，尖端宽 8 px。
+    dc_hand(f, a, (hour % 12 + minute / 60.0f) * 30.0f, 98, 13, 8, hand);
+
+    // 分针：60 分钟制 → 每分钟 6°；second/60 提供平滑爬行（本 variant 是扫针，不是跳针）。
+    // 比时针更长更细：长 148 px，根部 9 px，尖端 5 px。
+    dc_hand(f, a, (minute + second / 60.0f) * 6.0f, 148, 9, 5, hand);
+
+    // 秒针方向：dc_point 返回半径 1 的绝对坐标，减 C 后得到单位方向向量（因半径为 1，天然归一化）。
     float dx, dy;
     dc_point(second * 6.0f, 1.0f, &dx, &dy);
     dx -= C;
     dy -= C;
+
+    // 针尖在圆心前方 158 px 处。主针从圆心另一侧 -34 px（尾部配重）画到针尖，宽 3 px ——
+    // 也就是经典的 "扫帚柄" 轮廓。简约立体白不画 V 形箭头，保持针尖干净。
     float tipX = C + dx * 158.0f, tipY = C + dy * 158.0f;
     dc_needle(f, a, C - dx * 34.0f, C - dy * 34.0f, tipX, tipY, 3, red);
-    float px = -dy, py = dx;
-    dc_needle(f, a, tipX - dx * 9.0f + px * 5.0f, tipY - dy * 9.0f + py * 5.0f, tipX, tipY, 2.5f, red);
-    dc_needle(f, a, tipX - dx * 9.0f - px * 5.0f, tipY - dy * 9.0f - py * 5.0f, tipX, tipY, 2.5f, red);
-    dc_disc(f, a, C, C, 9, white);
+
+    // 中枢：9 px 深灰盘把三根针在视觉上锚定在一起；再叠一个 4 px 红盘呼应秒针色，读作轴心盖。
+    // 绘制顺序不能反 —— 红盘必须最后画，才能压住灰盘。
+    dc_disc(f, a, C, C, 9, hub);
     dc_disc(f, a, C, C, 4, red);
+    dc_disc(f, a, C, C, 2, fig_hex(0xffffff));
+}
+
+void fig__classic_draw_moving(const fig_xf_t *f, float a, int hour, int minute, float second, bool valid)
+{
+    if (s_variant == 1) draw_moving_simple3d(f, a, hour, minute, second, valid);
+    else                draw_moving_classic (f, a, hour, minute, second, valid);
+}
+
+// The box the hands sweep, screen px at rest. The farthest any hand reaches from the centre is the second-hand tip
+// (r 158); its V arrow and the antialiasing the OS pads again sit inside this. The base's rings (r 210) and numbers
+// are time-independent and stay outside it, kept by the panel between frames.
+bool fig__classic_moving_box(int box[4])
+{
+    const float R = 168.0f;
+    box[0] = (int)(C - R);
+    box[1] = (int)(C - R);
+    box[2] = (int)(C + R) + 1;
+    box[3] = (int)(C + R) + 1;
+    return true;
 }
 
 // Original DialClassic::mini(): deliberately static, with the same 12 ticks and three hands.

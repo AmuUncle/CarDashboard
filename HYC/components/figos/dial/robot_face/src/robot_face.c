@@ -414,10 +414,11 @@ static void draw_eye(uint8_t *fb, const face_eye_frame_t *p, double t)
     }
 }
 
-void face_render(const face_t *f, uint8_t fb[FACE_FB_SIZE])
+/* The drawing sequence, into the supersampled grid the primitives now target. fb is vestigial
+ * (the primitives ignore it); it is kept so draw_eye/overlays/mouth signatures stay untouched. */
+static void render_seq(const face_t *f, uint8_t *fb)
 {
     face_eye_frame_t e[2];
-    memset(fb, 0, FACE_FB_SIZE);
     face_eyes_frame(f, e);
     draw_eye(fb, &e[0], f->t);
     draw_eye(fb, &e[1], f->t);
@@ -425,6 +426,22 @@ void face_render(const face_t *f, uint8_t fb[FACE_FB_SIZE])
     face_draw_overlays(fb, lay->overlays, &e[0], &e[1], f->t, (float)(f->t - f->layer_start), f->mic);
     if ((lay->overlays & FACE_OV_MOUTH) || (f->state == FACE_STATE_SPEAKING && f->opts.mouth))
         face_draw_mouth(fb, f->speech);
+}
+
+void face_render(const face_t *f, uint8_t fb[FACE_FB_SIZE])
+{
+    memset(fb, 0, FACE_FB_SIZE);
+    if (!face_hi_begin()) return;   /* no grid (PSRAM shortage): leave the frame blank */
+    render_seq(f, fb);
+    face_hi_to_fb(fb);
+}
+
+int face_render_cov(const face_t *f, uint8_t cov[FACE_W * FACE_H])
+{
+    if (!face_hi_begin()) return 0;
+    render_seq(f, NULL);
+    face_hi_to_cov(cov);
+    return 1;
 }
 
 static bool find_name(const char *const *names, int n, const char *name, int *out)

@@ -49,7 +49,7 @@ B := $(abspath $(B))
 # OS_SRCS) and sys/os.c guards its calls with #ifndef HOST, so the host needs no BLE stubs.
 OS_SRCS = core/gfx.c core/image.c core/imu.c core/place.c core/shapes.c core/shapes_ref.c core/text.c core/text_fonts.c core/theme.c \
           ui/spring.c ui/curved_text.c ui/scaling_list.c ui/icons.c ui/list.c ui/widgets.c ui/pill.c ui/circ.c ui/carousel.c ui/dot_dial.c ui/wheels.c ui/mode_dial.c ui/thermo.c ui/ring.c ui/slices.c ui/pad.c ui/dialog.c ui/sheet.c ui/talkbar.c ui/text_edit.c ui/textview.c ui/loading.c \
-          sys/nav.c sys/rotary.c sys/leds.c sys/os.c sys/home.c sys/qs.c sys/settings_app.c sys/clock.c sys/fig_weather.c sys/fig_cruise.c sys/fig_dial_art.c sys/fig_userbg.c sys/datetime_ui.c sys/notify.c sys/power.c sys/launcher.c sys/tour.c sys/face.c sys/face_classic.c ui/menu.c ui/top_bar.c ui/app_icon.c sys/settings_icon.c sys/perm.c \
+          sys/nav.c sys/rotary.c sys/leds.c sys/os.c sys/home.c sys/qs.c sys/settings_app.c sys/clock.c sys/lunar.c sys/fig_weather.c sys/fig_cruise.c sys/fig_dial_art.c sys/fig_userbg.c sys/datetime_ui.c sys/notify.c sys/power.c sys/launcher.c sys/tour.c sys/face.c sys/face_classic.c ui/menu.c ui/top_bar.c ui/app_icon.c sys/settings_icon.c sys/perm.c \
           sys/recovery.c sys/recovery_ui.c sys/store_api.c sys/fig_err.c core/part.c core/recstore.c core/store.c core/logring.c core/hwinfo.c core/cdinfo.c \
           dial/robot_face/src/robot_face.c dial/robot_face/src/robot_face_draw.c dial/robot_face/src/robot_face_emoji.c \
           dial/robot_face/src/robot_face_model.c dial/robot_face/src/robot_face_noise.c dial/robot_face/src/robot_face_overlays.c dial/robot_face/src/robot_face_presets.c
@@ -176,6 +176,9 @@ $(B)/os/%.o: $(OS)/core/%.c $(HDRS) | $(B)/os
 $(B)/os/%.o: $(OS)/ui/%.c $(HDRS) | $(B)/os
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
 $(B)/os/%.o: $(OS)/sys/%.c $(HDRS) | $(B)/os
+	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
+# the ported dial's sources (OS_SRCS lists them by notdir: their objects land flat in $(B)/os/ like the rest)
+$(B)/os/%.o: $(OS)/dial/robot_face/src/%.c $(HDRS) | $(B)/os
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -c $< -o $@
 $(B)/main/fixture_main.o: $(MAIN_SRC) $(HDRS) | $(B)/main
 	$(CC) $(CFLAGS) $(INC_OS) $(FW_FLAGS) -Dapp_main=app_main -c $< -o $@

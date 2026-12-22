@@ -888,6 +888,29 @@ static void under_disc(const fig_screen_t *s, fig_xf_t f, float a, float cx, flo
     nav_prof_add("under (picture)", t0);
     if (!opaque) black_disc_o(cx, cy, r, al);
 }
+/// The screen under a sheet or a riser, as a picture (the same snap layer as under_disc, band-clipped instead of
+/// disc-excluded): the face is baked once at full size on the first frame, then each frame copied transformed (k) and
+/// dimmed (a) into only the rows the sliding panel leaves. Re-drawing the face every frame was the pull-down/launch
+/// stall: its baked plate under a transform went per-pixel (a sheet dims it off the opaque path, a riser scales it),
+/// which cost a whole frame each way on the board (the draw_rows note above: 15 fps). A snap frame is a scaled row
+/// copy. The picture freezes for the ~300 ms of the motion, as under an opening app (a screen stepping looks the same
+/// that long). Not under a dialog's transform, nor a probe: then drawn as before (draw_rows re-draws it live).
+static void under_band(const fig_screen_t *s, fig_xf_t f, float a, float y0, float y1)
+{
+    bool plain = outer->k == 1 && outer->tx == 0 && outer->ty == 0 && outerA >= 0.996f && !gfx_probing();
+    if (plain && (snapS != s || snapK != (int)T.k)) {
+        snapS = NULL;
+        if (gfx_snap_begin()) { draw(s, FIG_XF_ID, 1); gfx_snap_end(); snapS = s; snapK = (int)T.k; }
+    }
+    if (!plain || snapS != s) { draw_rows(s, f, a, y0, y1); return; }
+    int64_t t0 = esp_timer_get_time();
+    int a0 = (int)floorf(y0 < 0 ? 0 : y0), b0 = (int)ceilf(y1 > FIG_REF_H ? FIG_REF_H : y1);
+    if (b0 <= a0) return;                       // the panel covers it all: nothing of the screen under shows
+    gfx_frame_clip(0, a0, FIG_REF_W, b0);
+    gfx_snap_blit(f.k, f.tx, f.ty, a, 0, 0, 0);  // (dr 0: no disc, the sheet/riser's own panel covers, not a circle)
+    gfx_frame_clip_end_clean();
+    nav_prof_add("under (picture)", t0);
+}
 /// The black disc covers the whole glass (opaque): what's under it can't show.
 static bool covers_glass(float cx, float cy, float r, float al) { return al >= 0.95f && hypotf(cx - 233, cy - 233) + 233 <= r; }
 
@@ -1094,21 +1117,21 @@ float nav_draw(const fig_xf_t *of, float oa, const char **leadOut)
     }
     case T_SHEET_IN: {
         float p = clamp01(T.p.value), y = lerpf(-W, 0, p);
-        draw_rows(T.a, FIG_XF_ID, 1 - 0.5f * p, y + W, W);
+        under_band(T.a, FIG_XF_ID, 1 - 0.5f * p, y + W, W);   // PLAN-022 B: the face under the sheet as a picture, not re-drawn
         draw(T.b, (fig_xf_t){ 1, 0, y }, 1);
         q = p;
         break;
     }
     case T_SHEET_OUT: {
         float p = clamp01(T.p.value), y = -p * W;
-        draw_rows(T.b, FIG_XF_ID, 1 - 0.5f * (1 - p), y + W, W);
+        under_band(T.b, FIG_XF_ID, 1 - 0.5f * (1 - p), y + W, W);   // PLAN-022 B: the face back under the leaving sheet
         draw(T.a, (fig_xf_t){ 1, 0, y }, 1);
         q = p;
         break;
     }
     case T_RISE_IN: {
         float p = clamp01(T.p.value), y = lerpf(W, 0, p);
-        draw_rows(T.a, (fig_xf_t){ lerpf(1, 0.92f, p), 0, 0 }, 1 - 0.6f * p, 0, y);
+        under_band(T.a, (fig_xf_t){ lerpf(1, 0.92f, p), 0, 0 }, 1 - 0.6f * p, 0, y);   // PLAN-022 B: the face under the riser as a picture (its scale is the blit's k)
         draw(T.b, (fig_xf_t){ 1, 0, y }, 1);
         q = p;
         break;
@@ -1145,7 +1168,7 @@ float nav_draw(const fig_xf_t *of, float oa, const char **leadOut)
     }
     case T_RISE_OUT: {
         float p = clamp01(T.p.value), y = p * W;
-        draw_rows(T.b, (fig_xf_t){ lerpf(0.92f, 1, p), 0, 0 }, lerpf(0.4f, 1, p), 0, y);
+        under_band(T.b, (fig_xf_t){ lerpf(0.92f, 1, p), 0, 0 }, lerpf(0.4f, 1, p), 0, y);   // PLAN-022 B: the face back under the leaving riser
         draw(T.a, (fig_xf_t){ 1, 0, y }, 1);
         q = p;
         break;

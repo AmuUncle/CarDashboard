@@ -194,7 +194,7 @@ typedef struct {
 } face_t;
 enum { F_MODULAR, F_BOLD, F_COMPANION, F_CARD,
        F_MN0, F_MN1, F_MN2, F_MN3, F_MN4, F_MN5, F_MN6,
-       F_MN7, F_MN8, F_MN9, F_MN10, F_MN11, F_MN12, F_MN13,
+       F_MN7, F_MN8, F_MN9, F_MN10, F_MN11, F_MN12, F_MN13, F_MN14,
        NFACES };
 #define RV FIG_COMP_RANGED_VALUE
 #define ST FIG_COMP_SHORT_TEXT
@@ -213,19 +213,20 @@ static const face_t FACES[NFACES] = {
         { "l", "左", SH_CIRCLE, 140, 362, 84, { ST, SI, RV }, { "stopwatch.time" } },
         { "r", "右", SH_CIRCLE, 326, 362, 84, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
     { "mn0", "经典", 0, { {0} } },
-    { "mn1", "数字", 0, { {0} } },
-    { "mn2", "运动", 0, { {0} } },
+    { "mn1", "数字", 0, { {0} }, false, true },
+    { "mn2", "运动", 0, { {0} }, false, true },
     { "mn3", "速度", 0, { {0} }, false, true },
     { "mn4", "罗马", 0, { {0} } },
     { "mn5", "阿拉伯", 0, { {0} } },
-    { "mn6", "黑金", 0, { {0} } },
+    { "mn6", "黑金", 0, { {0} }, false, true },
     { "mn7", "极简", 0, { {0} } },
     { "mn8", "渐变", 0, { {0} }, false, true },
-    { "mn9", "招财犬", 0, { {0} } },
+    { "mn9", "招财犬", 0, { {0} }, false, true },   // PLAN-021: 已删除（picker 不列、不可选、语音不可切；保留枚举/银行条目以稳 F_MN10..13 索引）
     { "mn10", "机器人", 0, { {0} } },
     { "mn11", "光环", 0, { {0} } },
     { "mn12", "夏日", 0, { {0} } },
     { "mn13", "驾驶", 0, { {0} } },
+    { "mn14", "简约立体白", 0, { {0} } },
 };
 #define HERO_X 135.0f
 #define HERO_Y 214.0f
@@ -234,6 +235,10 @@ static const face_t FACES[NFACES] = {
 #define HERO_CAP_Y 362.0f
 
 static int curFace = -1;           // the face shown (setting "face")
+
+// PLAN-021: true while the settled, live classic face is drawn split (base in .draw, hands in .draw_moving). Set by
+// fig__face_draw's fast path, read by draw_mn_dial to skip the hands so they are not drawn twice.
+static bool s_classic_mv;
 
 static int face_from_setting(void)
 {
@@ -665,7 +670,8 @@ static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float
     }
     const fig_xf_t *f = &g;
     const fig_text_style_t *num_role = D->text_style ? D->text_style : &FIG_TYPE_NUMERAL_SMALL;
-    const fig_text_style_t *ttl_role = D->text_style ? D->text_style : &FIG_TYPE_TITLE_SMALL;
+    // 标题默认 CN 角色：provider 的 title 可能是中文（拉丁角色缺字库会出豆腐块）；CN 字体自带拉丁/数字字形
+    const fig_text_style_t *ttl_role = D->text_style ? D->text_style : &FIG_TYPE_CN_TITLE_SMALL;
     fig_text_style_t st;
     switch (D->type) {
     case FIG_COMP_EMPTY: return;
@@ -737,7 +743,7 @@ static float render_inline(const fig_xf_t *f, float a, float x, float cy, float 
     else snprintf(txt, sizeof txt, "%s%s%s", D->text, D->title[0] ? " " : "", D->title);
     const float sizes[4] = { size, size - 2, size - 4, size - 6 };
     fig_text_style_t st;
-    const fig_text_style_t *role = D->text_style ? D->text_style : &FIG_TYPE_TITLE_SMALL;
+    const fig_text_style_t *role = D->text_style ? D->text_style : &FIG_TYPE_CN_TITLE_SMALL;
     const fig_text_layer_t *l = txt[0] ? fit_layer(role, sizes, 4, txt, max_w - iw - gap, &st) : NULL;
     float w = iw + (l ? gap + l->box_w : 0);
     if (!draw) return w;
@@ -964,13 +970,6 @@ static void mn_ring(const fig_xf_t *f, float a, float cx, float cy, float r, flo
 {
     fig_gfx_arc(FIG_X(f, cx), FIG_Y(f, cy), r * f->k, w * f->k, 0, 2 * PI_F, mn565(c), a);
 }
-// DialCommon::arcSpan: a band between rIn and rOut with round ends (fig_gfx_arc's caps); degrees, 0 = 12 o'clock.
-static void mn_arcspan(const fig_xf_t *f, float a, float deg0, float deg1, float rIn, float rOut, uint16_t c)
-{
-    if (deg1 <= deg0) return;
-    fig_gfx_arc(FIG_X(f, C), FIG_Y(f, C), (rIn + rOut) * 0.5f * f->k, (rOut - rIn) * f->k,
-                (deg0 - 90.0f) * PI_F / 180.0f, (deg1 - 90.0f) * PI_F / 180.0f, mn565(c), a);
-}
 // gfx drawLine / thickLine / aaNeedle: one round-capped line (width 1 for a tick, or a needle's width).
 static void mn_line(const fig_xf_t *f, float a, float x0, float y0, float x1, float y1, float w, uint16_t c)
 {
@@ -996,22 +995,6 @@ static void mn_hand(const fig_xf_t *f, float a, float deg, float len, float base
         FIG_X(f, bx - px * baseHalf), FIG_Y(f, by - py * baseHalf),
     };
     fig_gfx_fill_poly(xy, 4, mn565(c), a);
-}
-// DialCommon::baseRings + brandMark (60x50 at CX-30, 118).
-static void mn_base_rings(const fig_xf_t *f, float a)
-{
-    mn_ring(f, a, C, C, 210.0f, 1.0f, 0x2187);
-    mn_ring(f, a, C, C, 176.0f, 1.0f, 0x10C4);
-}
-static void mn_brand_mark(const fig_xf_t *f, float a)
-{
-    fig_image_draw_rgb888(f, classic_brand_rgb888, CLASSIC_BRAND_W, CLASSIC_BRAND_H, C - 30.0f, 118.0f, a, 400);
-}
-static void mn_hline(const fig_xf_t *f, float a, float x, float y, float w, uint16_t c)
-{
-    int h = (int)lroundf(f->k);
-    fig_gfx_fill_rect((int)lroundf(FIG_X(f, x)), (int)lroundf(FIG_Y(f, y)), (int)lroundf(w * f->k), h < 1 ? 1 : h,
-                      mn565(c), a);
 }
 // MotoNav's 6x8 bitmap font: a character takes 6*size across, its ink 7*size high (the eighth row is leading).
 // The existing vector roles carry the glyphs (NUMERAL_* for digits and signs, LABEL_SMALL for letters); the role
@@ -1040,11 +1023,6 @@ static void mn_text(const fig_xf_t *f, float a, const char *s, int size, float c
     fig_text_style_t t = *st;       // the cached style keeps its own tracking; this string adds its own
     t.tracking += ((float)n * 6.0f * size - fig_text_width(&t, s)) / (float)n;
     fig_text_mid(&t, s, f, cx, cy, mn565(c), a);
-}
-// printCentered(s, x, y, size, c): y is the top of the 8*size cell, so the ink centres on y + 3.5*size.
-static void mn_text_top(const fig_xf_t *f, float a, const char *s, float x, float y, int size, uint16_t c)
-{
-    mn_text(f, a, s, size, x, y + 3.5f * size, c);
 }
 // DialPocket::label(s, cx, cy, size, c): cy is the cell's middle, so the ink centres on cy - 0.5*size.
 static void mn_text_mid(const fig_xf_t *f, float a, const char *s, float cx, float cy, int size, uint16_t c)
@@ -1138,81 +1116,17 @@ static bool mn_speed(int *v)
     *v = s;
     return true;
 }
-static void mn_classic(const fig_xf_t *f, float a)
+static void mn_classic(const fig_xf_t *f, float a, bool hands)
 {
     int h, m;
     float sec;
     bool valid;
     mn_classic_time(&h, &m, &sec, &valid);
-    fig__classic_draw(f, a, h, m, sec, valid);
+    fig__classic_draw(f, a, h, m, sec, valid, hands);
 }
 
-// DialDigital (PLAN-017): black dial, the two base rings, a 344-degree seconds ring open at the top (16 degrees
-// for the status bar), the brand mark, HH:MM at y 205 size 8, the date (YYYY-MM-DD) at y 300 size 2, and a 52 px
-// divider at y 330. With no time the clock shows --:-- and NO TIME SYNC in grey.
-static void mn_digital(const fig_xf_t *f, float a)
-{
-    int h, m;
-    float sec;
-    bool valid;
-    mn_classic_time(&h, &m, &sec, &valid);
-    mn_bg(f, a, mn565(0x0000));
-    mn_base_rings(f, a);
-    // SEG-QUANT: quantise the sweep to 1/4 s. figOS rasterises in software, so a continuously moving arc
-    // changes the frame hash every tick and defeats the unchanged-frame skip (47 ms every frame). 1/4 s is
-    // 1.43 deg (~5 px of arc) — visually continuous, but idle frames now skip between the four steps/s.
-    float sec_q = floorf(sec * 4.0f + 0.5f) / 4.0f;
-    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * (sec_q * 6.0f / 360.0f), 199.0f, 205.0f, 0x1B6D);
-    mn_brand_mark(f, a);
-    char t[8];
-    if (valid) snprintf(t, sizeof t, "%02d:%02d", h, m);
-    else snprintf(t, sizeof t, "--:--");
-    mn_text_top(f, a, t, C, 205.0f, 8, valid ? 0xFFFF : 0x7BEF);
-    if (valid) {
-        char d[11];
-        mn_date_ymd(d);
-        mn_text_top(f, a, d, C, 300.0f, 2, 0x9536);
-    } else {
-        mn_text_top(f, a, "NO TIME SYNC", C, 300.0f, 2, 0x7BEF);
-    }
-    mn_hline(f, a, C - 26.0f, 330.0f, 52.0f, 0x2187);
-}
-
-// DialSport (PLAN-017): black dial + base rings, a red seconds arc (r 197-207, dark track 0x4882) and a white
-// minute arc (r 180-188, dark track 0x29A7), both 344 degrees from 8 degrees with the minute arc smoothed by the
-// seconds, the brand mark, HH:MM at y 208 size 7, SPORT at y 318 size 2, and four brand-blue dots at r 152.
-static void mn_sport(const fig_xf_t *f, float a)
-{
-    int h, m;
-    float sec;
-    bool valid;
-    mn_classic_time(&h, &m, &sec, &valid);
-    mn_bg(f, a, mn565(0x0000));
-    mn_base_rings(f, a);
-    // SEG-QUANT: quantise to 1/4 s so the two sweeps hold still between steps and idle frames skip (see mn_digital).
-    float sec_q = floorf(sec * 4.0f + 0.5f) / 4.0f;
-    const float secP = valid ? sec_q / 60.0f : 0.0f;
-    const float minP = valid ? ((float)m + sec_q / 60.0f) / 60.0f : 0.0f;
-    mn_arcspan(f, a, 8.0f, 352.0f, 197.0f, 207.0f, 0x4882);
-    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * secP, 197.0f, 207.0f, 0xF800);
-    mn_arcspan(f, a, 8.0f, 352.0f, 180.0f, 188.0f, 0x29A7);
-    mn_arcspan(f, a, 8.0f, 8.0f + 344.0f * minP, 180.0f, 188.0f, 0xFFFF);
-    mn_brand_mark(f, a);
-    char t[8];
-    if (valid) snprintf(t, sizeof t, "%02d:%02d", h, m);
-    else snprintf(t, sizeof t, "--:--");
-    mn_text_top(f, a, t, C, 208.0f, 7, valid ? 0xFFFF : 0x7BEF);
-    mn_text_top(f, a, "SPORT", C, 318.0f, 2, 0xF800);
-    static const float DECO_DEG[4] = { 120.0f, 150.0f, 210.0f, 240.0f };
-    for (int i = 0; i < 4; i++) {
-        float x, y;
-        mn_point(DECO_DEG[i], 152.0f, &x, &y);
-        mn_disc(f, a, x, y, 3.0f, 0x1B6D);
-    }
-}
-
-// DialPocket (PLAN-017): one routine, three styles, as MotoNav's DialRoman / DialArabic / DialBlack (mn4 / mn5 /
-// mn6). Structure and every value are DialPocket.h's Style; only the glyphs come from the OS font (mn_text).
+// DialPocket (PLAN-017): one routine, two styles, as MotoNav's DialRoman / DialArabic (mn4 / mn5; the third,
+// DialBlack/mn6, was removed). Structure and every value are DialPocket.h's Style; only the glyphs come from the OS font (mn_text).
 typedef struct {
     const char *const *numerals;    // the 12 hour labels, clockwise from 12
     int fontSize, numInset;         // their size and how far in from the rim they sit (px, as size 1 = 8 px cells)
@@ -1226,15 +1140,13 @@ typedef struct {
 } mn_pocket_style_t;
 static const char *const MN_ROMAN[12] = { "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI" };
 static const char *const MN_ARAB[12] = { "12", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11" };
-// Indexed 0..2 (mn4 / mn5 / mn6) by the caller, NOT by the F_MN* enum value: F_MN4 is 8 (four base faces precede
+// Indexed 0..1 (mn4 / mn5) by the caller, NOT by the F_MN* enum value: F_MN4 is 8 (four base faces precede
 // the MN block), so using fi directly would read past this array and tripped -Werror=array-bounds.
-static const mn_pocket_style_t MN_POCKET[3] = {
+static const mn_pocket_style_t MN_POCKET[2] = {
     [0] = { MN_ROMAN, 3, 72, true, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
             0.52f, 0.80f, 0.0f, 12.0f, 8.0f, 2.0f, 150, 3 },
     [1] = { MN_ARAB, 4, 74, false, false, false, 0xF75A, 0xEEF8, 0x2902, 0x9943, 0xB447, 0x7AC4, 0x2902, 0xC145,
             0.52f, 0.80f, 0.86f, 12.0f, 8.0f, 2.5f, 320, 3 },
-    [2] = { MN_ARAB, 5, 92, false, true, true, 0x0020, 0x1082, 0xF77B, 0x9CD3, 0xCE9A, 0x7C31, 0xDEFC, 0xDEFC,
-            0.48f, 0.74f, 0.82f, 6.0f, 4.0f, 2.0f, 320, 3 },
 };
 static void mn_pocket(const fig_xf_t *f, float a, int style)
 {
@@ -1244,7 +1156,9 @@ static void mn_pocket(const fig_xf_t *f, float a, int style)
     bool valid;
     mn_classic_time(&h, &m, &sec, &valid);
     const float R = C;
-    mn_bg(f, a, mn565(s->dial));
+    // A disc, not mn_bg's full-rect fill: identical on the round glass (r 233 fills the circle), but the picker
+    // thumbnail no longer shows the cream dial's square corners (mn0/mn1 look round only because their bg is black).
+    mn_disc(f, a, C, C, R, s->dial);
     if (s->bezelRing) mn_ring(f, a, C, C, 229.0f, 1.0f, s->bezel);
     // The 60 minute ticks: five-minute ticks thicker (a bar), the rest hairlines. With minute numbers the
     // whole ring moves in to r 185 and the five-minute bars are 3 px.
@@ -1386,6 +1300,16 @@ static bool s_robot_ready, s_robot_inserting;
 static uint32_t s_robot_rng = 0x13579bdfu;
 static uint8_t s_robot_order[FACE_EMO_COUNT - 1], s_robot_pos;
 static double s_robot_next;
+static uint8_t *s_rcov;      // PLAN-022 stage 2: the live robot face's per-source-pixel coverage (FACE_W*FACE_H, PSRAM)
+
+// PLAN-022 stage 2: the robot dial's two PSRAM scratch buffers (the supersampling grid lives in the
+// robot_face module, the coverage array here) are only needed while the robot shows. Free both when
+// switching away, like fig__classic_release, so an optional dial never keeps memory resident.
+static void fig__robot_release(void)
+{
+    if (s_rcov) { heap_caps_free(s_rcov); s_rcov = NULL; }
+    face_cov_release();
+}
 
 static uint32_t mn_rand(void)
 {
@@ -1431,21 +1355,60 @@ void fig__mn_robot_step(float dt)
 static void mn_robot_draw(const fig_xf_t *f, float a)
 {
     mn_robot_init();
+    mn_bg(f, a, fig_hex(0x020202));
+    const float x0 = 41.0f, y0 = 137.0f;
+    const int SC = 3;
+    fig_color_t white = fig_hex(0xffffff);   // 表情（脸部像素）白色，背景仍黑
+
+    // PLAN-022 stage 2: the analytic fills render into a 4× supersampled grid and a box downsample
+    // gives each source pixel true coverage (0..16). Each run of equal coverage is one opaque-enough
+    // rect, cells drawn once over a freshly cleared background — so interiors (coverage 16, alpha a)
+    // are solid white and only the silhouette ramps. No translucency stacking, so no grey haze or
+    // ghost (the earlier blur/capsule attempts failed exactly there). Falls back to the hard nearest
+    // fill when PSRAM is short and the grid or coverage buffer cannot be allocated.
+    if (!s_rcov) s_rcov = heap_caps_malloc(FACE_W * FACE_H, MALLOC_CAP_SPIRAM);
+    if (s_rcov && face_render_cov(&s_robot, s_rcov)) {
+        for (int row = 0; row < FACE_H; row++) {
+            const uint8_t *cr = s_rcov + row * FACE_W;
+            int py0 = (int)lroundf(FIG_Y(f, y0 + row * SC));
+            int py1 = (int)lroundf(FIG_Y(f, y0 + (row + 1) * SC));
+            int h = py1 - py0;
+            if (h <= 0) continue;
+            int x = 0;
+            while (x < FACE_W) {
+                int c = cr[x];
+                if (!c) { x++; continue; }
+                int start = x;
+                while (x < FACE_W && cr[x] == c) x++;
+                int px0 = (int)lroundf(FIG_X(f, x0 + start * SC));
+                int px1 = (int)lroundf(FIG_X(f, x0 + x * SC));
+                int w = px1 - px0;
+                if (w <= 0) continue;
+                fig_gfx_fill_rect(px0, py0, w, h, white, a * (float)c / (float)FACE_COV_FULL);
+            }
+        }
+        return;
+    }
+
+    // fallback: hard nearest, one opaque rect per run of set pixels (no PSRAM for the coverage grid)
     uint8_t fb[FACE_FB_SIZE];
     face_render(&s_robot, fb);
-    mn_bg(f, a, fig_hex(0x020202));
-    const float x0 = 41, y0 = 137;
-    fig_color_t cyan = fig_hex(0x8ffcff);
     for (int row = 0; row < FACE_H; row++) {
         const uint8_t *page = fb + (row >> 3) * FACE_W;
+        int py0 = (int)lroundf(FIG_Y(f, y0 + row * SC));
+        int py1 = (int)lroundf(FIG_Y(f, y0 + (row + 1) * SC));
+        int h = py1 - py0;
+        if (h <= 0) continue;
         int x = 0;
         while (x < FACE_W) {
             if (!(page[x] & (1u << (row & 7)))) { x++; continue; }
             int start = x;
             while (x < FACE_W && (page[x] & (1u << (row & 7)))) x++;
-            int px = (int)FIG_X(f, x0 + start * 3), py = (int)FIG_Y(f, y0 + row * 3);
-            int w = (int)ceilf((x - start) * 3 * f->k), h = (int)ceilf(3 * f->k);
-            if (w > 0 && h > 0) fig_gfx_fill_rect(px, py, w, h, cyan, a);
+            int px0 = (int)lroundf(FIG_X(f, x0 + start * SC));
+            int px1 = (int)lroundf(FIG_X(f, x0 + x * SC));
+            int w = px1 - px0;
+            if (w <= 0) continue;
+            fig_gfx_fill_rect(px0, py0, w, h, white, a);
         }
     }
 }
@@ -1455,15 +1418,15 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
     switch (fi) {
     case F_MN0:
         if (s_mn_thumb) fig__classic_mini(f, a);
-        else mn_classic(f, a);
+        else { fig__classic_set_variant(0); mn_classic(f, a, !s_classic_mv); }
         break;
-    case F_MN1: mn_digital(f, a); break;
-    case F_MN2: mn_sport(f, a); break;
+    case F_MN14:
+        if (s_mn_thumb) fig__classic_mini(f, a);
+        else { fig__classic_set_variant(1); mn_classic(f, a, !s_classic_mv); }
+        break;
     case F_MN4: mn_pocket(f, a, 0); break;   // MN_POCKET[0] = Roman
     case F_MN5: mn_pocket(f, a, 1); break;   // MN_POCKET[1] = Arabic
-    case F_MN6: mn_pocket(f, a, 2); break;   // MN_POCKET[2] = Black/gold
     case F_MN7: mn_minimal(f, a); break;
-    case F_MN9: fig__dial_art_draw(FIG_DIAL_ART_DOG, f, a); break;
     case F_MN10: mn_robot_draw(f, a); break;
     case F_MN11: fig__dial_art_draw(FIG_DIAL_ART_HALO, f, a); break;
     case F_MN12: fig__dial_art_draw(FIG_DIAL_ART_SUMMER, f, a); break;
@@ -1471,6 +1434,10 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
     default: break;
     }
 }
+
+// PLAN-021: the three art-heavy MotoNav dials whose pixels come from the embedded bank (mn9 招财犬 removed). Selecting
+// one keeps its loaded blobs so the live face reuses the thumbnail's load instead of re-reading ~1 MB on the frame task.
+static bool face_is_art(int fi) { return fi == F_MN11 || fi == F_MN12 || fi == F_MN13; }
 
 /// One face through f at a. live: the face that shows (its motion: roll, wake, pops, the chip's scale); editing: the
 /// editor's slot outlines.
@@ -1518,7 +1485,7 @@ static void draw_face(int fi, const fig_xf_t *f, float a, bool live, float outli
         break;
     }
     case F_MN0: case F_MN1: case F_MN2: case F_MN3: case F_MN4: case F_MN5: case F_MN6:
-    case F_MN7: case F_MN8: case F_MN9: case F_MN10: case F_MN11: case F_MN12: case F_MN13:
+    case F_MN7: case F_MN8: case F_MN9: case F_MN10: case F_MN11: case F_MN12: case F_MN13: case F_MN14:
         draw_mn_dial(fi, f, a);
         break;
     }
@@ -1592,12 +1559,43 @@ static void draw_face(int fi, const fig_xf_t *f, float a, bool live, float outli
 
 static int offeredIdx(int fi, const int *off, int n) { for (int i = 0; i < n; i++) if (off[i] == fi) return i; return 0; }
 
-void fig__face_draw(const fig_xf_t *f, float a)
+// PLAN-021: the live classic face is the one face worth splitting into a moving part: its sweep second hand changes
+// every frame, which used to force a full 651 KB base blit every frame. Only when it is the shown face, at rest
+// (mode 0, no wake zoom, not editing, not the picker's static thumbnail) do we draw the base in .draw and the hands
+// in .draw_moving, so a retained frame redraws and sends only their box. Every other face has no moving part here and
+// stays a whole frame the unchanged-frame probe skips when idle.
+static bool classic_mv_now(void)
+{
+    return M.mode == 0 && clamp01(M.zoom.value) > 0.999f && M.editK.value < 0.001f
+        && (curFace == F_MN0 || curFace == F_MN14) && !s_mn_thumb;
+}
+
+void fig__face_draw_moving(const fig_xf_t *f, float a)
+{
+    if (!classic_mv_now()) return;
+    int h, m;
+    float sec;
+    bool valid;
+    mn_classic_time(&h, &m, &sec, &valid);
+    fig__classic_draw_moving(f, a, h, m, sec, valid);
+}
+
+int fig__face_moving_boxes(int b[][4], int max)
+{
+    if (max < 1 || !classic_mv_now()) return 0;
+    return fig__classic_moving_box(b[0]) ? 1 : 0;
+}
+
+void fig__face_draw(const fig_xf_t *f, float a, bool settled)
 {
     init();
+    s_classic_mv = false;
     if (!SC) return;
     float z = clamp01(M.zoom.value), ek = M.editK.value;
-    if (M.mode == 0 && z > 0.999f && ek < 0.001f) { draw_face(curFace, f, a, true, 0); return; }
+    // PLAN-021: the base skips the hands only when home will draw them as the moving part this frame (settled).
+    // During a transition or a page drag settled is false, so the face draws whole here — otherwise the hands would
+    // be in neither pass (base deferred them, home_draw_moving suppressed), leaving the baked plate with no content.
+    if (M.mode == 0 && z > 0.999f && ek < 0.001f) { s_classic_mv = settled && classic_mv_now(); draw_face(curFace, f, a, true, 0); return; }
     // the picker (faces at 0.6, side by side) and the editor (the face at 0.86 with its slots outlined)
     int off[MAXOFFER], n = offered(off);
     float k = lerpf(1, 0.6f, 1 - z), gap = 466 * k + 22;
@@ -1609,12 +1607,41 @@ void fig__face_draw(const fig_xf_t *f, float a)
         if (fabsf(o) >= 466) continue;
         if (z > 0.999f && fi != curFace) continue;
         float kk = k * (1 - 0.14f * ek), ty = -18 * ek - 44 * (1 - z);
-        fig_xf_t g = fig_xf_in(f, (fig_xf_t){ kk, o, ty });
-        if (z < 0.999f) {
+        if (z < 0.999f) {   // picker carousel: ring for all, name-only for ported faces (F_MN0+); base faces keep thumbnails
             float rr = 233 * kk + 3 * f->k;
-            fig_gfx_arc(FIG_X(f, C + o), FIG_Y(f, C + ty), rr, 6 * f->k, 0, 2 * PI_F, fi == curFace ? th->surfaceContainerHigh : th->surfaceContainerLow, a);
+            fig_gfx_arc(FIG_X(f, C + o), FIG_Y(f, C + ty), rr, 6 * f->k, 0, 2 * PI_F,
+                        fi == curFace ? th->surfaceContainerHigh : th->surfaceContainerLow, a);
+            if (fi >= F_MN0) {
+                // PLAN-023: a bank-baked RGB565 thumbnail (XIP). On the settled picker (identity base transform,
+                // small carousel scale) blit it 1:1 through the RGB565 row fast path, concentric with the ring. During
+                // the zoom-in flight (non-identity f, or a large scale) blit it destination-driven through the face's
+                // transform instead of the name, so a ported face shows its picture from the first picker frame.
+                // fig_image_draw_rgb565 needs integer x/y and an identity transform to stay on the 1:1 path; only a
+                // face with no baked thumbnail keeps the name.
+                int side = 0;
+                const uint8_t *thumb = fig__dial_art_thumb_for(FACES[fi].code, &side);
+                if (thumb && side > 0) {
+                    if (f->k == 1.0f && f->tx == 0.0f && f->ty == 0.0f && kk <= 0.70f) {
+                        int cx = (int)lroundf(C + o - side * 0.5f);
+                        int cy = (int)lroundf(C + ty - side * 0.5f);
+                        fig_xf_t one = FIG_XF_ID;
+                        fig_image_draw_rgb565(&one, thumb, side, side, cx, cy, a, 900 + fi);
+                    } else {
+                        fig_xf_t gf = fig_xf_in(f, (fig_xf_t){ kk, o, ty });
+                        fig__dial_art_thumb_fit(&gf, FACES[fi].code, a, 900 + fi);
+                    }
+                    continue;
+                }
+                fig__set_theme(th);
+                // fig_text_mid: 名字在选盘环内水平+垂直（按 cap height 光学）居中；fig_text_c 的 y 是行框顶，文字会偏下
+                fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, entry_name(fi), f, C + o, C + ty,
+                             fi == curFace ? th->onSurface : th->onSurfaceVariant, a * (1 - z));
+                fig__set_theme(NULL);
+                continue;
+            }
         }
-        if (fi >= NFACES) {                                       // an app as the face: its face screen, small
+        fig_xf_t g = fig_xf_in(f, (fig_xf_t){ kk, o, ty });
+        if (fi >= NFACES) {
             const fig_app_t *ap = fig_app_at(fi - NFACES);
             if (ap && ap->face_screen && ap->face_screen->draw) {
                 fig__set_theme(fig_theme_for_seed(fig_app_seed(ap)));
@@ -1629,14 +1656,6 @@ void fig__face_draw(const fig_xf_t *f, float a)
         draw_face(fi, &g, a, fi == curFace, fi == curFace ? ek : 0);
     }
     s_mn_thumb = false;
-    if (M.mode == 1 || z < 0.999f) {                             // the face's name over the picker
-        int i = (int)roundf(clamp01(M.pos.value / fmaxf(1, n - 1)) * (n - 1));
-        if (i >= 0 && i < n) {
-            fig__set_theme(th);
-            fig_text_c(&FIG_TYPE_CN_TITLE_SMALL, entry_name(off[i]), f, C, 10, th->onSurface, a * (1 - z));
-            fig__set_theme(NULL);
-        }
-    }
     if (ek > 0.004f) {
         fig__set_theme(th);
         fig_text_c(&FIG_TYPE_CN_BODY_MEDIUM, "点按一个位置", f, C, 412, th->onSurfaceVariant, a * ek);
@@ -1753,6 +1772,10 @@ void fig__face_leave(void)
         faceLent = false;
         if (faceApp) nav_set_root(faceApp->face_screen);
     }
+    fig__dial_art_thumbs_release();   // the picker's baked art thumbnails are only needed while it's open
+    if (!face_is_art(curFace)) fig__dial_art_release();   // PLAN-021: a thumb bake may have left an art dial loaded; free it if we settled back on a vector face
+    if (curFace != F_MN0 && curFace != F_MN14) fig__classic_release();          // PLAN-022: a picker preview of classic may have baked its base; free it if we didn't settle on classic
+if (curFace != F_MN10) fig__robot_release();        // PLAN-022: a picker preview of the robot may have allocated its AA buffers; free them if we didn't settle on the robot
 }
 
 /// The picker from anywhere (Settings › Face, the power menu's Change face): home, then the picker. When an app is the
@@ -1786,7 +1809,9 @@ static void face_chosen(void)
 static void set_face(int fi)
 {
     if (fi < 0 || fi >= NFACES || FACES[fi].hidden || fi == curFace) return;
-    fig__dial_art_release();
+    if (!face_is_art(fi)) fig__dial_art_release();   // PLAN-021: keep an art dial's loaded blobs when selecting it (reuse the thumbnail's load); free them only when switching to a vector/app face
+    if (fi != F_MN0 && fi != F_MN14) fig__classic_release();          // PLAN-022: the classic face's baked base is only needed while classic shows; free it when switching away
+    if (fi != F_MN10) fig__robot_release();                           // PLAN-022: the robot face's supersampling/coverage buffers are only needed while it shows; free them when switching away
     curFace = fi;
     settings_set("face", FACES[fi].code);
     M.roll[0].cur[0] = M.roll[1].cur[0] = 0;          // the new face's time, without a roll

@@ -24,6 +24,13 @@ void gfx__cov_clip_px(int *y0, int *y1);
 void gfx__cov_clip_set_px(int y0, int y1);   // (what gfx_cov_clip_get gives back stays what was asked)
 
 void gfx_init(void);
+// PLAN-020 2c (boot stagger, not lazy): the panel's two internal-DMA send bands are only used once
+// the frame loop runs (after nav_init). During voiceInit — model flash-load + MultiNet create — their
+// transient DMA bounce otherwise stacks on the two resident bands and the BLE controller and bottoms
+// intDMA out. Park the bands for that window and take them straight back after; the bands stay
+// allocated for the whole running life, so nothing about voice becomes lazy.
+void gfx_boot_park_bands(void);
+void gfx_boot_resume_bands(void);
 /// The frame itself: 8-bit RGB, row after row (for drawing that writes it directly; call gfx_touch for what's drawn).
 uint8_t *gfx_rgb(void);
 /// Start a frame: everything drawn last frame is cleared to black.
@@ -102,6 +109,14 @@ void gfx_frame_clip_end_clean(void);
 bool gfx_snap_begin(void);
 void gfx_snap_end(void);
 void gfx_snap_blit(float k, float tx, float ty, float a, float dcx, float dcy, float dr);
+/// Baking a picture into a buffer the caller keeps (a face's static dial base, PLAN-021): the same frame redirect
+/// gfx_snap uses, but into the caller's own FIG_W × FIG_H × 3 RGB888 buffer instead of the shared snapshot. Draw with
+/// the normal fig_gfx_* / text calls between gfx_bake_begin (false: a probe, a null buffer, or a snap/bake running)
+/// and gfx_bake_end; they land in buf. Isolated from the frame being built: its clip, dirty box, raw list and hash
+/// are saved and restored, so a bake changes only buf and the caller can then blit it each frame. Nothing is cleared:
+/// the bake's own drawing fills the buffer.
+bool gfx_bake_begin(uint8_t *buf);
+void gfx_bake_end(void);
 /// The frame clip now, in reference pixels; false when there is none.
 bool gfx_frame_clip_get(int *x0, int *y0, int *x1, int *y1);
 /// This frame redrew only its frame clip: gfx_end sends just that and the panel keeps the rest (call it after drawing,

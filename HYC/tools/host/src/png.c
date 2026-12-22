@@ -45,6 +45,28 @@ bool png_write_rgb(const char *path, const uint8_t *rgb, int w, int h)
     return true;
 }
 
+// As png_write_rgb but 8-bit RGBA (colour type 6), so a round cut-out carries a transparent, feathered edge.
+bool png_write_rgba(const char *path, const uint8_t *rgba, int w, int h)
+{
+    size_t raw_n = (size_t)(w * 4 + 1) * h;
+    uint8_t *raw = malloc(raw_n);
+    for (int y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; memcpy(raw + y * (w * 4 + 1) + 1, rgba + (size_t)y * w * 4, w * 4); }
+    uLongf zn = compressBound(raw_n);
+    uint8_t *z = malloc(zn);
+    compress2(z, &zn, raw, raw_n, 6);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); free(raw); free(z); return false; }
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+    uint8_t ihdr[13];
+    be32(ihdr, w); be32(ihdr + 4, h); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = ihdr[11] = ihdr[12] = 0;   // 6: RGBA
+    chunk(f, "IHDR", ihdr, 13);
+    chunk(f, "IDAT", z, (uint32_t)zn);
+    chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw); free(z);
+    return true;
+}
+
 static int paeth(int a, int b, int c) { int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c); return pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
 
 uint8_t *png_read_rgb(const char *path, int *w, int *h)
@@ -91,26 +113,51 @@ uint8_t *png_read_rgb(const char *path, int *w, int *h)
     return out;
 }
 
+// The round glass's feathered alpha, built once: 255 well inside the disc, 0 outside, a soft edge between (the disc
+// of radius FIG_W / 2: 233 at 466). Both views below use it — one premultiplies the panel by it (black outside), the
+// other carries it as an alpha channel (transparent outside).
+static uint8_t glass_alpha[FIG_W * FIG_H];
+static bool glass_alpha_ready;
+static const uint8_t *glass_alpha_get(void)
+{
+    if (!glass_alpha_ready) {
+        for (int y = 0; y < FIG_H; y++)
+            for (int x = 0; x < FIG_W; x++) {
+                float c = (FIG_W / 2.0f + 0.5f) - hypotf(x + 0.5f - FIG_W / 2.0f, y + 0.5f - FIG_H / 2.0f);   // (233.5, 233 at 466)
+                glass_alpha[y * FIG_W + x] = c <= 0 ? 0 : c >= 1 ? 255 : (uint8_t)(c * 255 + 0.5f);
+            }
+        glass_alpha_ready = true;
+    }
+    return glass_alpha;
+}
+
 // The panel as a person sees it: its pixels through the round glass, antialiased (the disc of radius FIG_W / 2: 233 at 466). The panel's
 // memory is square and the OS sends each 8-row band only as wide as the band's widest chord (gfx.c), so past the glass
 // it holds 8-row steps of whatever was drawn there; nobody sees those, and neither should a screenshot.
 void host_panel_rgb(uint8_t *out)
 {
-    static uint8_t mask[FIG_W * FIG_H];
-    static bool ready;
-    if (!ready) {
-        for (int y = 0; y < FIG_H; y++)
-            for (int x = 0; x < FIG_W; x++) {
-                float c = (FIG_W / 2.0f + 0.5f) - hypotf(x + 0.5f - FIG_W / 2.0f, y + 0.5f - FIG_H / 2.0f);   // (233.5, 233 at 466)
-                mask[y * FIG_W + x] = c <= 0 ? 0 : c >= 1 ? 255 : (uint8_t)(c * 255 + 0.5f);
-            }
-        ready = true;
-    }
+    const uint8_t *mask = glass_alpha_get();
     for (int i = 0; i < FIG_W * FIG_H; i++) {
         uint16_t v = host_panel[i];
         int r = v >> 11, g = (v >> 5) & 63, b = v & 31, m = mask[i];
         out[i * 3] = (uint8_t)((r << 3 | r >> 2) * m / 255);
         out[i * 3 + 1] = (uint8_t)((g << 2 | g >> 4) * m / 255);
         out[i * 3 + 2] = (uint8_t)((b << 3 | b >> 2) * m / 255);
+    }
+}
+
+// The panel cut to the round glass as RGBA: the colour as drawn (dimmed by num/den, 100/100 for none, so a shot of a
+// dimmed screen matches the square one) with the glass's feathered alpha, transparent past the disc. A .round.png
+// written from this sits on any background as the round screen the user actually sees, not a square with black corners.
+void host_panel_rgba(uint8_t *out, int num, int den)
+{
+    const uint8_t *mask = glass_alpha_get();
+    for (int i = 0; i < FIG_W * FIG_H; i++) {
+        uint16_t v = host_panel[i];
+        int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+        out[i * 4] = (uint8_t)((r << 3 | r >> 2) * num / den);
+        out[i * 4 + 1] = (uint8_t)((g << 2 | g >> 4) * num / den);
+        out[i * 4 + 2] = (uint8_t)((b << 3 | b >> 2) * num / den);
+        out[i * 4 + 3] = mask[i];
     }
 }

@@ -1,29 +1,18 @@
 # Name,   Type, SubType,  Offset,    Size
-# figOS layout 2 for 32 MiB flash (design/os/foundation.md; one cable reflash moves a board onto it: figos-board migrate).
-# nvs and figstore keep their offsets and sizes from layout 1, so the board's settings are where they were.
-# PLAN-012: the device is fully offline — WiFi/Link identity, grants and outbox are no longer kept. phy_init was removed.
+# figOS single-OTA layout for 32 MiB flash.
+# PLAN-022: removed ota_1 (A/B not needed); OTA 16 MiB, storage 10 MiB, model/figstore keep original offsets.
 nvs,      data, nvs,      0x9000,    0x6000
 otadata,  data, ota,      0xf000,    0x2000
-# NVS encryption's keys on a shipped device (unused and unencrypted on development boards)
 nvs_keys, data, nvs_keys, 0x12000,   0x1000
-# the system record: boot faults, the blamed app, quarantine, an interrupted reset (sys/recovery.c), two sectors
 sysrec,   data, 0x41,     0x13000,   0x2000
-# the update-state record (which firmware slot pairs with which asset bank), two sectors; written by the over-the-air
-# updater, which figOS doesn't have yet
 updmeta,  data, 0x42,     0x15000,   0x2000
-# firmware A/B, 10 MiB each. PLAN-018: the MotoNav dial bank (3.34 MiB) is embedded in the app image, so a slot
-# holds the ~8.67 MiB firmware with about 1.3 MiB left. The two old 4 MiB asset banks are gone.
-ota_0,    app,  ota_0,    0x20000,   0xA00000
-ota_1,    app,  ota_1,    0xA20000,  0xA00000
-# PLAN-018: assets_0/assets_1 removed (the dial bank is now in the firmware via EMBED_FILES). nvs, figstore,
-# storage, sysrec and coredump keep their offsets, so existing settings and app data survive the table update.
-# ESP-IDF's core dump on a panic or a watchdog (figos-board coredump)
-coredump, data, coredump, 0x1420000, 0x40000
-# apps' data: the transactional store (core/store.c, fig_store_*). PLAN-019: compressed from 9.9 MiB to 6.1 MiB
-# to make room for the offline speech models; actual store usage is tiny, so nothing is lost.
-storage,  data, 0x44,     0x1460000, 0x620000
-# PLAN-019: offline speech models (WakeNet9 "ni hao xiao xin" + MultiNet7 Chinese), packed by esp-sr's CMake into
-# srmodels.bin and written here by `idf.py flash`. 3.5 MiB; the 32-bit flash address mode makes its offset safe.
-model,    data, spiffs,   0x1a80000, 0x380000
-# Reserved data partition (0x40), kept at its layout-1 offset so the table stays compatible with existing boards
-figstore, data, 0x40,     0x1e00000, 0x200000
+# firmware, 16 MiB (single slot, no A/B)
+ota_0,    app,  ota_0,    0x20000,   0x1000000
+# core dump
+coredump, data, coredump, 0x1020000, 0x40000
+# apps' data (transactional store), 10 MiB
+storage,  data, 0x44,     0x1060000, 0xA20000
+# offline speech models (WakeNet9 + MultiNet7), 3.5 MiB
+model,    data, spiffs,   0x1A80000, 0x380000
+# reserved, 2 MiB
+figstore, data, 0x40,     0x1E00000, 0x200000

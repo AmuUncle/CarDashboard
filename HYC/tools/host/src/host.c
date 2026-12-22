@@ -61,6 +61,10 @@ static struct {
     bool leds;                     // on a board with "leds" (on unless --no-leds or `leds off`): shots also as NAME.leds.png, the
                                    // panel with the LEDs glowing round it at their places (leds_view.c), and the contact sheet's
                                    // and films' cells that way; the shot NAME.png (the goldens) stays the panel alone
+    bool round;                    // --round (on by default in `sim`): shots also as NAME.round.png, the panel cut to the round
+                                   // glass as RGBA (transparent, feathered edge outside the disc), for the round screen on any
+                                   // background; the square NAME.png (the goldens and colour checks) is unchanged
+    bool no_round;                 // --no-round: keep the square shot alone even in `sim`
 } opt = { .record_every = 1, .contact_div = 2, .leds = true };
 static jmp_buf *bad_jmp;           // the simulator's commands: a bad line is an error reply, not an exit
 static char bad_msg[160];
@@ -123,6 +127,14 @@ static void save_panel(const char *name)
         outpath(p, sizeof p, name, ".leds.png");
         png_write_rgb(p, im, FIG_W + (h - FIG_H), h);
         free(im);
+    }
+    if (opt.round) {                              // the round cut-out: the disc as RGBA, transparent past the feathered glass edge
+        static uint8_t rgba[NPX * 4];
+        int dn = 100, dd = 100;                   // the same screen-off dim the square shot carries
+        if (full > 0 && host_brightness < full) { dn = host_brightness; dd = full; }
+        host_panel_rgba(rgba, dn, dd);
+        outpath(p, sizeof p, name, ".round.png");
+        png_write_rgba(p, rgba, FIG_W, FIG_H);
     }
     host_shot_keep(name, rgb);
 }
@@ -1504,7 +1516,7 @@ int host_command(const char *line, char *reply, size_t n)
         snprintf(reply, n, "ok %d broken", budgets(NULL, true));
     } else {
         run_line(b);
-        if (!strcmp(cmd, "shot")) { char p[512]; outpath(p, sizeof p, a, ".png"); snprintf(reply, n, "ok %s", p); }
+        if (!strcmp(cmd, "shot")) { char p[512]; outpath(p, sizeof p, a, ".png"); snprintf(reply, n, "ok %s", p); }   // the square NAME.png stays canonical (compare, MCP read it); NAME.round.png is written beside it when opt.round
         if (!strcmp(cmd, "film")) { char p[512]; outpath(p, sizeof p, a, ".film.png"); snprintf(reply, n, "ok %s", p); }
     }
     bad_jmp = NULL;
@@ -1559,7 +1571,8 @@ int main(int argc, char **argv)
                         "       figos-host sheet --out FILE.png [--seed N]\n"
                         "       figos-host compare A.png GOLDEN.png DIFF.png [--tol T] [--max FRACTION]\n"
                         "       figos-host sim [SCENARIO] [--out DIR] [--profile P.json] [--settings FILE] [--sim-opt headless|socket=PATH|zoom=Z]\n"
-                        "  run also takes --record DIR [--record-every N], --report FILE.json, --budget, --contact FILE.png, --profile P.json, --no-leds\n");
+                        "  run also takes --record DIR [--record-every N], --report FILE.json, --budget, --contact FILE.png, --profile P.json, --no-leds\n"
+                        "  shots also take --round/--no-round (NAME.round.png: the disc as RGBA, transparent corners; on by default in sim)\n");
         return 2;
     }
     uint64_t seed = 1;
@@ -1586,6 +1599,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--os-record") && i + 1 < argc) opt.os_record = argv[++i];
         else if (!strcmp(argv[i], "--pace")) opt.pace = true;
         else if (!strcmp(argv[i], "--glass")) opt.glass = true;
+        else if (!strcmp(argv[i], "--round")) opt.round = true;      // shots also as NAME.round.png (the disc, transparent corners)
+        else if (!strcmp(argv[i], "--no-round")) opt.no_round = true;   // (in sim, which is round by default: keep only the square)
         else if (!strcmp(argv[i], "--leds")) opt.leds = true;          // (the default: kept for old command lines)
         else if (!strcmp(argv[i], "--no-leds")) opt.leds = false;
         else if (!strcmp(argv[i], "--contact-scale") && i + 1 < argc) opt.contact_div = atoi(argv[++i]) == 1 ? 1 : 2;
@@ -1610,6 +1625,7 @@ int main(int argc, char **argv)
         mkdir(d, 0755);
     }
     bool sim = !strcmp(argv[1], "sim");
+    if (sim && !opt.no_round) opt.round = true;   // the window and its dev shots come out round too (P writes a .round.png)
     if (!sim) { setenv("TZ", "UTC0", 1); tzset(); }     // the simulator keeps the Mac's time zone and clock
     if (sim) { host_realtime = 1; host_verbose = 1; }
     host_rtos_init();

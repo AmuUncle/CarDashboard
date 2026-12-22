@@ -164,7 +164,7 @@ void fig_bt_rx_push(const uint8_t *data, uint16_t len)
 
 void fig_bt_rx_pump(void)
 {
-    for (int i = 0; i < FIG_BT_RXQ_SLOTS; i++) {   // drain the whole queue: a 434 KB upload must not overflow it
+    for (int i = 0; i < FIG_BT_RXQ_SLOTS; i++) {   // drain the whole queue each frame, so it never builds up (PLAN-020 1a: 16 slots)
         fig_bt_rx_msg_t m;
         bool got = false;
         portENTER_CRITICAL(&s_rx_mux);

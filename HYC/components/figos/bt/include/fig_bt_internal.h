@@ -6,7 +6,13 @@
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
 
-#define FIG_BT_RXQ_SLOTS 48
+// PLAN-020 1a: slots 48->16. s_rxq is a fixed .bss array of sizeof(fig_bt_rx_msg_t)=~528B each, in internal
+// DRAM (accessed under a portMUX critical section, so it cannot live in PSRAM). 48 was 24.7 KiB static; 16 is
+// 8.3 KiB (saves ~16.5 KiB). fig_bt_rx_pump drains the whole queue once per frame, so what matters is the
+// burst a frame interval can hold, not the total. HYC's inbound BLE is only #z cruise snapshots and #TIME
+// (few, small); at ~150 KB/s BLE throughput that's ~5 msg/frame, so 16 leaves ~3x headroom. On overflow the
+// queue drops the OLDEST and keeps the newest, so the latest state always wins.
+#define FIG_BT_RXQ_SLOTS 16
 #define FIG_BT_RXQ_MAX 512
 
 typedef struct {

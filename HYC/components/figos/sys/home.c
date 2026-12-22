@@ -273,15 +273,16 @@ static void tile_draw(int k, const fig_xf_t *f, float a)
     app->tile->draw(f, a);
     FIG_SEM(host_sem_box_pop());
     // the title slot: the app's icon (40 px) and the title, centred under TimeText
+    // (CN 角色: app 名是中文，拉丁角色缺字库会出豆腐块，同 nav.c/dialog.c 的约定)
     const char *title = app->tile->title ? app->tile->title : app->name;
-    const fig_text_layer_t *tl = fig_text_layer(&FIG_TYPE_TITLE_SMALL, title, 0, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *tl = fig_text_layer(&FIG_TYPE_CN_TITLE_SMALL, title, 0, 1, FIG_TEXT_LEFT);
     float tw = tl ? tl->box_w : 0, x0 = C - (40 + 10 + tw) / 2;
     app_icon(app, f, a, x0 + 20, 78, 40);
     fig__set_theme(fig_theme_for_seed(fig_app_seed(app)));
     if (tl) fig_layer(tl, f, x0 + 50, 78 - tl->box_h / 2, th->onSurface, a);
     int icon;
     const char *label = tile_button(app, &icon);
-    if (label) fig_edge_button(f, a, EDGE_S, icon, label, false, P.pressed == 1);
+    if (label) fig_edge_button_styled(f, a, EDGE_S, icon, label, false, P.pressed == 1, &FIG_TYPE_CN_LABEL_MEDIUM);
     fig__set_theme(NULL);
 }
 
@@ -337,12 +338,34 @@ static void home_step(float dt)
     }
 }
 
+static bool face_settled(void);      // (defined below with the moving-part gates) draw_page asks it to tell the face whether its hands will be drawn separately
+
 static void draw_page(int i, const fig_xf_t *f, float a, float arcA)
 {
     (void)arcA;
     if (i == FIG_PAGE_NOTES) notes_draw(f, a);
-    else if (i == FIG_PAGE_FACE) fig__face_draw(f, a);
+    else if (i == FIG_PAGE_FACE) fig__face_draw(f, a, face_settled());
     else tile_draw(i - 2, f, a);
+}
+
+// PLAN-021: the classic face's hands are the face screen's moving part, so a retained frame redraws and sends only
+// their box. home is one screen that pages the face against its neighbours with its own springs (not a nav transition),
+// so fig__nav_moving_boxes's T.k gate is not enough: only offer the moving part when the face page is centered and
+// settled (not dragged, pager/wake-zoom/bounce at rest, no nav push). Otherwise every face draws whole as before.
+static bool face_settled(void)
+{
+    return fig__home_page() == FIG_PAGE_FACE && !P.dragging && !fig_spring_moving(&P.pos)
+        && !fig_spring_moving(&P.zoom) && !fig_spring_moving(&P.bounce) && !fig_nav_moving();
+}
+
+static void home_draw_moving(const fig_xf_t *f, float a)
+{
+    if (face_settled()) fig__face_draw_moving(f, a);
+}
+
+static int home_moving_boxes(int b[][4], int max)
+{
+    return face_settled() ? fig__face_moving_boxes(b, max) : 0;
 }
 
 static void home_draw(const fig_xf_t *f, float a)
@@ -491,5 +514,6 @@ static bool home_top_press(void)
 
 const fig_screen_t FIG_SCREEN_FACE = { .name = "face", .time = true, .time_alpha = home_time_alpha, .enter = home_enter,
                                        .step = home_step, .draw = home_draw, .press = home_press, .tap = home_tap,
+                                       .draw_moving = home_draw_moving, .moving_boxes = home_moving_boxes,   // PLAN-021: the classic face's hands
                                        .drag = home_drag, .swipe = FIG_SWIPE_CONTENT, .top_press = home_top_press, .rotary = home_rotary,
                                        .edge_action = fig__face_edge, .edge_tap = fig__face_edge_tap };

@@ -82,7 +82,7 @@ typedef void (*vp_sr_cb_t)(const vp_sr_evt_t *ev, void *ctx);
 static const esp_afe_sr_iface_t *s_afe;
 static esp_afe_sr_data_t       *s_afe_data;
 static const esp_mn_iface_t    *s_mn;
-static model_iface_data_t      *s_mn_data;
+static model_iface_data_t      *s_mn_data;      // MultiNet engine: created at boot, resident (PLAN-020 2a reverted 2026-12-22)
 static srmodel_list_t          *s_models;
 static TaskHandle_t s_feed_task, s_fetch_task;
 static QueueHandle_t s_cmd_q;
@@ -90,7 +90,7 @@ static QueueHandle_t s_cmd_q;
 static int s_feed_chunk, s_fetch_chunk, s_channels, s_mn_chunk;
 static int16_t *s_feed_buf, *s_mn_buf;
 static int s_mn_cap, s_mn_len;
-static volatile int s_listening;
+static volatile int s_listening;               // command window open (not engine-loaded state)
 static int64_t s_window_start_us;
 static int s_cmd_window_ms;
 
@@ -112,19 +112,19 @@ static void end_window(void)
 {
     s_afe->enable_wakenet(s_afe_data);
     s_listening = 0;
-    s_mn_len = 0;
 }
 static void on_wake(const afe_fetch_result_t *res)
 {
     (void)res;
     s_wake_cnt++;
     s_afe->disable_wakenet(s_afe_data);
-    s_mn->clean(s_mn_data);
-    s_mn_len = 0;
-    s_listening = 1;
-    s_window_start_us = esp_timer_get_time();
     vp_sr_evt_t ev = { VP_SR_WAKE, VP_ID_WAKE, 0, 1.0f, 0 };
     emit(&ev);
+    // MultiNet is resident from boot; just open the command window. The 2a lazy-create experiment
+    // (create here, destroy on window end) was reverted 2026-12-22: build_fsts() needed ~2.9 MB
+    // mid-run when PSRAM was already loaded and crashed in fst_copy_fst (StoreProhibited).
+    s_listening = 1;
+    s_window_start_us = esp_timer_get_time();
 }
 static void on_timeout(void)
 {
@@ -150,12 +150,10 @@ static void process_multinet(const int16_t *data, int samples)
         esp_mn_state_t st = s_mn->detect(s_mn_data, s_mn_buf);
         if (st == ESP_MN_STATE_DETECTED) {
             on_command(s_mn->get_results(s_mn_data));
-            s_mn->clean(s_mn_data);
             end_window();
             return;
         }
         if (st == ESP_MN_STATE_TIMEOUT) {
-            s_mn->clean(s_mn_data);
             on_timeout();
             return;
         }
@@ -179,7 +177,7 @@ static void feed_task(void *arg)
 static void fetch_task(void *arg)
 {
     (void)arg;
-    ESP_LOGI(TAG, "fetch up: %d/frame, mn chunk=%d @ core%d", s_fetch_chunk, s_mn_chunk, SR_CORE);
+    ESP_LOGI(TAG, "fetch up: %d/frame @ core%d", s_fetch_chunk, SR_CORE);
     for (;;) {
         afe_fetch_result_t *res = s_afe->fetch(s_afe_data);
         if (res == NULL || res->ret_value < 0) continue;
@@ -190,7 +188,6 @@ static void fetch_task(void *arg)
         }
         if (s_listening) process_multinet(res->data, res->data_size / (int)sizeof(int16_t));
         if (s_listening && (esp_timer_get_time() - s_window_start_us) > (int64_t)s_cmd_window_ms * 1000) {
-            s_mn->clean(s_mn_data);
             on_timeout();
         }
     }
@@ -232,17 +229,11 @@ static esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
     }
     for (int i = 0; i < s_models->num; i++) ESP_LOGI(TAG, "model[%d]: %s", i, s_models->model_name[i]);
 
-    // MultiNet first (freshest internal RAM), then AFE (mostly PSRAM).
     char *mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, ESP_MN_CHINESE);
     if (!mn_name) mn_name = esp_srmodel_filter(s_models, ESP_MN_PREFIX, NULL);
     if (!mn_name) { ESP_LOGE(TAG, "no MultiNet model (check CONFIG_SR_MN_CN_*)"); return ESP_FAIL; }
     s_mn = esp_mn_handle_from_name(mn_name);
     if (!s_mn) { ESP_LOGE(TAG, "esp_mn_handle_from_name failed"); return ESP_FAIL; }
-    s_mn_data = s_mn->create(mn_name, s_cmd_window_ms);
-    if (!s_mn_data) { ESP_LOGE(TAG, "MultiNet create failed"); return ESP_FAIL; }
-    s_mn->set_det_threshold(s_mn_data, (float)CONFIG_VP_MN_THRESHOLD / 100.0f);
-    s_mn_chunk = s_mn->get_samp_chunksize(s_mn_data);
-    if (register_commands() != ESP_OK) return ESP_FAIL;
 
     const char *fmt = CONFIG_VP_AFE_INPUT_FORMAT;
     afe_mode_t mode = CONFIG_VP_AFE_HIGH_PERF ? AFE_MODE_HIGH_PERF : AFE_MODE_LOW_COST;
@@ -274,9 +265,34 @@ static esp_err_t sr_engine_init(vp_sr_cb_t cb, void *ctx)
     }
 
     s_feed_buf = heap_caps_malloc((size_t)s_feed_chunk * s_channels * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_feed_buf) { ESP_LOGE(TAG, "audio buffers failed"); return ESP_ERR_NO_MEM; }
+
+    // MultiNet is created here at boot, while PSRAM is still fresh — never on a wake word.
+    // s_mn_cap needs s_fetch_chunk, so this must stay after the AFE setup above.
+    int64_t t_mn = esp_timer_get_time();
+    s_mn_data = s_mn->create(mn_name, s_cmd_window_ms);
+    if (!s_mn_data) { ESP_LOGE(TAG, "MultiNet create failed (no PSRAM?)"); return ESP_FAIL; }
+    s_mn->set_det_threshold(s_mn_data, (float)CONFIG_VP_MN_THRESHOLD / 100.0f);
+    s_mn_chunk = s_mn->get_samp_chunksize(s_mn_data);
     s_mn_cap = s_mn_chunk * 8 + s_fetch_chunk;
     s_mn_buf = heap_caps_malloc((size_t)s_mn_cap * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!s_feed_buf || !s_mn_buf) { ESP_LOGE(TAG, "audio buffers failed"); return ESP_ERR_NO_MEM; }
+    if (!s_mn_buf) { ESP_LOGE(TAG, "MultiNet buffer failed"); return ESP_ERR_NO_MEM; }
+    s_mn_len = 0;
+    if (register_commands() != ESP_OK) { ESP_LOGE(TAG, "MultiNet commands failed"); return ESP_FAIL; }
+
+    // PLAN-020 (crash fix 2026-12-22): esp-sr does not allocate the command fst in esp_mn_commands_update() — it
+    // defers "Build fst from commands." to the FIRST detect(). In the old flow that first detect was the first wake
+    // word, by which point opened apps and art dials had driven PSRAM so low the build's malloc returned NULL and
+    // esp-sr dereferenced it (StoreProhibited in the fst copy loop; the log showed PSRAM free 84 KB right before).
+    // Force the build here instead — at boot, while PSRAM is fresh — by pushing silence through detect(). Results are
+    // discarded (this calls s_mn->detect directly, never on_command/emit), and the resident engine re-allocates nothing
+    // on a later wake.
+    if (s_mn_buf && s_mn_chunk > 0) {
+        memset(s_mn_buf, 0, (size_t)s_mn_chunk * sizeof(int16_t));
+        for (int warm = 0; warm < 8; warm++) s_mn->detect(s_mn_data, s_mn_buf);
+        s_mn_len = 0;
+    }
+    ESP_LOGI(TAG, "MultiNet ready in %d ms (chunk=%d)", (int)((esp_timer_get_time() - t_mn) / 1000), s_mn_chunk);
 
     // stacks in PSRAM (T-122): don't eat the internal RAM BLE/panel need.
     xTaskCreatePinnedToCoreWithCaps(feed_task, "vp_feed", FEED_STACK, NULL, SR_PRIO, &s_feed_task, SR_CORE, MALLOC_CAP_SPIRAM);
@@ -311,7 +327,7 @@ static void apply_business(int id)
         case VP_ID_DIAL_NEXT: {
             char b[24] = "";
             if (settings_get("face", b, sizeof b)) {
-                static const char *order[] = { "mn0", "mn1", "mn2", "mn4", "mn5", "mn6", "mn7", "mn9", "mn10", "mn11", "mn12", "mn13", "md", "bd", "co", "cd" };
+                static const char *order[] = { "mn0", "mn14", "mn4", "mn5", "mn7", "mn10", "mn11", "mn12", "mn13", "md", "bd", "co", "cd" };  // PLAN-021: mn9 removed; PLAN-022: mn14 (简约立体白) added
                 int n = (int)(sizeof order / sizeof order[0]);
                 int k = 0;
                 for (int i = 0; i < n; i++) if (!strcmp(b, order[i])) { k = i; break; }
@@ -374,11 +390,11 @@ void voiceDraw(void)
 void voiceConsole(const char *a, const char *b)
 {
     (void)a; (void)b;
-    printf("@OK voice {\"init\":%d,\"ready\":%d,\"feed\":%u,\"fetch\":%u,\"wake\":%u,\"cmd\":%u,\"timeout\":%u,\"enq\":%u,\"deq\":%u,\"draw\":%u,\"act\":%u,\"listening\":%d}\n",
+    printf("@OK voice {\"init\":%d,\"ready\":%d,\"feed\":%u,\"fetch\":%u,\"wake\":%u,\"cmd\":%u,\"timeout\":%u,\"enq\":%u,\"deq\":%u,\"draw\":%u,\"act\":%u,\"listening\":%d,\"mn_loaded\":%d}\n",
            s_init_done, voiceReady() ? 1 : 0, (unsigned)s_feed_frames, (unsigned)s_fetch_frames,
            (unsigned)s_wake_cnt, (unsigned)s_cmd_cnt, (unsigned)s_timeout_cnt,
            (unsigned)s_cb_enq, (unsigned)s_ui_deq, (unsigned)s_draw_calls, (unsigned)s_act_cnt,
-           s_listening ? 1 : 0);
+           s_listening ? 1 : 0, s_mn_data ? 1 : 0);
 }
 
 #endif // !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)

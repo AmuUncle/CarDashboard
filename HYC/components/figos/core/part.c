@@ -80,8 +80,11 @@ static const struct { const char *label; uint32_t size; } SIZES[] = {   // parti
     // PLAN-019: speech models live in `model`; HOST only needs the size so esp_srmodel_init() finds a partition.
     { "model", 0x380000 },
     // PLAN-018: no assets partitions on the device. HOST keeps a simulated assets_1 so the golden tests can still
-    // load dial_bank.bin from FIGOS_FLASH_DIR (the real board reads the bank embedded in the ELF).
-    { "assets_1", 0x400000 }, { "nvs_keys", 0x1000 }, { "nvs", 0x6000 }, { "figstore", 0x200000 },
+    // load dial_bank.bin from FIGOS_FLASH_DIR (the real board reads the bank embedded in the ELF). The bank outgrew
+    // 4 MiB with the classic/simple3d plates, then 5 MiB with PLAN-023's nine 280x280 RGB565 picker thumbnails
+    // (gen_dial_assets: ~6.2 MB, 26 entries), so the sim now reserves 9 MiB. A too-small size silently drops the
+    // bank's tail entries (they read past the partition and fail), which is why the thumbnails must fit here too.
+    { "assets_1", 0x900000 }, { "nvs_keys", 0x1000 }, { "nvs", 0x6000 }, { "figstore", 0x200000 },
 };
 typedef struct { char label[16]; uint8_t *img; uint32_t size; FILE *file; } hpart_t;
 static hpart_t *parts_;                   // (heap: the harness's, kept off the static RAM count)
@@ -108,8 +111,13 @@ static int slot(const char *label, bool make)
             char path[512];
             snprintf(path, sizeof path, "%s/%s.bin", dir, label);
             parts[i].file = fopen(path, "r+b");
-            if (parts[i].file) { if (fread(parts[i].img, 1, size, parts[i].file) != size) memset(parts[i].img, 0xff, size); }
-            else if ((parts[i].file = fopen(path, "w+b"))) { fwrite(parts[i].img, 1, size, parts[i].file); fflush(parts[i].file); }
+            if (!parts[i].file) {
+                if ((parts[i].file = fopen(path, "w+b"))) { fwrite(parts[i].img, 1, size, parts[i].file); fflush(parts[i].file); }
+            } else {
+                // a short file is erased flash past its end, not a broken image: fill the tail with 0xff and keep the read
+                size_t got = fread(parts[i].img, 1, size, parts[i].file);
+                if (got < size) memset(parts[i].img + got, 0xff, size - got);
+            }
         }
         return i;
     }

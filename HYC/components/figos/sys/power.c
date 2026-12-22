@@ -1,9 +1,8 @@
 // The power menu (nav-model §1: the bottom button's hold): an AlertDialog with three buttons in its content block,
-// Change face, Restart and Turn off (the Material icons), and Cancel as the EdgeButton at the bottom. Change face is the
-// way out that always works: the bottom button is the OS's, so the picker is reached even when an app is the face and
-// takes every touch (fig__face_change). A choice shows a ConfirmationDialog ("Restarting",
-// "Turning off") for a moment, then esp_restart() or the AXP2101's power-off (board_power_off). Turned off, the board
-// comes back with a press of the top (PWR) key.
+// Lock, Restart and Turn off (the Material icons), and Cancel as the EdgeButton at the bottom. Lock is the 童锁: it
+// freezes the lit screen (touch and buttons ignored, a lock badge at 12 o'clock); a bottom hold clears it. A choice
+// shows a ConfirmationDialog ("Restarting", "Turning off") for a moment, then esp_restart() or the AXP2101's power-off
+// (board_power_off). Turned off, the board comes back with a press of the top (PWR) key.
 #include <math.h>
 
 #include "fig_os.h"
@@ -37,11 +36,11 @@ static void draw_content(const fig_xf_t *f, float a, float top, float scroll, vo
 {
     float px, py;
     int down = fig_alert_pressed(&px, &py) ? btn_at(px, py, top) : -1;
-    static const char *labels[NB] = { "更换表盘", "重启", "关机" };
+    static const char *labels[NB] = { "锁定", "重启", "关机" };
     static const char *safeLabels[NB] = { "退出安全模式", "重启", "关机" };
     extern bool fig_safe_mode(void);
     const char *const *L = fig_safe_mode() ? safeLabels : labels;
-    static const int icons[NB] = { FIG_ICON_WATCH, FIG_ICON_RESTART, FIG_ICON_POWER };
+    static const int icons[NB] = { FIG_ICON_LOCK, FIG_ICON_RESTART, FIG_ICON_POWER };
     (void)top;                                   // (laid out from content_top: three don't fit the centred block)
     top = content_top();
     bool noOff = !fig_has(FIG_HW_POWER_OFF);     // (the CrowPanel runs while it has 5 V: Lock instead of Turn off)
@@ -63,7 +62,7 @@ static void content_tap(float x, float y, void *ctx)
     extern bool fig_safe_mode(void);
     extern void fig_restart_safe(bool on);
     if (i == 0 && fig_safe_mode()) { open_ = false; fig_restart_safe(false); return; }   // safe mode: out of it, the streak cleared
-    if (i == 0) { open_ = false; fig__face_change(); return; }   // closes the menu, then home and the picker
+    if (i == 0) { open_ = false; fig_alert_close(); extern void fig__screen_lock(bool); fig__screen_lock(true); return; }   // 童锁: freeze the lit screen; a BOOT hold clears it
     if (i == 2 && !fig_has(FIG_HW_POWER_OFF)) { extern void fig__lock_now(void); open_ = false; fig_alert_close(); fig__lock_now(); return; }
     pending = i == 2 ? PW_OFF : PW_RESTART;
     at = fig_now() + 1.2;

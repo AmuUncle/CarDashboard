@@ -19,5 +19,21 @@ bool fig__dial_art_available(void);
 bool fig__dial_art_load(int art);
 /// Release all cached entries.
 void fig__dial_art_release(void);
-/// Draw one art dial. Non-identity transforms (the picker) draw a cheap placeholder instead.
+/// Draw one art dial. Under a non-identity transform (a home page swipe) it can't be cheaply redrawn, so it blits the
+/// dial's pre-baked RGB565 bank thumbnail scaled to the face's box; with no thumbnail available it draws a placeholder.
 void fig__dial_art_draw(int art, const fig_xf_t *f, float a);
+/// Free the picker's baked art thumbnails (re-baked lazily on the next picker visit). Called when the picker closes.
+void fig__dial_art_thumbs_release(void);
+/// PLAN-022: the classic face's baked 466x466 RGB888 background from the bank (XIP on 32 MiB board, RAM on HOST/CrowPanel).
+/// Returns NULL if the bank is unavailable. Ownership stays here; callers must NOT free.
+const uint8_t *fig__dial_art_classic_base(void);
+/// PLAN-022: the simple3d white variant background plate (same contract as classic_base).
+const uint8_t *fig__dial_art_simple3d_base(void);
+/// PLAN-023: a picker thumbnail for a ported face, baked into the bank as a side x side RGB565 disc (XIP on the
+/// 32 MiB board, RAM on HOST/CrowPanel). face_code is the face_t code ("mn0" ...). Returns NULL when there is no
+/// baked thumbnail (-> the picker shows the face name). Ownership stays here; callers must NOT free.
+const uint8_t *fig__dial_art_thumb_for(const char *face_code, int *side);
+/// Blits a ported face's bank thumbnail destination-driven through f (fills the face box, no holes). Use it under a
+/// scaled/non-identity transform (the picker zoom-in flight) where the 1:1 fig_image_draw_rgb565 fast path can't apply,
+/// so the face shows its picture instead of its name. No-op when the face has no baked thumbnail.
+void fig__dial_art_thumb_fit(const fig_xf_t *f, const char *face_code, float a, int token);
