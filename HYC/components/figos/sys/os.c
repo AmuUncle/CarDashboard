@@ -369,8 +369,8 @@ static bool dimmed, capSaid;
 
 int fig_screen_off_after(void)
 {
-#if FIG_FEATURE_NEVER_SLEEP
-    return 0;                                           // never auto-off (manual lock still works)
+#if defined(HOST) && FIG_FEATURE_NEVER_SLEEP
+    return 0;                                           // 模拟器调试:常亮。板端不再编译期强制,改由 screen_timer 按供电方式运行时决定(USB 常亮,电池走下面的定时器)
 #else
     if (offAfter < 0) {
         char v[8] = "";
@@ -410,8 +410,13 @@ static void screen_timer(double tn, bool input)
     if (locked) return;
     if (input) { idleFrom = lastInput = tn; capSaid = false; }
     int after = fig_screen_off_after();
-    bool exempt = after <= 0 || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking();   // (speaking: a spoken reply playing)
+    // USB 供电常亮(VBUS 每 ~1s 轮询一次:board_battery 走 I2C,不逐帧读)。电池供电时 usbPowered=false,走下面的定时器。
+    static bool usbPowered; static double usbAt;
+    if (tn - usbAt >= 1.0) { bool u = false; board_battery(&u, NULL); usbPowered = u; usbAt = tn; }
     const fig_app_t *fg = fig_app_foreground();
+    // 巡航界面:导航要一直显示,不受供电方式和 10 分钟上限约束。
+    bool cruise = fg && fg->id && !strcmp(fg->id, "cruise");
+    bool exempt = after <= 0 || usbPowered || cruise || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking();   // (speaking: a spoken reply playing)
     bool keep = false;
     for (int i = 0; i < napps && fg; i++) if (apps[i] == fg && keepOn[i]) keep = true;
     if (keep && tn - lastInput >= KEEP_ON_CAP_S) {
