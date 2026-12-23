@@ -14,6 +14,7 @@
 #include "logring.h"
 
 #include <errno.h>
+#include <math.h>                                     // NAN: the maneuver angle sentinel
 #include <stdlib.h>
 #include <string.h>
 

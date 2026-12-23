@@ -113,6 +113,7 @@ static void main_draw(const fig_xf_t *f, float a)
 
 static void fmt_dist(int d, char *num, size_t nsz, const char **unit)
 {
+    if (d < 0) d = 0;   // a distance is never negative; clamping also bounds the %d width
     if (d >= 1000) { snprintf(num, nsz, "%.1f", d / 1000.0); *unit = "km"; }
     else { snprintf(num, nsz, "%d", d); *unit = "m"; }
 }
@@ -210,7 +211,7 @@ static void on_open(void)
 }
 
 const fig_app_t NAVIGATE_APP = {
-    .id = "navigate", .name = "导航", .icon = FIG_ICON_LOCATION,
+    .id = "navigate", .name = "导航", .icon = FIG_ICON_LOCATION, .icon_image = &NAVIGATE_ICON,
     .seed = 0x2F6BD9,
     .on_open = on_open,
 };

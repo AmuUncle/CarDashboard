@@ -6,3 +6,6 @@
 #include "figos.h"
 
 extern const fig_app_t NAVIGATE_APP;
+
+/// Launcher artwork, generated from res/icons/navigate.png by tools/gen-res-icons.py.
+extern const fig_app_icon_t NAVIGATE_ICON;
