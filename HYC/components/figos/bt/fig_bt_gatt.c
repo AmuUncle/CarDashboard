@@ -322,9 +322,13 @@ static void send_text(const char *s)
 static void parse_cruise_z(const char *p)
 {
     // "#z,1" enters; "#z,0" only clears cruiseOn (MotoNav: cruiseExit is a separate, fuller transition).
+    // Always log the raw command and the action taken: the open/close of cruise is what a battery audit needs to see.
     int on;
-    if (!bt_parse_int(p + 3, &on, 0, 1)) return;
-    ESP_LOGI(TAG, "PLAN-015 #z parsed on=%d", on);
+    if (!bt_parse_int(p + 3, &on, 0, 1)) {
+        ESP_LOGW(TAG, "cruise cmd rejected: %s", p);
+        return;
+    }
+    ESP_LOGI(TAG, "cruise cmd: %s -> %s", p, on ? "开启巡航" : "关闭巡航");
     if (on) {
         fig__cruise_enter();
         fig__app_request_open("cruise");                 // deferred to the frame loop, never in a BLE callback

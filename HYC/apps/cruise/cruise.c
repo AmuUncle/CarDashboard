@@ -221,11 +221,12 @@ static void main_draw(const fig_xf_t *f, float a)
 {
     // The pill backgrounds only change when a warning appears/disappears, so they belong in the still part. The
     // scrolling text inside them is the moving part; keeping the two apart stops the OS merging the slow speed box
-    // with a box that is redrawn every frame.
+    // with a box that is redrawn every frame. A pill with no text is not drawn at all (续航: an empty capsule is a
+    // still element the panel would otherwise keep lit for).
     const fig_cruise_now_t *n = fig_cruise_now();
     draw_background(f, a, n);
     if (n) {
-        draw_pill(f, a, n, false);
+        if (n->road[0]) draw_pill(f, a, n, false);
         if (n->warn[0]) draw_pill(f, a, n, true);
     }
     // Weather is a still element: it changes rarely, and the token above repaints it when it does. Keeping it out
@@ -337,12 +338,14 @@ static int main_moving_boxes(int b[][4], int max)
     journey_rect(n->layout, &x0, &y0, &x1, &y1);
     nb = add_box(b, nb, max, x0, y0, x1, y1);
 
-    if (n->road[0]) {
-        marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
+    // Mirror draw_marquee's priority exactly (warn over road): layout 1 puts the two pills at different rects, so a
+    // box list that declares the other one would leave the drawn text in an undeclared region (never repaints).
+    if (n->warn[0]) {
+        marquee_rect(n->layout, true, &x0, &y0, &x1, &y1);
         nb = add_box(b, nb, max, x0, y0, x1, y1);
     }
-    else if (n->warn[0]) {
-        marquee_rect(n->layout, true, &x0, &y0, &x1, &y1);
+    else if (n->road[0]) {
+        marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
         nb = add_box(b, nb, max, x0, y0, x1, y1);
     }
     return nb;

@@ -1021,9 +1021,9 @@ final class NaviBridge: NSObject, ObservableObject {
     func stopCruise() {
         if !cruising { return }
         if cruiseLocalSim { stopCruiseLocalSim() }   // PLAN-052：模拟先停，再结束巡航
-        endCruiseQuietly()
+        BleLink.shared.send("C")                    // 先清屏并清掉队列里旧的导航指令（含 #z）
+        endCruiseQuietly()                          // 后发 #z,0：若放在 C 之前会被 send("C") 的 queue.removeAll 吞掉
         resetState()
-        BleLink.shared.send("C")
         info = "巡航已结束"
     }
 

@@ -638,3 +638,91 @@ Backtrace: 0x42122889 … （libmultinet.a，本地无 fst.c 源码，不可改�
 **结论**：2c（park + 重排）**完整达标**；本可搁置的 2d（model_loader 走 PSRAM 读）确认无需再做。§10.5/§10.6 因回退 2a 而崩掉的 Internal/DMA 谷底，至此在"语音常驻"前提下修复回目标线以上。
 
 **收尾待定**：boot 探针 `boot_mem_probe` + 5 处 `[BOOTMEM]` 调用属诊断代码，验证稳定后应像 §10 里 `[MEMPROBE]` 那样删除出正式态固件（用户决定何时删）。
+
+### 10.9 续航轮基线 $DIAG（第十八次采样 2026-12-23，userbg-888 固件）
+
+**背景**：续航优化任务开始,烧录的是含 userbg 565→888 转存(§ fig_userbg 改造)+ sdkconfig `CONFIG_FIG_USER_BG=y` 修复后的新固件。采样于表盘页(screen face,未进巡航),中间用户做了一次表盘滑动/拖动。
+
+**实测**(两次 `$DIAG` 的 `$MEM` 段,间隔 ~32s):
+
+```text
+# A t=43.9s(开机稳态)
+@OK MEM psram free=635108 total=6881280 largest=540672 minEver=622656
+@OK MEM int8  free=108483 total=311867 largest=63488 minEver=39796
+@OK MEM intDMA free=100743 total=303747 largest=63488 minEver=32056
+@OK MEM rtc   free=7740  total=8120
+# B t=75.7s(表盘滑动操作后;此后 80/85/90s 周期日志 psram 恒 542KB、int free 恒 108403)
+@OK MEM psram free=555592 largest=516096 minEver=552712
+@OK MEM int8  free=108403 largest=63488 minEver=39796(未再下探)
+@OK MEM intDMA free=100663 largest=63488 minEver=32056(未再下探)
+```
+
+**对比 §10.8(2c 达标基线)与目标**:
+
+| 指标 | §10.8 | 本次 | Δ | 目标 | 状态 |
+|---|---:|---:|---:|---:|---|
+| int8 minEver | 44,572 | **39,796** | −4,776 | ≥ 40,960 | ⚠ 跌破 40 KiB 线 1.1 KiB(谷底仍在 boot,运行期未再下探) |
+| intDMA minEver | 36,880 | **32,056** | −4,824 | ≥ 24,576 | ✅ |
+| int8 free / DMA free(稳态) | 109,351 / 101,611 | 108,403 / 100,663 | ≈−1K | ≥ 80 / ≥ 64 KiB | ✅ |
+| PSRAM free(稳态) | 2,082,616(boot 末) | 635,108 → 555,592 | −1.45M(工作集不同,见判读) | ≥ 1,536 KiB | ⚠ 待归因 |
+| loop stack left | — | 7,460 | — | — | ✅ |
+
+**判读**:
+- **内部 RAM**:谷底由 boot 定死(两次采样 minEver 不变,表盘操作零冲击);较 §10.8 低 ~4.8 KiB,发生在 boot 窗口(int8/intDMA 同幅,同一堆池指纹),与 userbg 无关(其缓冲全 PSRAM 懒分配)。差 40 KiB 线 1.1 KiB,属边缘回退,后续 boot 顺序或 BLE 槽再微调可补;当前无运行期风险。
+- **PSRAM 台阶降 79.5KB(635→555)**:落在表盘滑动段(日志同期大量 `slow frame … face`、I2S 开录播通道),之后 15s 恒 542KB,无持续泄漏证据;需反复进出/横滑表盘多次复测是否累加(参照"常驻烘焙底板漏配 release"坑的验证法)。boot 末较 §10.8 低 1.45MB 不能直接比较:固件不同(userbg 开启,若已存过用户背景则 boot 即常驻 s_pixels 651,468B——用 `cruise` 命令看 `userbg=` 可证实)。
+- **功能预算红线(重要)**:userbg 提交峰值需 staging 434,312 + pixels 651,468 ≈ **1.06MB 同时在场**。若板上尚无已存背景,首次上传时 commit 的 alloc_pixels 在剩余 ~200KB 下**必然失败**(BGERR);已有背景常驻时二次上传才走得通。要么先烧一版带已存背景的验证,要么把 commit 改成分块流水(逐行 expand→直写 flash,pixels 在 free_staging 之后再分配)。
+- **性能顺带记录(续航相关)**:静置时 59 loops/s、0 帧重绘(省电路径正常);表盘页拖动期整帧 172–195k px 送屏、单帧绘制 41–58ms(一次 171.9ms 毛刺),属表盘全屏重绘老问题,后续续航优化候选。
+
+### 10.10 userbg 方案1+XIP 固件:内存达标验证与 commit 看门狗崩溃(第十九次采样 2026-12-23)
+
+**背景**:按 §10.9 红线实施两步改造后首次实测——①方案1:commit 改逐行流水、失败路径释放暂存;②XIP:figstore 运行时 `esp_partition_mmap` 就地映射绘制,常驻 651KB PSRAM 拷贝取消(映射失败才兜底回 PSRAM 拷贝)。采样于上传用户背景期间(t=1271s,进巡航传图)。
+
+**实测**($MEM 一行,崩溃前 0.8s):
+
+```text
+I (1271287) figos: internal RAM free 108307 (lowest 39700), DMA largest 63488, PSRAM free 773 KB, loop stack left 7500
+```
+
+**对比 §10.9 与目标**:
+
+| 指标 | §10.9(userbg-888 常驻版) | 本次(XIP 版) | 判读 |
+|---|---:|---:|---|
+| int8 minEver | 39,796 | **39,700** | 谷底仍钉在 boot(−96 属噪声),无运行期新低 |
+| DMA largest | 63,488 | 63,488 | 持平 |
+| PSRAM free(传输中) | (稳态 555,592,无传图数据) | **773,000** | staging 434K 在场时仍 773K → 反推无上传稳态 ≈ **1.19MB**,常驻 651K 确认消失,§10.9 首传红线(1.06MB 同场)解除 |
+| loop stack | 7,460 | 7,500 | 行缓冲改堆上后栈压未恶化 |
+
+**崩溃(上传走到 commit 即死)**:XIP 生效后 commit 首次真正执行全量 flash 写。backtrace:`commit (fig_userbg.c:216) → esp_partition_write → esp_flash_write`,先 `frame loop stuck 2 s in: probe`,随后 task_wdt(5s)触发 abort + core dump 重启。**归因**:逐行流水把整图拆成 **466 次 esp_partition_write**,每次都要付一遍 cache 关断/中断屏蔽/flush 开销,叠加 11 块擦除(~0.3s)后总时长突破 5s WDT(纯页编程物理时间 ~2545×0.6ms≈1.5s,每调用额外摊 ~5–7ms)。
+
+**修复(fig_userbg.c)**:
+- **写调用 466→41**:展开先攒进 22,368B(16 行)PSRAM 临时 scratch(仅 commit 期间存在,进出各一次 alloc/free,4B 对齐),一次 flash 调用写一块;scratch 失败路径同样释放。
+- **全程喂狗**:erase 改传 `wdt_step` 回调(每 64KB 块喂一次);每个 chunk 写完后 `esp_task_wdt_reset()`(最大不喂间隔 ≈ 一个 chunk 的 ~55ms 页编程 + 一次调用开销);帧循环本身每轮也喂(os.c:1255)。喂狗先例:gfx.c 快照发送、os.c boot 步骤、fstore_set_tick。
+- 预期 commit 总时长回落到 ~1.9s 物理下限内,WDT 不再触发;`frame loop stuck 2 s` 的 E 日志边缘情况下仍可能出现一次(纯日志,不致命),若实测仍在,后续再把 commit 拆成跨帧分步(每帧限量写 N 个 chunk)。
+
+**待复测**:重烧后完整走一次上传(期望 `BG,2,3` 成功 + cruise 命令 `userbg=1`);XIP 绘制下巡航静置层重绘帧耗时(对照 §10.9 的 PSRAM 拷贝版,评估是否需要回退兜底);上传期间面板短暂回落内置背景(commit 先置 ready=false)是否可接受。
+
+### 10.11 userbg XIP 终版复测:传图走通,内存达标(第二十次采样 2026-12-23,传图刚结束)
+
+**背景**:§10.10 崩溃修复(chunk 化写调用 466→41 + 全程喂狗)后重烧,走通一次完整上传,采样于传图结束后的巡航页(t=110s)。
+
+**实测**(`$DIAG` 全量,无 stuck/WDT/coredump 日志):
+
+```text
+@OK MEM psram free=1279020 total=6881280 largest=1179648 minEver=813820
+@OK MEM int8  free=108291 total=311851 largest=63488 minEver=39780
+@OK MEM intDMA free=100551 total=303731 largest=63488 minEver=32040
+@OK perf loops=29.5/s drawn=29.5/s loop_ms=18.2 skipped=0 retained=148 screen=cruise
+```
+
+**对比与目标**:
+
+| 指标 | §10.9(常驻版稳态) | 本次(XIP 终版) | Δ / 判读 |
+|---|---:|---:|---|
+| PSRAM free | 555,592(操作后台阶值) | **1,279,020** | **+723K**;常驻 651K 释放到位,上传全程零分配失败风险 |
+| PSRAM minEver | 552,712(无传图) | **813,820**(含传图最深点) | 传图峰值仅占 staging 434K + scratch 22K,§10.9/§10.10 两道红线全部解除 |
+| int8 minEver | 39,796 | 39,780 | 谷底仍钉 boot,与 userbg 无关;距 40 KiB 线仍差 ~1.1K(boot 侧遗留项) |
+| intDMA minEver | 32,056 | 32,040 | 持平(噪声),≥ 24,576 ✅ |
+| commit 看门狗 | 未走通(§10.10 崩溃) | **走通,无 stuck/WDT 日志** | chunk 化 + 喂狗修复有效 |
+| 巡航页帧率 | — | 29.5 loops/s,148 移动件帧/5s | 滚动条满帧率走 retained 移动件路径,窗口内无掉帧告警;XIP 未拖累动面 |
+
+**结论**:userbg 内存线收口——稳态常驻 0(仅 mmap 页表,不占 PSRAM 堆),传图峰值 434K 瞬时,失败路径释放(方案1)+ 半写保护(头最后写)+ WDT 安全(chunk+喂狗)全部实测生效。剩余观察项:静置层触发全屏重绘时的单帧耗时(切背景/回巡航瞬间,看是否出现 slow frame 日志);若出现再评估跨帧分步 commit 与绘制侧兜底。

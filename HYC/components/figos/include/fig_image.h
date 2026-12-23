@@ -33,6 +33,6 @@ void fig_image_draw_rgba8888(const fig_xf_t *f, const uint8_t *pixels, int w, in
 /// Draw the sequential-RLE red glow (pure red, per-pixel alpha 0…255) over the frame. `token` likewise feeds the hash.
 void fig_image_draw_glow_rle(const fig_xf_t *f, const uint8_t *rle, int segments, float x, float y, float alpha, int token);
 
-/// Copy a caller-owned 466x466 RGB888 buffer (the user-uploaded background in PSRAM, expanded from the app's
-/// RGB565 at commit by fig_userbg) into the frame.
+/// Copy a caller-owned 466x466 RGB888 buffer (the user-uploaded background, committed to figstore and drawn from
+/// fig_userbg's in-place flash map) into the frame.
 void fig_image_draw_user(const fig_xf_t *f, const uint8_t *pixels, float x, float y, float alpha, int token);
