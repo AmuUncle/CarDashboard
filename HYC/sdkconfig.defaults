@@ -38,8 +38,9 @@ CONFIG_ESP_WIFI_ENABLED=n
 # (the picker code stays in sys/datetime_ui.c behind #if FIG_FEATURE_MANUAL_TIME).
 CONFIG_FIG_MANUAL_TIME=n
 
-# PLAN-015: user cruise background upload. The MotoNav app sends an RGB565 bulk type=5; the board expands it to
-# RGB888 once at commit and stores it in figstore, so drawing matches the built-in backgrounds.
+# PLAN-015: user cruise background upload; PLAN-023A adds the boot splash (bulk type=6, same receiver, its own
+# figstore slot). The MotoNav app sends an RGB565 bulk type=5; the board expands it to RGB888 once at commit and
+# stores it in figstore, so drawing matches the built-in backgrounds.
 # (fig_features.h -> FIG_FEATURE_USER_BG. assets_0 was removed in PLAN-018; figstore is the store now.)
 CONFIG_FIG_USER_BG=y
 

@@ -354,12 +354,28 @@ struct ScreenKeysPowerSettings: View {
     }
 }
 
-// MARK: - 开机设置（开机动画、提示音与音量）
+// MARK: - 开机设置（开机动画、开屏图、提示音与音量）
 
 struct ScreenBootSettings: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var ble = BleLink.shared
+    @ObservedObject private var navi = NaviBridge.shared
+    @State private var showSplashPicker = false
     private var connected: Bool { ble.isReady && ble.verified }
+    // PLAN-023A：开屏图两条 bulk 上传共用分片队列，任一在途时禁用入口（NaviBridge 里还有一层兑现）。
+    private var splashBusy: Bool {
+        if case .uploading = navi.bootSplashUploadState { return true }
+        if case .uploading = navi.bgUploadState { return true }
+        return false
+    }
+    private var splashStatusText: String {
+        switch navi.bootSplashUploadState {
+        case .idle:     return "尚未上传自定义开屏图"
+        case .uploading(let p): return "上传中… \(p)%"
+        case .success:  return "已保存，下次开机生效"
+        case .failed(let r): return "失败：\(r)"
+        }
+    }
     var body: some View {
         CardView {
             Text("开机动画").foregroundColor(AppTheme.text).bold()
@@ -367,6 +383,30 @@ struct ScreenBootSettings: View {
                 ForEach(Settings.bootBrands.indices, id: \.self) { i in Text(Settings.bootBrands[i]).tag(i) }
             }.tint(AppTheme.cyan)
             Text(settings.bootStatus).font(.caption).foregroundColor(AppTheme.sub)
+        }
+        // PLAN-023A：用户上传开屏图（bulk type=6 → 固件 figstore HYCS 槽）。
+        CardView {
+            Text("自定义开屏图").foregroundColor(AppTheme.text).bold()
+            Button(splashBusy ? "上传中…" : "选图并上传") { showSplashPicker = true }
+                .disabled(!connected || splashBusy)
+                .foregroundColor(AppTheme.cyan)
+            Text(splashStatusText).font(.caption).foregroundColor(AppTheme.sub)
+            Text("图片按原始尺寸居中显示在黑底上（不放大，超大图缩到屏幕内），上传后下次开机生效；无有效自定义图时显示内置 logo。")
+                .font(.caption).foregroundColor(AppTheme.sub)
+        }
+        .sheet(isPresented: $showSplashPicker) {
+            CruiseBackgroundPicker { result in
+                showSplashPicker = false                     // 同一个 sheet 只 present 一次，选完即收（无裁剪环节）
+                switch result {
+                case .failure(let reason):
+                    if !reason.isEmpty { AppErrorCenter.shared.show(reason) }   // 空原因 = 用户取消，静默
+                case .success(let img):
+                    switch CruiseBackgroundUploader.encodeSplash(img) {
+                    case .failure(let reason): AppErrorCenter.shared.show("开屏图处理失败：\(reason)")
+                    case .success(let rgb): navi.uploadBootSplash(rgb)   // 失败由回包/超时弹窗
+                    }
+                }
+            }
         }
         CardView {
             Text("提示音与音量").foregroundColor(AppTheme.text).bold()

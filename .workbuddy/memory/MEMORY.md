@@ -41,6 +41,7 @@ vendor VoiceProbe WakeNet9+MultiNet7 到 `MotoNav-1.75C-IDF/components/`（**保
 - GPS（固件 v7.13/App v0.15）：`#v,kmh`（-1 无效）、`#GPS,lat,lon,course,acc` 定点1e6；iOS TelemetryReporter 1Hz，变化即发+3s 心跳，锁屏/后台靠 `didUpdateLocations` 推送。
 - iOS 长按车速模拟（PLAN-063 待验收）：SpeedSimulator idle/accel/coast，0.05s tick，按住3s→200km/h、松手8s→0；`NaviBridge.speedSimActive` 闸门切真实遥测。SwiftUI 持续按住用 UIKit `UILongPressGestureRecognizer`+`SpeedSimGestureHost: UIViewRepresentable`。
 - **iOS BLE 发送队列铁律**：`BleLink.send()` 的 `keyOf()` 按逗号前前缀去重（`C`→`RESET`，`#z,0`/`#z,1`→`#z`）；`send("C")` 会 `queue.removeAll` 清掉所有 navigation 类（含 `#z`）且过滤 `lastState`，`pump()` 受 `writePacer`（20ms 6 条）与 `canSendWriteWithoutResponse` 限制可延迟发送。故「结束巡航」必须先 `send("C")` 再 `endCruiseQuietly()` 发 `#z,0`，否则 `#z,0` 会被吞、固件永不退出巡航（固件忽略 `"C"`）。
+- **iOS 新增 Swift 文件铁律**：必须同步在 `ios/MotoNav.xcodeproj/project.pbxproj` 注册四处（PBXFileReference、PBXBuildFile、MotoNav PBXGroup children、MotoNav PBXSourcesBuildPhase files），否则 CI `cannot find 'X' in scope`（本地 Xcode 可能自动收编）。
 
 ## HYC 目录（figOS 移植固件）
 HYC = MotoNav 表盘/巡航/BLE/天气移植到 figOS，32MB 波浪屏板；助手同样**不编译不烧录不提交**。表盘 18 项（4 原有 + mn0~mn13），mn3/mn8 隐藏占位；`docs/移植记录/计划/` 按 PLAN-NNN，状态记计划总表.md，细节查对应 PLAN。

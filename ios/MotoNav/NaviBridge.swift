@@ -1238,6 +1238,58 @@ final class NaviBridge: NSObject, ObservableObject {
 
     private var bgUploadId = 0
 
+    // MARK: - PLAN-023A 用户上传开屏图（同一条 bulk 链路，type=6，存固件 figstore 的独立槽位）
+    @Published var bootSplashUploadState: BgUploadState = .idle
+    private var bootSplashUploadTimer: Timer?
+    private var bootSplashUploadId = 0
+    static let bootSplashUploadType = 6   // 固件 fig_userbg.c：'M' 帧 type=6 → HYCS 槽，下次开机生效
+
+    /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,6,<id> 由 BleLink 的分片队列消化）。
+    func uploadBootSplash(_ rgb565: Data) {
+        guard BleLink.shared.isReady, BleLink.shared.verified else {
+            bootSplashUploadState = .failed("请先连接圆屏")
+            AppErrorCenter.shared.show("开屏图上传失败：请先连接圆屏并完成配对")
+            return
+        }
+        // 两条 bulk 上传共用一个进度回调与分片队列，串行进行（UI 上传中会禁用按钮，这里再兑现一层）。
+        if case .uploading = bgUploadState { bootSplashUploadState = .failed("巡航背景正在上传，请稍候"); return }
+        bootSplashUploadId = (bootSplashUploadId + 1) & 0xFF
+        bootSplashUploadState = .uploading(0)
+        BleLink.shared.onBulkProgress = { [weak self] type, sent, total in
+            guard let self = self, type == NaviBridge.bootSplashUploadType, total > 0 else { return }
+            let pct = min(99, Int(sent * 100 / total))
+            if case .uploading = self.bootSplashUploadState { self.bootSplashUploadState = .uploading(pct) }
+        }
+        if let err = BleLink.shared.sendBulk(type: Self.bootSplashUploadType, id: bootSplashUploadId, data: rgb565) {
+            bootSplashUploadState = .failed(err)
+            BleLink.shared.onBulkProgress = nil
+            AppErrorCenter.shared.show("开屏图上传失败：\(err)")
+            return
+        }
+        bootSplashUploadTimer?.invalidate()
+        bootSplashUploadTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if case .uploading = self.bootSplashUploadState {
+                self.bootSplashUploadState = .failed("上传超时，请重试")
+                BleLink.shared.onBulkProgress = nil
+                AppErrorCenter.shared.show("开屏图上传失败：90 秒内未收到圆屏确认，请检查连接后重试")
+            }
+        }
+    }
+
+    /// 固件 commit 结果：成功只写 flash（下次开机生效，不切换任何运行时状态）。
+    func bootSplashReply(ok: Bool, reason: String = "") {
+        bootSplashUploadTimer?.invalidate(); bootSplashUploadTimer = nil
+        BleLink.shared.onBulkProgress = nil
+        if ok {
+            bootSplashUploadState = .success
+        } else {
+            let msg = reason.isEmpty ? "上传失败" : reason
+            bootSplashUploadState = .failed(msg)
+            AppErrorCenter.shared.show("开屏图上传失败：\(msg)")
+        }
+    }
+
     /// 固件上传结果：成功切到"我的背景"；失败停在错误态，用户可重试。
     func bgUploadReply(ok: Bool, reason: String = "") {
         bgUploadTimer?.invalidate(); bgUploadTimer = nil

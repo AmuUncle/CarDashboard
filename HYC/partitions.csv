@@ -14,5 +14,6 @@ coredump, data, coredump, 0x1020000, 0x40000
 storage,  data, 0x44,     0x1060000, 0xA20000
 # offline speech models (WakeNet9 + MultiNet7), 3.5 MiB
 model,    data, spiffs,   0x1A80000, 0x380000
-# user cruise background (fig_userbg: 32 B header + 466x466 RGB888), 2 MiB
+# user images (fig_userbg): cruise background at 0 (32 B header + 466x466 RGB888), PLAN-023A boot splash at 1 MiB
+# (same layout, magic HYCS; read once per boot by show_boot_splash), 2 MiB
 figstore, data, 0x40,     0x1E00000, 0x200000

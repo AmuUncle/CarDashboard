@@ -1071,6 +1071,43 @@ static const char *loop_where(void)
 }
 #endif
 
+// PLAN-023 开屏图: the panel is up and bright inside board_init (display_new + board_brightness), and the panel
+// keeps what was last sent (its GRAM holds through the slow stages). So the logo goes on right after board+gfx,
+// before the voice model load and BLE that are the boot's long pole, and sits on the glass until nav_init's
+// first frame replaces it (held there at least 5 s below). The image is 466×466 RGB888 (tools/gen_splash.py
+// from res/logo.png), linked in by EMBED_FILES; no RAM beyond the frame that already exists: it is copied
+// straight into the PSRAM frame and sent through the normal bands (they park only at gfx_boot_park_bands
+// below, after this has waited idle). CrowPanel (16 MiB, 240 px) neither embeds the file nor draws it.
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+extern const uint8_t boot_splash_bin[] asm("_binary_boot_splash_bin_start");
+static int64_t bootSplashAt;                       // when the logo went up; 0: not shown
+static void show_boot_splash(void)
+{
+    int64_t t = esp_timer_get_time();
+    gfx_begin();                                        // fresh frame: fb cleared, dirty tracking reset
+    // PLAN-023A: a splash the phone uploaded (BLE bulk type=6, its figstore slot) wins; the linked-in logo is the
+    // fallback. One read pass into the frame, ~40 ms of flash time (fig_userbg.c), the watchdog fed inside it.
+    extern bool fig__usersplash_load(uint8_t *dst);
+    bool user = fig__usersplash_load(gfx_rgb());
+    if (!user) memcpy(gfx_rgb(), boot_splash_bin, (size_t)FIG_W * FIG_H * 3);   // flash XIP → PSRAM frame
+    int64_t tc = esp_timer_get_time();
+    gfx_touch(0, 0, FIG_W, FIG_H);
+    gfx_end();                                          // the sender converts to RGB565 and streams the bands
+    if (!gfx_wait_idle(1000)) ESP_LOGW(TAG, "boot splash: send did not finish");   // must be off the bands before they park
+    bootSplashAt = esp_timer_get_time();
+    ESP_LOGI(TAG, "boot splash up at %lld ms (%s, copy %lld, send %lld)", (long long)(bootSplashAt / 1000),
+             user ? "user" : "built-in", (long long)((tc - t) / 1000), (long long)((bootSplashAt - tc) / 1000));
+}
+/// Keeps nav_init (the first frame that covers the logo) until ms after it went up. Usual boots never wait
+/// here: the voice model load and BLE already take longer than the hold. Fed like any long boot wait.
+static void hold_boot_splash(int ms)
+{
+    if (!bootSplashAt) return;
+    int64_t until = bootSplashAt + (int64_t)ms * 1000;
+    while (esp_timer_get_time() < until) { esp_task_wdt_reset(); recovery_poll(); vTaskDelay(pdMS_TO_TICKS(50)); }
+}
+#endif
+
 void fig_run(void)
 {
     { extern void fig__loop_task_set(void); fig__loop_task_set(); }   // screens change only on this task (nav.c)
@@ -1118,6 +1155,10 @@ void fig_run(void)
     esp_task_wdt_reset();
     recovery_poll();
     boot_mem_probe("after board+gfx (bands allocated)");
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+    show_boot_splash();          // PLAN-023: the logo on the glass before the slow stages (voice, BLE) below
+    esp_task_wdt_reset();
+#endif
     { extern void fig__weather_init(void); fig__weather_init(); }   // PLAN-014: RAM weather snapshot + `weather` command
     { extern void fig__cruise_init(void); fig__cruise_init(); }     // PLAN-015: RAM cruise snapshot + `cruise` command
     { extern void fig__userbg_init(void); fig__userbg_init(); }     // PLAN-015: load the uploaded cruise background
@@ -1149,6 +1190,9 @@ void fig_run(void)
     fig_device_apply();
     audio_tone();                                    // a chime at start: the speaker works
     esp_task_wdt_reset();
+#if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
+    hold_boot_splash(5000);      // PLAN-023: the logo stays at least 5 s (voice+BLE usually already did that)
+#endif
     extern const fig_screen_t FIG_SCREEN_SAFE, FIG_SCREEN_RESETTING;
     nav_init(fig_resetting() ? &FIG_SCREEN_RESETTING : fig_safe_mode() ? &FIG_SCREEN_SAFE : &FIG_SCREEN_FACE);
     boot_mem_probe("after nav_init (first frame up)");

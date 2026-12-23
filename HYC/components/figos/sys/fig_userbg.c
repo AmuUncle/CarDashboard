@@ -28,6 +28,7 @@ int fig_bt_notify(const uint8_t *data, uint16_t len);   // HOST stub in fig_crui
 #include "fig_os.h"
 
 static const char *MAGIC = "HYCB";
+static const char *MAGIC_SPLASH = "HYCS";              // PLAN-023A: the boot splash slot's header
 
 #if FIG_FEATURE_DEBUG_BT_RX
 #define USERBG_DBG(...) printf("@DBG userbg " __VA_ARGS__)
@@ -45,6 +46,7 @@ static bool s_valid;
 
 // Reassembly state for the current upload (id/total/parts define a transfer; a mismatch restarts it).
 static uint8_t s_id;
+static uint8_t s_kind;                                  // 5: cruise background, 6: boot splash (PLAN-023A)
 static uint32_t s_total, s_parts;
 static uint8_t *s_buf;                                  // PSRAM staging buffer (RGB565 payload; freed after commit)
 static uint8_t *s_mask;                                 // PSRAM, parts <= 4096 -> 512 bytes, one bit per seq
@@ -55,20 +57,21 @@ static void send_text(const char *s)
     fig_bt_notify((const uint8_t *)s, (uint16_t)strlen(s));
 }
 
-static void ack_frame(int id)
+static void ack_frame(int kind, int id)
 {
     char b[24];
-    snprintf(b, sizeof b, "K,5,%d", id);
+    snprintf(b, sizeof b, "K,%d,%d", kind, id);
     send_text(b);
 }
 
-static void fail(int id, const char *reason)
+static void fail(int kind, int id, const char *reason)
 {
     USERBG_DBG("fail id=%d reason=%s\n", id, reason);
     char b[32];
-    snprintf(b, sizeof b, "BGERR,%s", reason);
+    // PLAN-023A: the splash's failures say SPERR so the phone never routes them to the background's state.
+    snprintf(b, sizeof b, "%s,%s", kind == 6 ? "SPERR" : "BGERR", reason);
     send_text(b);
-    ack_frame(id);                                      // let the phone's chunk queue finish
+    ack_frame(kind, id);                                // let the phone's chunk queue finish
 }
 
 static uint32_t rd32(const uint8_t *p)
@@ -219,24 +222,28 @@ static void expand_565_888(const uint8_t *src, uint8_t *dst)
     }
 }
 
-static bool commit(const uint8_t *staging, uint32_t total)
+static bool commit(const uint8_t *staging, uint32_t total, int kind)
 {
     part_t p;
+    uint32_t off = kind == 6 ? FIG_USERSPLASH_OFF : 0;   // PLAN-023A: the splash has its own slot in figstore
+    const char *magic = kind == 6 ? MAGIC_SPLASH : MAGIC;
     if (total != FIG_USERBG_WIRE_BYTES) {                 // the app's header declares a full 466x466 RGB565 image
         USERBG_DBG("commit bad total=%u\n", (unsigned)total);
         return false;
     }
-    if (!part_open("figstore", &p) || p.size < FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES) {
-        USERBG_DBG("commit no figstore partition\n");
+    if (!part_open("figstore", &p) || p.size < off + FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES) {
+        USERBG_DBG("commit no figstore room\n");
         return false;
     }
-    // part_t.erase() is one 4 KB sector; erase the whole [header, pixels) range before rewriting it. From here the
-    // old image is gone under a XIP draw source, so a commit that dies halfway must leave ready false rather than
-    // point drawing at erased bytes (cruise falls back to the built-in background while ready is false). The step
+    // A background rewrite must not draw over an erased slot (cruise falls back to the built-in background while
+    // ready is false); a splash commit touches no live draw source at all, so it leaves the background alone.
+    if (kind == 5) {
+        s_valid = false;
+        fig__cruise_user_bg_ready_set(false);
+    }
+    // part_t.erase() is one 4 KB sector; erase the whole [header, pixels) range before rewriting it. The step
     // feeds the watchdog per erased block (11 × 18–31 ms, part.c's measured range).
-    s_valid = false;
-    fig__cruise_user_bg_ready_set(false);
-    if (!part_erase_range("figstore", 0, FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES, wdt_step)) {
+    if (!part_erase_range("figstore", off, off + FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES, wdt_step)) {
         USERBG_DBG("commit erase failed\n");
         return false;
     }
@@ -246,7 +253,7 @@ static bool commit(const uint8_t *staging, uint32_t total)
         USERBG_DBG("commit chunk alloc failed\n");
         return false;
     }
-    uint32_t crc = 0, used = 0, at = FIG_USERBG_HEADER;
+    uint32_t crc = 0, used = 0, at = off + FIG_USERBG_HEADER;
     for (int r = 0; r < FIG_USERBG_H; r++) {
         expand_565_888(staging + (size_t)r * FIG_USERBG_W * FIG_USERBG_WIRE_BPP, s_cb + used);
         used += FIG_USERBG_ROW_BYTES;
@@ -264,20 +271,25 @@ static bool commit(const uint8_t *staging, uint32_t total)
     free_chunk();
     uint8_t h[FIG_USERBG_HEADER];
     memset(h, 0, sizeof h);
-    memcpy(h, MAGIC, 4);
+    memcpy(h, magic, 4);
     h[4] = 1;                                           // valid
     h[5] = (uint8_t)(FIG_USERBG_W & 0xFF); h[6] = (uint8_t)(FIG_USERBG_W >> 8);
     h[7] = (uint8_t)(FIG_USERBG_H & 0xFF); h[8] = (uint8_t)(FIG_USERBG_H >> 8);
     for (int i = 0; i < 4; i++) { h[9 + i] = (uint8_t)(FIG_USERBG_STORE_BYTES >> (8 * i)); h[13 + i] = (uint8_t)(crc >> (8 * i)); }
     h[17] = FIG_USERBG_STORE_BPP;                       // 3: the image after the header is RGB888
-    if (!p.write(p.ctx, 0, h, sizeof h)) {              // header last: a half-written commit stays invalid at boot
+    if (!p.write(p.ctx, off, h, sizeof h)) {             // header last: a half-written commit stays invalid at boot
         USERBG_DBG("commit header write failed\n");
         return false;
     }
 
     free_staging();                                     // the RGB565 staging is spent (the next upload re-allocs)
-    s_id = 0; s_total = 0; s_parts = 0; s_got = 0;
+    s_id = 0; s_kind = 0; s_total = 0; s_parts = 0; s_got = 0;
 
+    // PLAN-023A: the splash is only read at the next boot (fig__usersplash_load): nothing live to point at it.
+    if (kind == 6) {
+        USERBG_DBG("splash commit ok crc=%08x\n", (unsigned)crc);
+        return true;
+    }
     // The flash image is committed (the header went last). If the draw source can't be pointed at it now, the
     // commit is still valid on flash: fig__userbg_init loads it at the next boot; only live drawing waits.
     s_valid = refresh_draw_source(&p);
@@ -289,34 +301,36 @@ static bool commit(const uint8_t *staging, uint32_t total)
 bool fig__userbg_feed(const uint8_t *data, uint16_t len)
 {
 #if !FIG_FEATURE_USER_BG
-    // Compile-time off: consume the bulk frame so the phone's queue finishes, but never accept an image.
-    if (data && len >= 3 && data[0] == 'M' && data[1] == 5) {
+    // Compile-time off: consume the bulk frames so the phone's queue finishes, but never accept an image.
+    if (data && len >= 3 && data[0] == 'M' && (data[1] == 5 || data[1] == 6)) {
         static bool warned;
-        if (!warned) { warned = true; send_text("BGERR,disabled"); }
-        ack_frame(data[2]);
+        if (!warned) { warned = true; send_text(data[1] == 6 ? "SPERR,disabled" : "BGERR,disabled"); }
+        ack_frame(data[1], data[2]);
     }
     return true;
 #endif
-    if (!data || len < 15 || data[0] != 'M' || data[1] != 5) return false;
+    if (!data || len < 15 || data[0] != 'M' || (data[1] != 5 && data[1] != 6)) return false;
+    int kind = data[1];                                 // 5: cruise background, 6: boot splash (PLAN-023A)
     int id = data[2];
     uint16_t parts = rd16(data + 3), seq = rd16(data + 5);
     uint32_t total = rd32(data + 7), off = rd32(data + 11);
     uint16_t chunk = (uint16_t)(len - 15);
 
     if (total != FIG_USERBG_WIRE_BYTES || parts == 0 || parts > 4096 || seq >= parts) {
-        fail(id, "size");
+        fail(kind, id, "size");
         return true;
     }
-    if (off > total || chunk > total - off) { fail(id, "size"); return true; }
-    if (!alloc_staging()) { fail(id, "alloc"); return true; }
-    if (!s_buf || s_id != id || s_total != total || s_parts != parts) {
-        // A new transfer: stale bytes and the old seq bitmap must not leak into the image.
+    if (off > total || chunk > total - off) { fail(kind, id, "size"); return true; }
+    if (!alloc_staging()) { fail(kind, id, "alloc"); return true; }
+    if (!s_buf || s_kind != kind || s_id != id || s_total != total || s_parts != parts) {
+        // A new transfer (a type switch mid-flight counts as one): stale bytes and the old seq bitmap must not
+        // leak into the image.
         memset(s_buf, 0, FIG_USERBG_WIRE_BYTES);
         memset(s_mask, 0, 512);
-        s_id = (uint8_t)id; s_total = total; s_parts = parts;
+        s_id = (uint8_t)id; s_kind = (uint8_t)kind; s_total = total; s_parts = parts;
         s_got = 0;
-        USERBG_DBG("new id=%u parts=%u total=%u chunk=%u\n",
-                   (unsigned)id, (unsigned)parts, (unsigned)total, (unsigned)chunk);
+        USERBG_DBG("new id=%u kind=%d parts=%u total=%u chunk=%u\n",
+                   (unsigned)id, kind, (unsigned)parts, (unsigned)total, (unsigned)chunk);
     }
     uint8_t bit = (uint8_t)(1u << (seq & 7));
     uint8_t *word = s_mask + (seq >> 3);
@@ -334,17 +348,22 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
 
     USERBG_DBG("complete id=%u got=%u/%u total=%u\n",
                (unsigned)id, (unsigned)s_got, (unsigned)parts, (unsigned)total);
-    if (!commit(s_buf, total)) {
+    if (!commit(s_buf, total, kind)) {
         // A failed commit must not pin the 424 KB staging in PSRAM until reboot (PLAN-020 §10.9).
         free_staging();
-        s_id = 0; s_total = 0; s_parts = 0; s_got = 0;
-        fail(id, "write");
+        s_id = 0; s_kind = 0; s_total = 0; s_parts = 0; s_got = 0;
+        // kind 5: commit left s_valid/ready false (its slot was erased) and they stay false — drawing uses the
+        // built-in background until the next boot's fig__userbg_init or a good commit. kind 6 never touched them.
+        fail(kind, id, "write");
         return true;
     }
-    fig__cruise_set_bg(FIG_CRUISE_BG_USER);             // upload completes and selects the new background (NVS too)
-    send_text("BG,2,3");
-    ack_frame(id);
-    USERBG_DBG("sent BG,2,3 and K,%d\n", id);
+    if (kind == 6) send_text("SP,2,3");                // PLAN-023A: the phone's splash-complete signal (used at next boot)
+    else {
+        fig__cruise_set_bg(FIG_CRUISE_BG_USER);         // upload completes and selects the new background (NVS too)
+        send_text("BG,2,3");
+    }
+    ack_frame(kind, id);
+    USERBG_DBG("sent %s and K,%d\n", kind == 6 ? "SP,2,3" : "BG,2,3", id);
     return true;
 }
 
@@ -372,4 +391,36 @@ void fig__userbg_init(void)
     if (esp_rom_crc32_le(0, draw_src(), FIG_USERBG_STORE_BYTES) != rd32(h + 13)) return;   // checked in place on the board
     s_valid = true;
     fig__cruise_user_bg_ready_set(true);
+}
+
+// PLAN-023A: the boot's one read of the splash slot (os.c's show_boot_splash). No map and no resident buffer:
+// header, then the pixels straight into the caller's destination (the frame buffer), then the CRC over what was
+// read. A plain read pass costs ~40 ms of flash time (part_bulk keeps it 4 KB steps), far under the watchdog.
+bool fig__usersplash_load(uint8_t *dst)
+{
+#if !FIG_FEATURE_USER_BG
+    (void)dst;
+    return false;
+#elif defined(HOST)
+    (void)dst;                                          // the simulator never shows the boot splash
+    return false;
+#else
+    part_t p;
+    uint8_t h[FIG_USERBG_HEADER];
+    if (!part_open("figstore", &p) || p.size < FIG_USERSPLASH_OFF + FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES) return false;
+    if (!p.read(p.ctx, FIG_USERSPLASH_OFF, h, sizeof h)) return false;
+    if (memcmp(h, MAGIC_SPLASH, 4) != 0 || h[4] != 1) return false;
+    if (rd16(h + 5) != FIG_USERBG_W || rd16(h + 7) != FIG_USERBG_H) return false;
+    if (rd32(h + 9) != FIG_USERBG_STORE_BYTES || h[17] != FIG_USERBG_STORE_BPP) return false;
+    part_bulk(true);                                    // 636 KB: 4 KB internal-buffer steps, not 256 B pieces (part.c)
+    bool ok = p.read(p.ctx, FIG_USERSPLASH_OFF + FIG_USERBG_HEADER, dst, FIG_USERBG_STORE_BYTES);
+    part_bulk(false);
+    esp_task_wdt_reset();
+    if (!ok) return false;
+    if (esp_rom_crc32_le(0, dst, FIG_USERBG_STORE_BYTES) != rd32(h + 13)) {
+        USERBG_DBG("splash crc mismatch\n");
+        return false;                                   // the caller overwrites dst with its own image
+    }
+    return true;
+#endif
 }

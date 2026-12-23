@@ -235,7 +235,8 @@ enum CruiseBackgroundUploader {
     }
 
     /// PLAN-055：同一转码算法，失败出口带具体原因。
-    static func rgb565Detailed(_ rendered: UIImage) -> ValueResult<Data> {
+    /// PLAN-023A：minNonBlack 可放宽全黑防御——开屏 logo 图大片黑底属正常（防御的本意是拦截渲染失败）。
+    static func rgb565Detailed(_ rendered: UIImage, minNonBlack: Int? = nil) -> ValueResult<Data> {
         guard let cg = rendered.cgImage else { return .failure("转码失败：图片没有可用的像素数据") }
         let side = self.side
         let count = side * side
@@ -270,7 +271,8 @@ enum CruiseBackgroundUploader {
         guard out.count == count * 2 else { return .failure("转码失败：生成的数据长度异常") }
         // 全黑防御：正常图（含夜景，动态暗化后）绝大多数像素非 0。
         // 若几乎全黑说明渲染/取字节失败，宁可报错让用户重选，也不上传黑图覆盖圆屏。
-        guard nonBlack > count / 2 else { return .failure("图片几乎全黑，已阻止上传，请换一张照片") }
+        // （PLAN-023A 开屏图传 minNonBlack 放宽此项：大片黑底是其正常形态。）
+        guard nonBlack > (minNonBlack ?? count / 2) else { return .failure("图片几乎全黑，已阻止上传，请换一张图片") }
         return .success(out)
     }
 
@@ -285,5 +287,56 @@ enum CruiseBackgroundUploader {
     static func encodePreset(_ image: UIImage) -> Data? {
         guard let rendered = render(image, scale: 1, offset: .zero, darken: false) else { return nil }
         return rgb565(rendered)
+    }
+
+    // MARK: - PLAN-023A 自定义开屏图
+
+    /// 开屏构图（与固件 tools/gen_splash.py 同一规则）：**不放大**，原尺寸居中贴黑底 466×466；
+    /// 仅当原图超过 466 时等比缩到能放下。不暗化——开屏没有叠字需求，保留 logo 本色。
+    static func renderCentered(_ image: UIImage, side: Int = 466) -> ValueResult<UIImage> {
+        guard let cg = normalized(image).cgImage else { return .failure("图片没有可用的像素数据") }
+        let iw = CGFloat(cg.width), ih = CGFloat(cg.height)
+        guard iw > 0, ih > 0 else { return .failure("图片尺寸无效（宽或高为 0）") }
+        let s = CGFloat(side)
+        var dw = iw, dh = ih
+        if max(iw, ih) > s {                              // 只缩不放大，等比
+            let k = s / max(iw, ih)
+            dw = max(1, (iw * k).rounded()); dh = max(1, (ih * k).rounded())
+        }
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var buf = [UInt8](repeating: 0, count: side * side * 4)
+        var drew = false
+        buf.withUnsafeMutableBytes { raw in
+            guard let p = raw.baseAddress,
+                  let ctx = CGContext(data: p, width: side, height: side,
+                                      bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: srgb,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))             // 显式铺黑当背景
+            ctx.interpolationQuality = (dw == iw && dh == ih) ? .none : .high   // 原尺寸不插值，缩放才高质量
+            ctx.draw(cg, in: CGRect(x: (s - dw) / 2, y: (s - dh) / 2, width: dw, height: dh))
+            drew = true
+        }
+        guard drew else { return .failure("渲染失败：无法创建绘图上下文，请重启 App 后重试") }
+        guard let provider = CGDataProvider(data: Data(buf) as CFData),
+              let outCG = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: side * 4, space: srgb,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false,
+                                  intent: .defaultIntent) else {
+            return .failure("渲染失败：无法生成输出图像，请换一张图片")
+        }
+        return .success(UIImage(cgImage: outCG))
+    }
+
+    /// 开屏图完整链路：原尺寸居中合成 → RGB565 小端（全黑防御放宽到 1/40，大片黑底属正常）。
+    /// 失败带具体原因，供设置页显示。
+    static func encodeSplash(_ image: UIImage) -> ValueResult<Data> {
+        switch renderCentered(image) {
+        case .failure(let reason): return .failure(reason)
+        case .success(let rendered):
+            return rgb565Detailed(rendered, minNonBlack: (side * side) / 40)
+        }
     }
 }

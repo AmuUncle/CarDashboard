@@ -30,7 +30,7 @@ OS = $(FIGOS)/components/figos
 APP_DIRS ?= $(patsubst %/CMakeLists.txt,%,$(sort $(wildcard $(ROOT)/apps/*/CMakeLists.txt $(FIGOS)/apps/*/CMakeLists.txt)))
 # every font the OS embeds (assets/fonts/fonts.cmake, written by tools/fonts/build-fonts.py)
 FONTS = $(addprefix $(OS)/,$(shell sed -n 's/^ *"\(assets\/[^"]*\)".*/\1/p' $(OS)/assets/fonts/fonts.cmake))
-IMAGES = $(addprefix $(OS)/assets/images/,cruise_bg0.bin cruise_bg1.bin cruise_glow.bin)
+IMAGES = $(addprefix $(OS)/assets/images/,cruise_bg0.bin cruise_bg1.bin cruise_glow.bin boot_splash.bin)
 EMBED = $(FONTS) $(IMAGES)
 # the panel's size (the board's: 466 the Waveshare 1.75C, 240 the CrowPanel 1.28); each size builds in its own folder
 SIZE ?= 466

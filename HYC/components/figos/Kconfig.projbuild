@@ -27,12 +27,13 @@ config FIG_DEBUG_BT_RX
         FIG_FEATURE_DEBUG_BT_RX in fig_features.h; override with -DFIG_FEATURE_DEBUG_BT_RX=1.
 
 config FIG_USER_BG
-    bool "User cruise background upload"
+    bool "User cruise background and boot splash upload"
     default y
     help
-        Accept the phone's bulk type=5 background upload. The MotoNav app sends an RGB565 payload (unchanged); the
-        board expands it to RGB888 once at commit and stores the image in figstore (PLAN-018 removed assets_0), so
-        drawing takes the same row-wise memcpy fast path as the built-in backgrounds. Compiles to FIG_FEATURE_USER_BG
-        in fig_features.h (the HOST build keeps it 0: the golden tests never upload).
+        Accept the phone's bulk type=5 background upload (and PLAN-023A's type=6 boot splash, the same receiver).
+        The MotoNav app sends an RGB565 payload (unchanged); the board expands it to RGB888 once at commit and
+        stores the image in figstore (PLAN-018 removed assets_0), so drawing takes the same row-wise memcpy fast
+        path as the built-in backgrounds; the splash sits in its own slot and goes on the panel at the next boot.
+        Compiles to FIG_FEATURE_USER_BG in fig_features.h (the HOST build keeps it 0: the golden tests never upload).
 
 endmenu

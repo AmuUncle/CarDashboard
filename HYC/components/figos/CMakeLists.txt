@@ -23,6 +23,18 @@ else()
   set(FIG_DIAL_BANK_FILE)
 endif()
 
+# PLAN-023: the 636 KiB boot splash (466×466 RGB888, tools/gen_splash.py) is embedded on the 32 MiB Waveshare
+# board only; os.c draws it once after board+gfx so the panel shows the logo through the voice/BLE stages.
+# CrowPanel's 16 MiB app slot has no room and its 240 px frame would overflow the copy, so it skips both.
+if(NOT figos_board STREQUAL "crowpanel-1.28")
+  set(FIG_SPLASH_FILE "assets/images/boot_splash.bin")
+  if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/${FIG_SPLASH_FILE}")
+    message(FATAL_ERROR "boot splash is missing: run 'python tools/gen_splash.py' from the project root")
+  endif()
+else()
+  set(FIG_SPLASH_FILE)
+endif()
+
 # PLAN-019: offline speech only on the 32 MiB Waveshare board. CrowPanel (16 MiB, no audio/models) omits the
 # component dependency; voice.c is an empty TU there, so it needs no esp-sr headers.
 if(NOT figos_board STREQUAL "crowpanel-1.28")
@@ -49,5 +61,6 @@ idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/image.c" "cor
                                 espressif__esp_lcd_co5300 espressif__esp_codec_dev waveshare__esp32_s3_touch_amoled_1_75c espressif__esp_lcd_gc9a01 espressif__led_strip esp_driver_spi esp_driver_pcnt esp_driver_rmt esp_driver_ledc esp_mm esp_hw_support esp_pm esp_partition spi_flash espcoredump esp_app_format wamr ${FIG_VOICE_REQ}
                        EMBED_FILES ${FIGOS_FONT_FILES} "assets/test/dictation.pcm"
                                   "assets/images/cruise_bg0.bin" "assets/images/cruise_bg1.bin" "assets/images/cruise_glow.bin"
+                                  ${FIG_SPLASH_FILE}
                                   ${FIG_DIAL_BANK_FILE})
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-unused-function -Wno-unused-variable)
