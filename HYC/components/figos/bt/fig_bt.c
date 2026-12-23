@@ -21,6 +21,7 @@
 #include "fig_dialog.h"
 #include "fig_icons.h"
 #include "fig_text.h"
+#include "logring.h"
 
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -134,6 +135,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_authenticated = false;
         fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         fig_bt_set_tx_subscribe(false);
+        logring_ble_disable();            // PLAN-024: stop the remote log stream on disconnect
         clear_pairing_state();
         fig_bt_adv_restart_async();       // async: never HCI commands from the callback stack
         return 0;
@@ -321,6 +323,7 @@ uint32_t fig_bt_last_rx(void)
 void fig_bt_pump(void)
 {
     fig_bt_rx_pump();
+    logring_ble_pump();                   // PLAN-024: at most one throttled "#LG," packet per frame
 }
 
 void fig_bt_tick(void)

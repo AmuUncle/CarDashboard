@@ -31,3 +31,9 @@ size_t logring_redact(char *s);
 int logring_read(uint32_t from, char *out, int cap, uint32_t *next, uint32_t *total);
 /// Lines skipped (a task with too little stack to format them, or two at once).
 uint32_t logring_skipped(void);
+/// PLAN-024: opt-in BLE remote log stream. enable() also primes the cursor with the last ~200 lines.
+/// pump() sends at most one "#LG,<lines>" notification per frame, throttled; call from the main loop.
+/// No-ops on HOST.
+void logring_ble_enable(void);
+void logring_ble_disable(void);
+void logring_ble_pump(void);

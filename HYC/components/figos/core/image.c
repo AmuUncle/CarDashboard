@@ -157,7 +157,9 @@ void fig_image_draw_rgb888(const fig_xf_t *f, const uint8_t *pixels, int w, int 
 
 void fig_image_draw_user(const fig_xf_t *f, const uint8_t *pixels, float x, float y, float alpha, int token)
 {
-    fig_image_draw_rgb565(f, pixels, 466, 466, x, y, alpha, token);
+    // fig_userbg expands the app's RGB565 upload to RGB888 once at commit, so a user background draws on the
+    // same row-wise memcpy fast path as the built-in ones.
+    fig_image_draw_rgb888(f, pixels, 466, 466, x, y, alpha, token);
 }
 
 void fig_image_draw_rgba8888(const fig_xf_t *f, const uint8_t *pixels, int w, int h, float x, float y, float alpha, int token)

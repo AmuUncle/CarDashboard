@@ -38,9 +38,10 @@ CONFIG_ESP_WIFI_ENABLED=n
 # (the picker code stays in sys/datetime_ui.c behind #if FIG_FEATURE_MANUAL_TIME).
 CONFIG_FIG_MANUAL_TIME=n
 
-# PLAN-015: user cruise background upload is off until the iOS app sends RGB888 directly.
-# (fig_features.h -> FIG_FEATURE_USER_BG; type-5 bulk frames are rejected.)
-CONFIG_FIG_USER_BG=n
+# PLAN-015: user cruise background upload. The MotoNav app sends an RGB565 bulk type=5; the board expands it to
+# RGB888 once at commit and stores it in figstore, so drawing matches the built-in backgrounds.
+# (fig_features.h -> FIG_FEATURE_USER_BG. assets_0 was removed in PLAN-018; figstore is the store now.)
+CONFIG_FIG_USER_BG=y
 
 # PLAN-013: NimBLE, aligned with MotoNav-1.75C-IDF/sdkconfig.defaults. Keep the device offline apart from BLE:
 # Bluedroid stays off; WiFi/lwIP only exist as config-only stubs required by bt.

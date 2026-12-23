@@ -381,7 +381,11 @@ struct ContentView: View {
             sectionTitle("圆屏", subtitle: "连接状态 · 分类设置")
             DeviceConnectionCard()
             ScreenSettingsList { group in
-                secondaryPage(title: group.title) { screenGroupPage(group) }
+                if group == .remoteLog {
+                    RemoteLogView()          // PLAN-024：自带滚动日志区，不套外层 ScrollView
+                } else {
+                    secondaryPage(title: group.title) { screenGroupPage(group) }
+                }
             }
         }
     }
@@ -395,6 +399,7 @@ struct ContentView: View {
         case .music: ScreenMusicSettings()
         case .gauge: ScreenGaugeSettings()
         case .voice: ScreenVoiceSettings().onAppear { VoiceSettings.shared.request() }
+        case .remoteLog: RemoteLogView()
         case .connection: connectionManagementCard
         }
     }

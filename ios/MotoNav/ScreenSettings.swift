@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// 「圆屏」标签的分类设置入口：六组，每项设置只在一处编辑。
-/// 显示与地图 / 按键与电源 / 开机设置 / 音乐控制 / G 仪表与校准 / 连接管理（连接管理入口由 ContentView 提供）。
+/// 「圆屏」标签的分类设置入口：每项设置只在一处编辑。
+/// 显示与地图 / 按键与电源 / 开机设置 / 音乐控制 / G 仪表与校准 / 语音灵敏度 / 远程日志 / 连接管理（连接管理入口由 ContentView 提供）。
 enum ScreenSettingGroup: String, Identifiable, CaseIterable {
-    case display, keysPower, boot, music, gauge, voice, connection
+    case display, keysPower, boot, music, gauge, voice, remoteLog, connection
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .music: return "音乐控制"
         case .gauge: return "G 仪表与校准"
         case .voice: return "语音灵敏度"
+        case .remoteLog: return "远程日志"
         case .connection: return "连接管理"
         }
     }
@@ -24,6 +25,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .music: return "授权 · 歌词"
         case .gauge: return "实时仪表 · 安装校准"
         case .voice: return "唤醒 · 命令 · 麦克风"
+        case .remoteLog: return "开启日志 · 滚动查看 · 一键复制"
         case .connection: return "换屏 · 配对 · 时间"
         }
     }
@@ -35,6 +37,7 @@ enum ScreenSettingGroup: String, Identifiable, CaseIterable {
         case .music: return "music.note"
         case .gauge: return "speedometer"
         case .voice: return "waveform"
+        case .remoteLog: return "doc.text.magnifyingglass"
         case .connection: return "antenna.radiowaves.left.and.right"
         }
     }

@@ -8,7 +8,7 @@
 #define FIG_CRUISE_ROAD_MAX 196
 #define FIG_CRUISE_WARN_MAX 64
 
-// Background style: 0/1 built-in raw images, 2 the user-uploaded image in assets_0 (decision 2).
+// Background style: 0/1 built-in raw images, 2 the user-uploaded image in figstore (decision 2).
 enum { FIG_CRUISE_BG_BUILTIN0 = 0, FIG_CRUISE_BG_BUILTIN1 = 1, FIG_CRUISE_BG_USER = 2, FIG_CRUISE_BG_COUNT = 3 };
 
 typedef struct {
@@ -36,7 +36,7 @@ int16_t fig_cruise_speed(void);
 bool fig_cruise_speed_valid(void);
 /// Bumps whenever any cruise state changes.
 uint32_t fig_cruise_version(void);
-/// Whether the user-uploaded background in assets_0 is valid and ready to draw.
+/// Whether the user-uploaded background in figstore is valid and ready to draw.
 bool fig_cruise_user_bg_ready(void);
 
 /// True when the last cruise frame is older than FIG_CRUISE_STALE_S seconds (NO DATA overlay).

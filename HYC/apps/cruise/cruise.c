@@ -122,8 +122,8 @@ static void draw_background(const fig_xf_t *f, float a, const fig_cruise_now_t *
     int token = 300 + bg * 4 + (n ? n->layout : 0) + (fig_cruise_user_bg_ready() ? 2 : 0)
               + (n && n->has_cam && n->cam_limit > 0 ? 16 : 0)
               + (fig_weather_now() ? 32 + (int)(fig_weather_version() & 31) : 0);
-    // Built-in backgrounds are pre-expanded to RGB888 at build time, so an identity draw is a row-wise memcpy.
-    // The user-upload path is compiled out by FIG_FEATURE_USER_BG (fig_cruise_user_bg_ready() is always false).
+    // Built-in backgrounds are pre-expanded to RGB888 at build time and the user upload was expanded at commit
+    // (fig_userbg), so every identity draw here is a row-wise memcpy.
     if (bg == FIG_CRUISE_BG_USER) fig_image_draw_user(f, fig_userbg_pixels(), 0, 0, a, token);
     else if (bg == FIG_CRUISE_BG_BUILTIN1)
         fig_image_draw_rgb888(f, fig_image_cruise_bg1, 466, 466, 0, 0, a, token);
@@ -341,7 +341,7 @@ static int main_moving_boxes(int b[][4], int max)
         marquee_rect(n->layout, false, &x0, &y0, &x1, &y1);
         nb = add_box(b, nb, max, x0, y0, x1, y1);
     }
-    if (n->warn[0]) {
+    else if (n->warn[0]) {
         marquee_rect(n->layout, true, &x0, &y0, &x1, &y1);
         nb = add_box(b, nb, max, x0, y0, x1, y1);
     }

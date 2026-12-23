@@ -17,6 +17,8 @@
 #ifndef HOST
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "fig_bt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #endif
@@ -25,6 +27,15 @@ static char *ring;                        // PSRAM, LOGRING_SIZE
 static uint32_t head;                     // bytes ever written (the cursor of the next byte)
 static atomic_flag busy = ATOMIC_FLAG_INIT;
 static uint32_t skipped;
+
+#ifndef HOST
+// PLAN-024: opt-in BLE remote log stream (one cursor over the same redacted ring).
+#define BLE_LOG_PKT_MAX 480
+#define BLE_LOG_BACKLOG_LINES 200
+static bool s_ble_log_on;
+static uint32_t s_ble_cursor;
+static uint32_t s_ble_last_ms;
+#endif
 
 // the last lines, in RTC memory (kept by a panic or a watchdog reset)
 #define TAIL 1536
@@ -267,6 +278,9 @@ uint32_t logring_skipped(void) { return skipped; }
 
 void logring_wipe(void)
 {
+#ifndef HOST
+    s_ble_log_on = false;                             // PLAN-024: stop the remote stream before the ring is gone
+#endif
     while (atomic_flag_test_and_set(&busy)) {}
     if (ring) memset(ring, 0, LOGRING_SIZE);
     head = 0;
@@ -274,3 +288,74 @@ void logring_wipe(void)
     for (int i = 0; i < NSECRETS; i++) if (secrets[i]) { memset(secrets[i], 0, strlen(secrets[i])); heap_caps_free(secrets[i]); secrets[i] = NULL; }
     atomic_flag_clear(&busy);
 }
+
+#ifndef HOST
+void logring_ble_enable(void)
+{
+    if (!ring) return;
+    s_ble_log_on = true;
+    s_ble_last_ms = 0;
+    // Prime the cursor with the last ~200 lines (same back-walk as cmd_logs).
+    uint32_t oldest = head > LOGRING_SIZE ? head - LOGRING_SIZE : 0;
+    uint32_t at = head;
+    int lines = 0;
+    while (at > oldest && lines <= BLE_LOG_BACKLOG_LINES) { at--; if (ring[at % LOGRING_SIZE] == '\n') lines++; }
+    if (lines > BLE_LOG_BACKLOG_LINES) at++;
+    s_ble_cursor = at < oldest ? oldest : at;
+}
+
+void logring_ble_disable(void)
+{
+    s_ble_log_on = false;
+}
+
+void logring_ble_pump(void)
+{
+    if (!s_ble_log_on || !ring) return;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    if (s_ble_last_ms && now - s_ble_last_ms < 20) return;   // at most 50 packets/s (~23 KB/s)
+
+    uint32_t oldest = head > LOGRING_SIZE ? head - LOGRING_SIZE : 0;
+    if (s_ble_cursor < oldest) s_ble_cursor = oldest;
+    if (s_ble_cursor >= head) return;
+
+    uint32_t from = s_ble_cursor, next = from;
+    char buf[BLE_LOG_PKT_MAX + 1];
+    int n = 0;
+    while (atomic_flag_test_and_set(&busy)) {}
+    uint32_t avail = head - from;
+    int cap = BLE_LOG_PKT_MAX - 4;                          // "#LG," prefix
+    if (avail < (uint32_t)cap) cap = (int)avail;
+    for (int i = 0; i < cap; i++) buf[i] = ring[(from + (uint32_t)i) % LOGRING_SIZE];
+    n = cap;
+    int cut = -1;
+    for (int i = 0; i < n; i++) if (buf[i] == '\n') cut = i;
+    if (cut >= 0) {
+        n = cut + 1;                                        // whole lines only
+        next = from + (uint32_t)n;
+    } else if (n > 0) {
+        // A single line longer than one packet: skip the whole line so no half-line garbage is emitted.
+        uint32_t end = from;
+        while (end < head && ring[end % LOGRING_SIZE] != '\n') end++;
+        if (end < head) end++;
+        n = cap - 1;
+        buf[n++] = '\n';
+        next = end;
+    }
+    atomic_flag_clear(&busy);
+    if (n <= 0) return;
+
+    char pkt[BLE_LOG_PKT_MAX + 1];
+    memcpy(pkt, "#LG,", 4);
+    memcpy(pkt + 4, buf, (size_t)n);
+    pkt[4 + n] = 0;
+    // Never advance the cursor on a failed notify: the next frame retries.
+    if (fig_bt_notify((const uint8_t *)pkt, (uint16_t)(4 + n)) != 0) return;
+    s_ble_cursor = next;
+    s_ble_last_ms = now;
+}
+#else
+void logring_ble_enable(void) {}
+void logring_ble_disable(void) {}
+void logring_ble_pump(void) {}
+#endif

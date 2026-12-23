@@ -10,6 +10,7 @@
 #include "fig_weather.h"
 #include "fig_cruise.h"
 #include "fig_userbg.h"
+#include "logring.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -507,6 +508,17 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     if (strncmp(text, "#CN,", 4) == 0) { fig__cruise_set_road(text + 4); return; }
     if (strncmp(text, "#CW,", 4) == 0) { fig__cruise_set_warn(text + 4); return; }
     if (strncmp(text, "#DIAL,", 6) == 0) { parse_dial(text); return; }
+    // PLAN-024: opt-in remote log stream (redacted ring lines only, throttled by logring_ble_pump).
+    if (strncmp(text, "#LOG,", 5) == 0) {
+        int on;
+        if (bt_parse_int(text + 5, &on, 0, 1)) {
+            if (on) logring_ble_enable(); else logring_ble_disable();
+            char ack[12];
+            snprintf(ack, sizeof ack, "LOG,%d", on);
+            send_text(ack);
+        }
+        return;
+    }
 
     uint64_t utc = 0;
     int offset = 0;

@@ -48,12 +48,18 @@ final class BleLink: NSObject, ObservableObject {
             if oldValue != isReady {
                 if isReady { TelemetryReporter.shared.start() } else { TelemetryReporter.shared.stop() }
             }
-            if oldValue && !isReady { Settings.shared.deviceDisconnected(); GRecorder.shared.linkLost() }
+            if oldValue && !isReady { Settings.shared.deviceDisconnected(); GRecorder.shared.linkLost(); remoteLogEnabled = false }
         }
     }
     @Published var sentCount = 0
     @Published var lastSent = ""
     @Published var screenStats = ""
+    // PLAN-024: 远程日志（wanted=用户开关，enabled=链路实际推送中；断线不清已显示内容）
+    @Published var remoteLogWanted = false
+    @Published private(set) var remoteLogEnabled = false
+    @Published private(set) var remoteLogLines: [String] = []
+    @Published private(set) var remoteLogBytes = 0
+    private let remoteLogMaxLines = 2000
     // iOS v0.6 圆屏每 2 秒回报的 "S,帧率,画一帧,推屏,屏幕MHz,画地图,画边框,快速刷屏,底图,核心数"（只在显示小地图时才发）
     @Published var screenFps = ""
     @Published var screenMHz = -1                   // -1 = 还不知道
@@ -406,6 +412,36 @@ final class BleLink: NSObject, ObservableObject {
     func sendOnce(_ msg: String) {
         enqueue(keyOf(msg), Data(msg.utf8))
         pump()
+    }
+
+    // MARK: - PLAN-024 远程日志
+
+    /// 用户开关：连接可用时立即下发；未连接时记住意图，认证后自动下发
+    func setRemoteLog(_ on: Bool) {
+        remoteLogWanted = on
+        if on {
+            if isReady && verified { sendOnce("#LOG,1") }
+        } else {
+            remoteLogEnabled = false
+            sendOnce("#LOG,0")
+        }
+    }
+
+    func clearRemoteLog() {
+        remoteLogLines.removeAll()
+        remoteLogBytes = 0
+    }
+
+    private func appendRemoteLog(_ block: String) {
+        for raw in block.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw)
+            if line.isEmpty { continue }
+            remoteLogLines.append(line)
+            remoteLogBytes += line.utf8.count + 1
+        }
+        if remoteLogLines.count > remoteLogMaxLines {
+            remoteLogLines.removeFirst(remoteLogLines.count - remoteLogMaxLines)
+        }
     }
 
     /// 圆屏屏幕数据线速度 40 / 60 / 80 MHz（圆屏保存后自动重启）
@@ -792,6 +828,16 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         if BleAuthenticatedReply.accepts(s), !verified {
             verified = true; Settings.shared.deviceAuthenticated(); syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
             Weather.shared.pushOnAuthenticated()   // PLAN-074：认证后主动推一次天气（定位未就绪时由定位回调兜底）
+            if remoteLogWanted { sendOnce("#LOG,1") }   // PLAN-024：重连后自动恢复远程日志
+        }
+        if s.hasPrefix("#LG,") {
+            appendRemoteLog(String(s.dropFirst(4)))
+            return
+        }
+        if s == "LOG,1" || s == "LOG,0" {
+            remoteLogEnabled = (s == "LOG,1")
+            if !remoteLogEnabled { remoteLogWanted = false }
+            return
         }
         if s == "CAP,GMOT,1" { gMotion.setCapability(); return }
         if s == "CAP,GLOG,1" { GRecorder.shared.setCapability(); return }

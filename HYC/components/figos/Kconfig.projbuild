@@ -28,10 +28,11 @@ config FIG_DEBUG_BT_RX
 
 config FIG_USER_BG
     bool "User cruise background upload"
-    default n
+    default y
     help
-        Accept the phone's bulk type=5 RGB565 background upload and store it in assets_0. Off by default:
-        HYC is moving the upload to RGB888, so type-5 frames are rejected until the iOS app is updated.
-        Compiles to FIG_FEATURE_USER_BG in fig_features.h (HOST build defaults it to 0 as well).
+        Accept the phone's bulk type=5 background upload. The MotoNav app sends an RGB565 payload (unchanged); the
+        board expands it to RGB888 once at commit and stores the image in figstore (PLAN-018 removed assets_0), so
+        drawing takes the same row-wise memcpy fast path as the built-in backgrounds. Compiles to FIG_FEATURE_USER_BG
+        in fig_features.h (the HOST build keeps it 0: the golden tests never upload).
 
 endmenu

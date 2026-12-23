@@ -1,6 +1,9 @@
 // PLAN-015: user cruise background over BLE bulk type=5. Mirrors MotoNav's BulkReceiver + UserBackground with HYC's
-// own primitives: part_open("assets_0") instead of a userbg partition, esp_rom_crc32_le instead of a hand-rolled CRC,
-// and fig_bt_notify for ACKs. No IRQ/heap work in the BLE callback: every frame is handed here from the frame loop.
+// own primitives: part_open("figstore") instead of a userbg partition (PLAN-018 deleted assets_0; figstore's 2 MiB is
+// otherwise unused since PLAN-012 dropped Link), esp_rom_crc32_le instead of a hand-rolled CRC, and fig_bt_notify for
+// ACKs. The vanilla MotoNav app uploads RGB565; the receiver expands it to RGB888 once at commit, so drawing takes
+// the same row-wise memcpy fast path as the built-in backgrounds. No IRQ/heap work in the BLE callback: every frame
+// is handed here from the frame loop.
 #include "fig_userbg.h"
 
 #include <stdio.h>
@@ -26,13 +29,13 @@ static const char *MAGIC = "HYCB";
 #define USERBG_DBG(...) do { } while (0)
 #endif
 
-static uint8_t *s_pixels;                               // PSRAM, FIG_USERBG_IMG_BYTES
+static uint8_t *s_pixels;                               // PSRAM, FIG_USERBG_STORE_BYTES (RGB888, drawn)
 static bool s_valid;
 
 // Reassembly state for the current upload (id/total/parts define a transfer; a mismatch restarts it).
 static uint8_t s_id;
 static uint32_t s_total, s_parts;
-static uint8_t *s_buf;                                  // PSRAM staging buffer
+static uint8_t *s_buf;                                  // PSRAM staging buffer (RGB565 payload; freed after commit)
 static uint8_t *s_mask;                                 // PSRAM, parts <= 4096 -> 512 bytes, one bit per seq
 static uint16_t s_got;                                  // distinct parts received
 
@@ -70,9 +73,9 @@ static bool alloc_staging(void)
 {
     if (!s_buf) {
 #ifdef HOST
-        s_buf = (uint8_t *)malloc(FIG_USERBG_IMG_BYTES);
+        s_buf = (uint8_t *)malloc(FIG_USERBG_WIRE_BYTES);
 #else
-        s_buf = (uint8_t *)heap_caps_malloc(FIG_USERBG_IMG_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_buf = (uint8_t *)heap_caps_malloc(FIG_USERBG_WIRE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #endif
     }
     if (!s_mask) {
@@ -85,28 +88,69 @@ static bool alloc_staging(void)
     return s_buf && s_mask;
 }
 
-static bool commit(const uint8_t *pixels, uint32_t total)
+static bool alloc_pixels(void)
+{
+    if (!s_pixels) {
+#ifdef HOST
+        s_pixels = (uint8_t *)malloc(FIG_USERBG_STORE_BYTES);
+#else
+        s_pixels = (uint8_t *)heap_caps_malloc(FIG_USERBG_STORE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    }
+    return s_pixels;
+}
+
+static void free_staging(void)
+{
+#ifdef HOST
+    free(s_buf); free(s_mask);
+#else
+    heap_caps_free(s_buf); heap_caps_free(s_mask);
+#endif
+    s_buf = NULL; s_mask = NULL;
+}
+
+// The app's RGB565 (native-endian uint16) expanded to the frame buffer's RGB888 byte order (R, G, B): the same
+// top-bit-replicated maths as image.c's rgb565 draw path, done once per upload so every draw is the rgb888 memcpy.
+static void expand_565_888(const uint8_t *src, uint8_t *dst)
+{
+    const uint16_t *s = (const uint16_t *)src;
+    for (int i = 0; i < FIG_USERBG_W * FIG_USERBG_H; i++, s++, dst += 3) {
+        uint8_t v = (uint8_t)((*s >> 11) & 0x1F); dst[0] = (uint8_t)((v << 3) | (v >> 2));
+        v = (uint8_t)((*s >> 5) & 0x3F);          dst[1] = (uint8_t)((v << 2) | (v >> 4));
+        v = (uint8_t)(*s & 0x1F);                 dst[2] = (uint8_t)((v << 3) | (v >> 2));
+    }
+}
+
+static bool commit(const uint8_t *staging, uint32_t total)
 {
     part_t p;
-    if (total != FIG_USERBG_IMG_BYTES) {                 // MotoNav: header declares a full 466x466 image
+    if (total != FIG_USERBG_WIRE_BYTES) {                 // the app's header declares a full 466x466 RGB565 image
         USERBG_DBG("commit bad total=%u\n", (unsigned)total);
         return false;
     }
-    if (!part_open("assets_0", &p) || p.size < FIG_USERBG_HEADER + FIG_USERBG_IMG_BYTES) {
-        USERBG_DBG("commit no assets_0 partition\n");
+    if (!part_open("figstore", &p) || p.size < FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES) {
+        USERBG_DBG("commit no figstore partition\n");
         return false;
     }
+    if (!alloc_pixels()) {
+        USERBG_DBG("commit psram alloc failed\n");
+        return false;
+    }
+    expand_565_888(staging, s_pixels);                    // stored and drawn as RGB888 from here on
+
     uint8_t h[FIG_USERBG_HEADER];
     memset(h, 0, sizeof h);
     memcpy(h, MAGIC, 4);
     h[4] = 1;                                           // valid
     h[5] = (uint8_t)(FIG_USERBG_W & 0xFF); h[6] = (uint8_t)(FIG_USERBG_W >> 8);
     h[7] = (uint8_t)(FIG_USERBG_H & 0xFF); h[8] = (uint8_t)(FIG_USERBG_H >> 8);
-    uint32_t crc = esp_rom_crc32_le(0, pixels, total);
-    for (int i = 0; i < 4; i++) { h[9 + i] = (uint8_t)(FIG_USERBG_IMG_BYTES >> (8 * i)); h[13 + i] = (uint8_t)(crc >> (8 * i)); }
+    uint32_t crc = esp_rom_crc32_le(0, s_pixels, FIG_USERBG_STORE_BYTES);
+    for (int i = 0; i < 4; i++) { h[9 + i] = (uint8_t)(FIG_USERBG_STORE_BYTES >> (8 * i)); h[13 + i] = (uint8_t)(crc >> (8 * i)); }
+    h[17] = FIG_USERBG_STORE_BPP;                       // 3: the image after the header is RGB888
 
-    // part_t.erase() is one 4 KB sector; MotoNav erases the whole [header, pixels) range.
-    if (!part_erase_range("assets_0", 0, FIG_USERBG_HEADER + FIG_USERBG_IMG_BYTES, NULL)) {
+    // part_t.erase() is one 4 KB sector; erase the whole [header, pixels) range before rewriting it.
+    if (!part_erase_range("figstore", 0, FIG_USERBG_HEADER + FIG_USERBG_STORE_BYTES, NULL)) {
         USERBG_DBG("commit erase failed\n");
         return false;
     }
@@ -114,23 +158,13 @@ static bool commit(const uint8_t *pixels, uint32_t total)
         USERBG_DBG("commit header write failed\n");
         return false;
     }
-    if (!p.write(p.ctx, FIG_USERBG_HEADER, pixels, total)) {
+    if (!p.write(p.ctx, FIG_USERBG_HEADER, s_pixels, FIG_USERBG_STORE_BYTES)) {
         USERBG_DBG("commit pixels write failed\n");
         return false;
     }
 
-    if (!s_pixels) {
-#ifdef HOST
-        s_pixels = (uint8_t *)malloc(FIG_USERBG_IMG_BYTES);
-#else
-        s_pixels = (uint8_t *)heap_caps_malloc(FIG_USERBG_IMG_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-#endif
-    }
-    if (!s_pixels) {
-        USERBG_DBG("commit psram alloc failed\n");
-        return false;
-    }
-    memcpy(s_pixels, pixels, total);
+    free_staging();                                     // the RGB565 staging is spent (the next upload re-allocs)
+    s_id = 0; s_total = 0; s_parts = 0; s_got = 0;
     s_valid = true;
     fig__cruise_user_bg_ready_set(true);
     USERBG_DBG("commit ok crc=%08x\n", (unsigned)crc);
@@ -154,7 +188,7 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
     uint32_t total = rd32(data + 7), off = rd32(data + 11);
     uint16_t chunk = (uint16_t)(len - 15);
 
-    if (total != FIG_USERBG_IMG_BYTES || parts == 0 || parts > 4096 || seq >= parts) {
+    if (total != FIG_USERBG_WIRE_BYTES || parts == 0 || parts > 4096 || seq >= parts) {
         fail(id, "size");
         return true;
     }
@@ -162,7 +196,7 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
     if (!alloc_staging()) { fail(id, "alloc"); return true; }
     if (!s_buf || s_id != id || s_total != total || s_parts != parts) {
         // A new transfer: stale bytes and the old seq bitmap must not leak into the image.
-        memset(s_buf, 0, FIG_USERBG_IMG_BYTES);
+        memset(s_buf, 0, FIG_USERBG_WIRE_BYTES);
         memset(s_mask, 0, 512);
         s_id = (uint8_t)id; s_total = total; s_parts = parts;
         s_got = 0;
@@ -209,22 +243,16 @@ void fig__userbg_init(void)
 #endif
     part_t p;
     uint8_t h[FIG_USERBG_HEADER];
-    if (!part_open("assets_0", &p) || !p.read(p.ctx, 0, h, sizeof h)) return;
+    if (!part_open("figstore", &p) || !p.read(p.ctx, 0, h, sizeof h)) return;
     if (memcmp(h, MAGIC, 4) != 0 || h[4] != 1) return;
     if (rd16(h + 5) != FIG_USERBG_W || rd16(h + 7) != FIG_USERBG_H) return;
-    if (rd32(h + 9) != FIG_USERBG_IMG_BYTES) return;
-    if (!alloc_staging()) return;
-    if (!p.read(p.ctx, FIG_USERBG_HEADER, s_buf, FIG_USERBG_IMG_BYTES)) return;
-    if (esp_rom_crc32_le(0, s_buf, FIG_USERBG_IMG_BYTES) != rd32(h + 13)) return;
-    if (!s_pixels) {
-#ifdef HOST
-        s_pixels = (uint8_t *)malloc(FIG_USERBG_IMG_BYTES);
-#else
-        s_pixels = (uint8_t *)heap_caps_malloc(FIG_USERBG_IMG_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-#endif
-    }
-    if (!s_pixels) return;
-    memcpy(s_pixels, s_buf, FIG_USERBG_IMG_BYTES);
+    if (rd32(h + 9) != FIG_USERBG_STORE_BYTES || h[17] != FIG_USERBG_STORE_BPP) return;   // an older RGB565 commit: ignore
+    if (!alloc_pixels()) return;
+    part_bulk(true);                        // 636 KB at boot: 4 KB internal-buffer steps, not 256 B pieces (part.c)
+    bool ok = p.read(p.ctx, FIG_USERBG_HEADER, s_pixels, FIG_USERBG_STORE_BYTES);
+    part_bulk(false);
+    if (!ok) return;
+    if (esp_rom_crc32_le(0, s_pixels, FIG_USERBG_STORE_BYTES) != rd32(h + 13)) return;
     s_valid = true;
     fig__cruise_user_bg_ready_set(true);
 }
