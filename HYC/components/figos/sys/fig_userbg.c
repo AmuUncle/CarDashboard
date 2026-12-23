@@ -69,7 +69,7 @@ static void fail(int kind, int id, const char *reason)
     USERBG_DBG("fail id=%d reason=%s\n", id, reason);
     char b[32];
     // PLAN-023A: the splash's failures say SPERR so the phone never routes them to the background's state.
-    snprintf(b, sizeof b, "%s,%s", kind == 6 ? "SPERR" : "BGERR", reason);
+    snprintf(b, sizeof b, "%s,%s", kind == 7 ? "SPERR" : "BGERR", reason);
     send_text(b);
     ack_frame(kind, id);                                // let the phone's chunk queue finish
 }
@@ -225,8 +225,8 @@ static void expand_565_888(const uint8_t *src, uint8_t *dst)
 static bool commit(const uint8_t *staging, uint32_t total, int kind)
 {
     part_t p;
-    uint32_t off = kind == 6 ? FIG_USERSPLASH_OFF : 0;   // PLAN-023A: the splash has its own slot in figstore
-    const char *magic = kind == 6 ? MAGIC_SPLASH : MAGIC;
+    uint32_t off = kind == 7 ? FIG_USERSPLASH_OFF : 0;   // PLAN-023A: the splash has its own slot in figstore
+    const char *magic = kind == 7 ? MAGIC_SPLASH : MAGIC;
     if (total != FIG_USERBG_WIRE_BYTES) {                 // the app's header declares a full 466x466 RGB565 image
         USERBG_DBG("commit bad total=%u\n", (unsigned)total);
         return false;
@@ -286,7 +286,7 @@ static bool commit(const uint8_t *staging, uint32_t total, int kind)
     s_id = 0; s_kind = 0; s_total = 0; s_parts = 0; s_got = 0;
 
     // PLAN-023A: the splash is only read at the next boot (fig__usersplash_load): nothing live to point at it.
-    if (kind == 6) {
+    if (kind == 7) {
         USERBG_DBG("splash commit ok crc=%08x\n", (unsigned)crc);
         return true;
     }
@@ -302,15 +302,16 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
 {
 #if !FIG_FEATURE_USER_BG
     // Compile-time off: consume the bulk frames so the phone's queue finishes, but never accept an image.
-    if (data && len >= 3 && data[0] == 'M' && (data[1] == 5 || data[1] == 6)) {
+    if (data && len >= 3 && data[0] == 'M' && (data[1] == 5 || data[1] == 7)) {
         static bool warned;
-        if (!warned) { warned = true; send_text(data[1] == 6 ? "SPERR,disabled" : "BGERR,disabled"); }
+        if (!warned) { warned = true; send_text(data[1] == 7 ? "SPERR,disabled" : "BGERR,disabled"); }
         ack_frame(data[1], data[2]);
     }
     return true;
 #endif
-    if (!data || len < 15 || data[0] != 'M' || (data[1] != 5 && data[1] != 6)) return false;
-    int kind = data[1];                                 // 5: cruise background, 6: boot splash (PLAN-023A)
+    if (!data || len < 15 || data[0] != 'M' || (data[1] != 5 && data[1] != 7)) return false;
+    int kind = data[1];                                 // 5: cruise background, 7: boot splash (PLAN-023A; 6 is the
+                                                        // phone's album cover, MotoNav's bulks[6] — never take it)
     int id = data[2];
     uint16_t parts = rd16(data + 3), seq = rd16(data + 5);
     uint32_t total = rd32(data + 7), off = rd32(data + 11);
@@ -353,17 +354,17 @@ bool fig__userbg_feed(const uint8_t *data, uint16_t len)
         free_staging();
         s_id = 0; s_kind = 0; s_total = 0; s_parts = 0; s_got = 0;
         // kind 5: commit left s_valid/ready false (its slot was erased) and they stay false — drawing uses the
-        // built-in background until the next boot's fig__userbg_init or a good commit. kind 6 never touched them.
+        // built-in background until the next boot's fig__userbg_init or a good commit. kind 7 never touched them.
         fail(kind, id, "write");
         return true;
     }
-    if (kind == 6) send_text("SP,2,3");                // PLAN-023A: the phone's splash-complete signal (used at next boot)
+    if (kind == 7) send_text("SP,2,3");               // PLAN-023A: the phone's splash-complete signal (used at next boot)
     else {
         fig__cruise_set_bg(FIG_CRUISE_BG_USER);         // upload completes and selects the new background (NVS too)
         send_text("BG,2,3");
     }
     ack_frame(kind, id);
-    USERBG_DBG("sent %s and K,%d\n", kind == 6 ? "SP,2,3" : "BG,2,3", id);
+    USERBG_DBG("sent %s and K,%d\n", kind == 7 ? "SP,2,3" : "BG,2,3", id);
     return true;
 }
 

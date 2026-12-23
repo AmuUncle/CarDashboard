@@ -1085,7 +1085,7 @@ static void show_boot_splash(void)
 {
     int64_t t = esp_timer_get_time();
     gfx_begin();                                        // fresh frame: fb cleared, dirty tracking reset
-    // PLAN-023A: a splash the phone uploaded (BLE bulk type=6, its figstore slot) wins; the linked-in logo is the
+    // PLAN-023A: a splash the phone uploaded (BLE bulk type=7, its figstore slot) wins; the linked-in logo is the
     // fallback. One read pass into the frame, ~40 ms of flash time (fig_userbg.c), the watchdog fed inside it.
     extern bool fig__usersplash_load(uint8_t *dst);
     bool user = fig__usersplash_load(gfx_rgb());

@@ -5,9 +5,10 @@
 // PLAN-020 §10.9): no big PSRAM buffer stays resident (a PSRAM copy only stands in when the map fails), and commit
 // frees the staging before anything else, so uploads never need two big buffers at once. All work happens on the
 // frame loop (never in a BLE callback).
-// PLAN-023A: the same receiver takes a boot splash as bulk type=6. It shares the staging and the state machine and
-// commits to a second slot in figstore (FIG_USERSPLASH_OFF, header magic HYCS). The splash is not drawn live and
-// never mapped: os.c's show_boot_splash reads the slot once at the next boot (fig__usersplash_load).
+// PLAN-023A: the same receiver takes a boot splash as bulk type=7 (6 is the album cover). It shares the staging and
+// the state machine and commits to a second slot in figstore (FIG_USERSPLASH_OFF, header magic HYCS). The splash
+// is not drawn live and never mapped: os.c's show_boot_splash reads the slot once at the next boot
+// (fig__usersplash_load).
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

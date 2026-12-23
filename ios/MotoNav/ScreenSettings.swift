@@ -384,7 +384,7 @@ struct ScreenBootSettings: View {
             }.tint(AppTheme.cyan)
             Text(settings.bootStatus).font(.caption).foregroundColor(AppTheme.sub)
         }
-        // PLAN-023A：用户上传开屏图（bulk type=6 → 固件 figstore HYCS 槽）。
+        // PLAN-023A：用户上传开屏图（bulk type=7 → 固件 figstore HYCS 槽；6 被专辑封面占用）。
         CardView {
             Text("自定义开屏图").foregroundColor(AppTheme.text).bold()
             Button(splashBusy ? "上传中…" : "选图并上传") { showSplashPicker = true }

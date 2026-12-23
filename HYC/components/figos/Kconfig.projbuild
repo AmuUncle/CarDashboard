@@ -30,7 +30,7 @@ config FIG_USER_BG
     bool "User cruise background and boot splash upload"
     default y
     help
-        Accept the phone's bulk type=5 background upload (and PLAN-023A's type=6 boot splash, the same receiver).
+        Accept the phone's bulk type=5 background upload (and PLAN-023A's type=7 boot splash, the same receiver).
         The MotoNav app sends an RGB565 payload (unchanged); the board expands it to RGB888 once at commit and
         stores the image in figstore (PLAN-018 removed assets_0), so drawing takes the same row-wise memcpy fast
         path as the built-in backgrounds; the splash sits in its own slot and goes on the panel at the next boot.

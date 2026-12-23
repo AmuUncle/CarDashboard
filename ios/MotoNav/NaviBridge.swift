@@ -1238,13 +1238,13 @@ final class NaviBridge: NSObject, ObservableObject {
 
     private var bgUploadId = 0
 
-    // MARK: - PLAN-023A 用户上传开屏图（同一条 bulk 链路，type=6，存固件 figstore 的独立槽位）
+    // MARK: - PLAN-023A 用户上传开屏图（同一条 bulk 链路，type=7，存固件 figstore 的独立槽位；6 被专辑封面占用）
     @Published var bootSplashUploadState: BgUploadState = .idle
     private var bootSplashUploadTimer: Timer?
     private var bootSplashUploadId = 0
-    static let bootSplashUploadType = 6   // 固件 fig_userbg.c：'M' 帧 type=6 → HYCS 槽，下次开机生效
+    static let bootSplashUploadType = 7   // 固件 fig_userbg.c：'M' 帧 type=7 → HYCS 槽，下次开机生效
 
-    /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,6,<id> 由 BleLink 的分片队列消化）。
+    /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,7,<id> 由 BleLink 的分片队列消化）。
     func uploadBootSplash(_ rgb565: Data) {
         guard BleLink.shared.isReady, BleLink.shared.verified else {
             bootSplashUploadState = .failed("请先连接圆屏")
