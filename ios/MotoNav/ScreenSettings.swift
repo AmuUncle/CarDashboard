@@ -391,22 +391,26 @@ struct ScreenBootSettings: View {
                 .disabled(!connected || splashBusy)
                 .foregroundColor(AppTheme.cyan)
             Text(splashStatusText).font(.caption).foregroundColor(AppTheme.sub)
-            Text("图片按原始尺寸居中显示在黑底上（不放大，超大图缩到屏幕内），上传后下次开机生效；无有效自定义图时显示内置 logo。")
+            Text("拖动调整位置、双指或滑杆缩放，圆内为圆屏实际显示区；不暗化，上传后下次开机生效；无有效自定义图时显示内置 logo。")
                 .font(.caption).foregroundColor(AppTheme.sub)
         }
+        // PLAN-023A：与巡航背景共用同一套选图→裁剪→缩放流程，只换用途（不暗化、全黑防御放宽）。
         .sheet(isPresented: $showSplashPicker) {
-            CruiseBackgroundPicker { result in
-                showSplashPicker = false                     // 同一个 sheet 只 present 一次，选完即收（无裁剪环节）
-                switch result {
-                case .failure(let reason):
-                    if !reason.isEmpty { AppErrorCenter.shared.show(reason) }   // 空原因 = 用户取消，静默
-                case .success(let img):
-                    switch CruiseBackgroundUploader.encodeSplash(img) {
-                    case .failure(let reason): AppErrorCenter.shared.show("开屏图处理失败：\(reason)")
-                    case .success(let rgb): navi.uploadBootSplash(rgb)   // 失败由回包/超时弹窗
+            CruiseBgFlowView(
+                purpose: .bootSplash,
+                onConfirm: { rgb in
+                    showSplashPicker = false
+                    navi.uploadBootSplash(rgb)               // 失败由回包/超时弹窗
+                },
+                onFailure: { msg in
+                    showSplashPicker = false
+                    // 与 ContentView 背景上传一致：等 sheet 收完再弹，否则根 View alert 会被遮住。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        AppErrorCenter.shared.show("开屏图处理失败：\(msg)")
                     }
-                }
-            }
+                },
+                onCancel: { showSplashPicker = false }
+            )
         }
         CardView {
             Text("提示音与音量").foregroundColor(AppTheme.text).bold()

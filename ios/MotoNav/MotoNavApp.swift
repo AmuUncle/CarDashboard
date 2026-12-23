@@ -55,7 +55,7 @@ struct MotoNavApp: App {
                 NaviBridge.shared.bgUploadReply(ok: false, reason: p.count >= 2 ? String(p[1]) : "上传失败")
                 return
             }
-            // PLAN-023A：开屏图（bulk type=6）回包：成功 "SP,2,3"，失败 "SPERR,<原因>"。下次开机生效。
+            // PLAN-023A：开屏图（bulk type=7）回包：成功 "SP,2,3"，失败 "SPERR,<原因>"。下次开机生效。
             if p.first == "SP", p.count >= 2, p[1] == "2" {
                 NaviBridge.shared.bootSplashReply(ok: true)
                 return

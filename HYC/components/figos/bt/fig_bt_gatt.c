@@ -376,6 +376,43 @@ static void parse_guidance_g(const char *p)
     fig__guidance_set_light(d);
 }
 
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void parse_guidance_j(const char *p)
+{
+    // "#j,<hexpairs>" is the lane board: two hex chars per lane (background, foreground code), 8 lanes max.
+    // A bare "#j" clears it. A malformed pair drops the whole frame (MotoNav CommandReceiver).
+    p += 2;
+    if (*p != ',') { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+    p++;
+    uint8_t bg[8], fr[8];
+    int n = 0;
+    while (p[0] && p[1] && n < 8) {
+        int a = hexv(p[0]), b = hexv(p[1]);
+        if (a < 0 || b < 0) { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+        bg[n] = (uint8_t)a; fr[n] = (uint8_t)b; n++;
+        p += 2;
+    }
+    if (*p || n == 0) { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+    fig__guidance_set_lanes(bg, fr, n);
+}
+
+static void parse_guidance_h(const char *p)
+{
+    // "#h,<min>" shows "FASTER ROUTE -Xmin"; a bare "#h" clears it.
+    p += 2;
+    if (*p != ',') { fig__guidance_set_faster(-1); return; }
+    int min;
+    if (!bt_parse_int(p + 1, &min, 0, 999)) return;
+    fig__guidance_set_faster(min);
+}
+
 static bool parse_guidance_maneuver(const char *text)
 {
     // A bare maneuver frame starts with a direction code, so it is the only thing that can reach here without a
@@ -564,6 +601,10 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     // handled in the fallthrough below.
     if (strncmp(text, "#NA,", 4) == 0) { parse_guidance_na(text); return; }
     if (strncmp(text, "#g", 2) == 0) { parse_guidance_g(text); return; }
+    if (strncmp(text, "#j", 2) == 0) { parse_guidance_j(text); return; }
+    if (strncmp(text, "#y,", 3) == 0) { fig__guidance_set_reroute(text[3] != '0'); return; }
+    if (strncmp(text, "#h", 2) == 0) { parse_guidance_h(text); return; }
+    if (strncmp(text, "#x,", 3) == 0) { fig__guidance_set_gps(text[3] != '0'); return; }
     if (strncmp(text, "#DIAL,", 6) == 0) { parse_dial(text); return; }
     // PLAN-024: opt-in remote log stream (redacted ring lines only, throttled by logring_ble_pump).
     if (strncmp(text, "#LOG,", 5) == 0) {

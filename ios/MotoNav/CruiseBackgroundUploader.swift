@@ -291,52 +291,36 @@ enum CruiseBackgroundUploader {
 
     // MARK: - PLAN-023A 自定义开屏图
 
-    /// 开屏构图（与固件 tools/gen_splash.py 同一规则）：**不放大**，原尺寸居中贴黑底 466×466；
-    /// 仅当原图超过 466 时等比缩到能放下。不暗化——开屏没有叠字需求，保留 logo 本色。
-    static func renderCentered(_ image: UIImage, side: Int = 466) -> ValueResult<UIImage> {
-        guard let cg = normalized(image).cgImage else { return .failure("图片没有可用的像素数据") }
-        let iw = CGFloat(cg.width), ih = CGFloat(cg.height)
-        guard iw > 0, ih > 0 else { return .failure("图片尺寸无效（宽或高为 0）") }
-        let s = CGFloat(side)
-        var dw = iw, dh = ih
-        if max(iw, ih) > s {                              // 只缩不放大，等比
-            let k = s / max(iw, ih)
-            dw = max(1, (iw * k).rounded()); dh = max(1, (ih * k).rounded())
-        }
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        var buf = [UInt8](repeating: 0, count: side * side * 4)
+    /// 开屏图全黑防御阈值：大片黑底属正常，放宽到 1/40（对比背景默认 1/2）。
+    static let splashMinNonBlack = (466 * 466) / 40
+
+    /// 预览用：判断渲染结果是否不是「几乎全黑」，与 rgb565Detailed(minNonBlack:) 判据一致；
+    /// 确认上传时仍由 rgb565Detailed 实际转码再校验一次，保证所见即所得。
+    static func hasVisibleContent(_ rendered: UIImage, minNonBlack: Int = splashMinNonBlack) -> Bool {
+        guard let cg = rendered.cgImage else { return false }
+        let side = self.side
+        let count = side * side
+        var rgba = [UInt8](repeating: 0, count: count * 4)
         var drew = false
-        buf.withUnsafeMutableBytes { raw in
-            guard let p = raw.baseAddress,
-                  let ctx = CGContext(data: p, width: side, height: side,
+        rgba.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            guard let ctx = CGContext(data: base, width: side, height: side,
                                       bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: srgb,
+                                      space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))             // 显式铺黑当背景
-            ctx.interpolationQuality = (dw == iw && dh == ih) ? .none : .high   // 原尺寸不插值，缩放才高质量
-            ctx.draw(cg, in: CGRect(x: (s - dw) / 2, y: (s - dh) / 2, width: dw, height: dh))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
             drew = true
         }
-        guard drew else { return .failure("渲染失败：无法创建绘图上下文，请重启 App 后重试") }
-        guard let provider = CGDataProvider(data: Data(buf) as CFData),
-              let outCG = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: side * 4, space: srgb,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false,
-                                  intent: .defaultIntent) else {
-            return .failure("渲染失败：无法生成输出图像，请换一张图片")
+        guard drew else { return false }
+        var nonBlack = 0
+        var i = 0
+        for _ in 0..<count {
+            let r = UInt16(rgba[i] >> 3)
+            let g = UInt16(rgba[i + 1] >> 2)
+            let b = UInt16(rgba[i + 2] >> 3)
+            i += 4
+            if ((r << 11) | (g << 5) | b) != 0 { nonBlack += 1 }
         }
-        return .success(UIImage(cgImage: outCG))
-    }
-
-    /// 开屏图完整链路：原尺寸居中合成 → RGB565 小端（全黑防御放宽到 1/40，大片黑底属正常）。
-    /// 失败带具体原因，供设置页显示。
-    static func encodeSplash(_ image: UIImage) -> ValueResult<Data> {
-        switch renderCentered(image) {
-        case .failure(let reason): return .failure(reason)
-        case .success(let rendered):
-            return rgb565Detailed(rendered, minNonBlack: (side * side) / 40)
-        }
+        return nonBlack > minNonBlack
     }
 }

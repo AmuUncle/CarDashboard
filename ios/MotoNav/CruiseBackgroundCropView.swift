@@ -11,10 +11,18 @@ import UIKit
 //                    改为按屏宽算出的固定方块，尺寸永不为 0；并加预览亮度兜底检测。
 // Swift 6：逃逸闭包内引用实例属性一律显式 self.。
 
-/// 上传背景的唯一入口容器：选图 → 裁剪，全程在同一个 sheet 内换内容。
+/// 同一套裁剪/缩放上传流程的两个用途：巡航背景（可暗化）与自定义开屏图（不暗化、全黑防御放宽）。
+/// PLAN-023A：开屏图复用背景的选图→裁剪→确认交互，只是转码判据与标题不同。
+enum ImageUploadPurpose {
+    case cruiseBackground
+    case bootSplash
+}
+
+/// 上传背景/开屏图的唯一入口容器：选图 → 裁剪，全程在同一个 sheet 内换内容。
 /// 这是「选完没反应」的根因修复——原来关 sheet A 的同时开 sheet B 会撞同一帧被丢弃。
 /// 现在 sheet 只 present 一次，内部 @State 切换视图，不涉及任何 present/dismiss。
 struct CruiseBgFlowView: View {
+    var purpose: ImageUploadPurpose = .cruiseBackground
     let onConfirm: (Data) -> Void       // 已转码 RGB565 小端
     let onFailure: (String) -> Void     // 具体失败原因（由调用方关 sheet 后弹窗）
     let onCancel: () -> Void
@@ -26,6 +34,7 @@ struct CruiseBgFlowView: View {
             if let img = source {
                 CruiseBackgroundCropView(
                     source: img,
+                    purpose: self.purpose,
                     onConfirm: { result in
                         switch result {
                         case .success(let rgb): self.onConfirm(rgb)
@@ -52,6 +61,7 @@ struct CruiseBgFlowView: View {
 
 struct CruiseBackgroundCropView: View {
     let source: UIImage
+    var purpose: ImageUploadPurpose = .cruiseBackground
     let onConfirm: (ValueResult<Data>) -> Void  // PLAN-055：成功 Data / 失败原因
     let onCancel: () -> Void
 
@@ -153,11 +163,14 @@ struct CruiseBackgroundCropView: View {
                             self.rebuild()
                         }
                     // T-079：暗化开关放在缩放控件底部。默认关闭、仅当前图片生效。
-                    Toggle(isOn: $darken) {
-                        Text("暗化背景（白色数字更清晰）").font(.caption2).foregroundColor(AppTheme.sub)
+                    // PLAN-023A：开屏图没有叠字需求，保留本色，不显示暗化开关。
+                    if self.purpose == .cruiseBackground {
+                        Toggle(isOn: $darken) {
+                            Text("暗化背景（白色数字更清晰）").font(.caption2).foregroundColor(AppTheme.sub)
+                        }
+                        .toggleStyle(SwitchToggleStyle(tint: AppTheme.accent))
+                        .onChange(of: darken) { _ in self.rebuild() }
                     }
-                    .toggleStyle(SwitchToggleStyle(tint: AppTheme.accent))
-                    .onChange(of: darken) { _ in self.rebuild() }
                 }
                 .padding(.horizontal, 20)
 
@@ -175,7 +188,7 @@ struct CruiseBackgroundCropView: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical)
-            .navigationTitle("裁剪背景")
+            .navigationTitle(Text(self.purpose == .bootSplash ? "裁剪开屏图" : "裁剪背景"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -199,7 +212,7 @@ struct CruiseBackgroundCropView: View {
             // 拖拽过程中的失败只在框内显示错误文字，避免弹窗风暴。
             if self.previewError != nil { self.showErrorAlert = true }
         }
-        .alert("背景预览失败", isPresented: $showErrorAlert) {
+        .alert(Text(self.purpose == .bootSplash ? "开屏图预览失败" : "背景预览失败"), isPresented: $showErrorAlert) {
             Button("确定", role: .cancel) {}
         } message: {
             Text(self.previewError ?? "")
@@ -212,18 +225,30 @@ struct CruiseBackgroundCropView: View {
         self.cachedBox = b
         let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
-        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: self.darken) {
+        let useDarken = self.purpose == .cruiseBackground ? self.darken : false
+        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: useDarken) {
         case .success(let img):
             // PLAN-056：render 返回成功但整张图几乎全黑时也算失败——
-            // 否则用户只能盯着一个黑框，没有任何可行动信息。阈值取得很低（8/255），
-            // 正常夜景照片（暗化到 targetLuma≈45）不会被误判。
-            let luma = CruiseBackgroundUploader.averageLuma(img)
-            if luma < 8 {
-                self.preview = nil
-                self.previewError = "预览几乎全黑（源图 \(Int(self.source.size.width))×\(Int(self.source.size.height))，亮度 \(Int(luma))）。请换一张照片，或点「重置」后重试。"
+            // 否则用户只能盯着一个黑框，没有任何可行动信息。
+            // 背景阈值取得很低（8/255）；开屏图大片黑底属正常，改用非黑像素 > 1/40 判据，
+            // 与 rgb565Detailed(minNonBlack:) 一致。
+            if self.purpose == .bootSplash {
+                if CruiseBackgroundUploader.hasVisibleContent(img) {
+                    self.preview = img
+                    self.previewError = nil
+                } else {
+                    self.preview = nil
+                    self.previewError = "预览内容过少（源图 \(Int(self.source.size.width))×\(Int(self.source.size.height))）。请换一张含清晰图案的图片，或点「重置」后重试。"
+                }
             } else {
-                self.preview = img
-                self.previewError = nil
+                let luma = CruiseBackgroundUploader.averageLuma(img)
+                if luma < 8 {
+                    self.preview = nil
+                    self.previewError = "预览几乎全黑（源图 \(Int(self.source.size.width))×\(Int(self.source.size.height))，亮度 \(Int(luma))）。请换一张照片，或点「重置」后重试。"
+                } else {
+                    self.preview = img
+                    self.previewError = nil
+                }
             }
         case .failure(let msg):
             self.preview = nil
@@ -236,13 +261,17 @@ struct CruiseBackgroundCropView: View {
         let b = self.cachedBox > 0 ? self.cachedBox : self.boxSide
         let k = CGFloat(CruiseBackgroundUploader.side) / b
         let outOffset = CGSize(width: self.offset.width * k, height: self.offset.height * k)
-        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: self.darken) {
+        let isSplash = self.purpose == .bootSplash
+        switch CruiseBackgroundUploader.renderDetailed(self.source, scale: self.scale, offset: outOffset, darken: !isSplash && self.darken) {
         case .failure(let msg):
             self.onConfirm(.failure(msg))
             return
         case .success(let rendered):
-            switch CruiseBackgroundUploader.rgb565Detailed(rendered) {
-            case .success(let rgb): self.onConfirm(.success(rgb))
+            let rgb = isSplash
+                ? CruiseBackgroundUploader.rgb565Detailed(rendered, minNonBlack: CruiseBackgroundUploader.splashMinNonBlack)
+                : CruiseBackgroundUploader.rgb565Detailed(rendered)
+            switch rgb {
+            case .success(let data): self.onConfirm(.success(data))
             case .failure(let msg): self.onConfirm(.failure(msg))
             }
         }

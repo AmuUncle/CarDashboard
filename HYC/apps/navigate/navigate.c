@@ -12,10 +12,10 @@
 
 #define NAV_ARROW_CX 233.0f        // the arrow's centre in the 466 reference space
 #define NAV_ARROW_CY 150.0f
-#define NAV_NUM_CY   250.0f        // the big distance number
-#define NAV_UNIT_CY  298.0f        // its unit (km / m)
-#define NAV_ROAD_CY  344.0f        // the next road name
-#define NAV_TRIP_CY  396.0f        // the whole-route trip line
+#define NAV_NUM_CY   270.0f        // the big distance number
+#define NAV_UNIT_CY  318.0f        // its unit (km / m)
+#define NAV_ROAD_CY  364.0f        // the next road name
+#define NAV_TRIP_CY  416.0f        // the whole-route trip line
 
 static const fig_screen_t MAIN;
 
@@ -51,49 +51,88 @@ static float chord_half(float y)
     return v < 0 ? 0 : sqrtf(v);
 }
 
-// The maneuver direction codes (iOS NaviBridge.iconToDir). A canonical arrow points straight up (0°); the turn angle
-// rotates it clockwise (left is negative), matching fig_gfx's screen-space convention (y grows down).
-static float dir_angle(const char *d)
+// ---------- the still part: background, arrow, placeholder ----------
+
+// The maneuver arrows are drawn like Amap's: a thick rounded shaft (a stem that elbows into the turn, or a hook for
+// the u-turn) closed by a filled triangular head — built per direction code from geometry, not one straight arrow
+// spun around. fig_gfx_polyline gives the round elbow joins. Every point is in the 466 reference space, mapped through
+// f (FIG_X/FIG_Y) with the stroke width scaled by f->k.
+
+// Stroke a reference-space shaft (up to 12 points) through the transform, round joins.
+static void stroke_shaft(const fig_xf_t *f, float a, fig_color_t c, const float *p, int n, float w)
 {
-    if (!strcmp(d, "R")) return 90.0f;
-    if (!strcmp(d, "SR")) return 45.0f;
-    if (!strcmp(d, "L")) return -90.0f;
-    if (!strcmp(d, "SL")) return -45.0f;
-    if (!strcmp(d, "U")) return 180.0f;
-    return 0.0f;                                            // "S", "A" and anything else: straight ahead
+    float q[2 * 12];
+    if (n > 12) n = 12;
+    for (int i = 0; i < n; i++) { q[2 * i] = FIG_X(f, p[2 * i]); q[2 * i + 1] = FIG_Y(f, p[2 * i + 1]); }
+    fig_gfx_polyline(q, n, w * f->k, c, a);              // figos-lint: allow (through FIG_X/FIG_Y and f->k)
 }
 
-// ---------- the still part: background, arrow, placeholder ----------
+// A filled arrowhead whose apex sits `len` ahead of the shaft end (ex, ey), pointing along (dx, dy) (reference space).
+static void draw_head(const fig_xf_t *f, float a, fig_color_t c, float ex, float ey, float dx, float dy, float len, float hw)
+{
+    float l = sqrtf(dx * dx + dy * dy);
+    if (l < 1e-4f) { dx = 0.0f; dy = -1.0f; l = 1.0f; }  // degenerate: point up
+    dx /= l; dy /= l;
+    float px = -dy, py = dx;                             // perpendicular across the head's base
+    float tri[6] = {
+        FIG_X(f, ex + dx * len),       FIG_Y(f, ey + dy * len),
+        FIG_X(f, ex + px * hw),        FIG_Y(f, ey + py * hw),
+        FIG_X(f, ex - px * hw),        FIG_Y(f, ey - py * hw),
+    };
+    fig_gfx_fill_poly(tri, 3, c, a);                     // figos-lint: allow (through FIG_X/FIG_Y)
+}
 
 static void draw_arrow(const fig_xf_t *f, float a, const fig_guidance_t *g)
 {
     const fig_theme_t *th = fig_theme();
-    float k = f->k;
+    fig_color_t c = th->primary;
     float cx = NAV_ARROW_CX, cy = NAV_ARROW_CY;
 
     // Arrive: a destination mark (a ring with a dot) instead of a turning arrow.
     if (!strcmp(g->dir, "A")) {
-        fig_circle(f, cx, cy, 48, th->primary, a);
+        fig_circle(f, cx, cy, 48, c, a);
         fig_circle(f, cx, cy, 34, fig_color_dim(th->onSurface, 0.05f), a);   // punch the ring, matching the backdrop
-        fig_circle(f, cx, cy, 15, th->primary, a);
+        fig_circle(f, cx, cy, 15, c, a);
         return;
     }
 
-    // One canonical up-arrow, rotated about (cx, cy) by the turn angle, then mapped through f.
-    float deg = isnan(g->angle) ? dir_angle(g->dir) : g->angle;
-    float rad = deg * FIG_PI / 180.0f, cs = cosf(rad), sn = sinf(rad);
-#define ROX(px, py) (cx + ((px) - cx) * cs - ((py) - cy) * sn)
-#define ROY(px, py) (cy + ((px) - cx) * sn + ((py) - cy) * cs)
-    float tipx = ROX(cx, cy - 60), tipy = ROY(cx, cy - 60);           // the point
-    float hlx = ROX(cx - 30, cy - 14), hly = ROY(cx - 30, cy - 14);   // head's left base
-    float hrx = ROX(cx + 30, cy - 14), hry = ROY(cx + 30, cy - 14);   // head's right base
-    float shx = ROX(cx, cy - 14), shy = ROY(cx, cy - 14);             // the shaft's top (the head's middle)
-    float sbx = ROX(cx, cy + 58), sby = ROY(cx, cy + 58);             // the shaft's bottom
-    fig_gfx_line(FIG_X(f, shx), FIG_Y(f, shy), FIG_X(f, sbx), FIG_Y(f, sby), 17 * k, th->primary, a);   // figos-lint: allow (through FIG_X/FIG_Y and f->k)
-    float head[6] = { FIG_X(f, tipx), FIG_Y(f, tipy), FIG_X(f, hlx), FIG_Y(f, hly), FIG_X(f, hrx), FIG_Y(f, hry) };
-    fig_gfx_fill_poly(head, 3, th->primary, a);                        // figos-lint: allow (through FIG_X/FIG_Y)
-#undef ROX
-#undef ROY
+    const float W = 28.0f, HL = 34.0f, HW = 31.0f;       // shaft width, head length, head half-width (reference px)
+    float yB = cy + 62.0f, yE = cy - 24.0f;              // the stem's base (bottom) and its elbow height
+
+    if (!strcmp(g->dir, "L")) {                          // up, then a hard left
+        float p[] = { cx, yB, cx, yE, cx - 52.0f, yE };
+        stroke_shaft(f, a, c, p, 3, W);
+        draw_head(f, a, c, p[4], p[5], -1.0f, 0.0f, HL, HW);
+    } else if (!strcmp(g->dir, "R")) {                   // up, then a hard right
+        float p[] = { cx, yB, cx, yE, cx + 52.0f, yE };
+        stroke_shaft(f, a, c, p, 3, W);
+        draw_head(f, a, c, p[4], p[5], 1.0f, 0.0f, HL, HW);
+    } else if (!strcmp(g->dir, "SL")) {                  // a shallow bend to the upper-left
+        float p[] = { cx, yB, cx, cy + 4.0f, cx - 42.0f, cy - 46.0f };
+        stroke_shaft(f, a, c, p, 3, W);
+        draw_head(f, a, c, p[4], p[5], -42.0f, -50.0f, HL, HW);
+    } else if (!strcmp(g->dir, "SR")) {                  // a shallow bend to the upper-right
+        float p[] = { cx, yB, cx, cy + 4.0f, cx + 42.0f, cy - 46.0f };
+        stroke_shaft(f, a, c, p, 3, W);
+        draw_head(f, a, c, p[4], p[5], 42.0f, -50.0f, HL, HW);
+    } else if (!strcmp(g->dir, "U")) {                   // up the right stem, a hook over the top, down, head pointing down
+        float r = 32.0f, uy = cy - 16.0f;
+        float p[2 * 12]; int n = 0;
+        p[n++] = cx + r; p[n++] = yB;                    // base of the right stem
+        p[n++] = cx + r; p[n++] = uy;                    // where the hook begins
+        for (int i = 1; i < 8; i++) {                    // the top arc, sampled (first point already placed)
+            float ang = (float)i / 7.0f * FIG_PI;
+            p[n++] = cx + r * cosf(ang);
+            p[n++] = uy - r * sinf(ang);
+        }
+        p[n++] = cx - r; p[n++] = uy + 40.0f;            // down the left stem
+        stroke_shaft(f, a, c, p, n / 2, W);              // n counts coordinates; stroke_shaft wants points
+        draw_head(f, a, c, p[n - 2], p[n - 1], 0.0f, 1.0f, HL, HW);
+    } else {                                             // "S" and anything else: straight ahead
+        float p[] = { cx, yB, cx, cy - 30.0f };
+        stroke_shaft(f, a, c, p, 2, W);
+        draw_head(f, a, c, p[2], p[3], 0.0f, -1.0f, HL, HW);
+    }
 }
 
 static void main_draw(const fig_xf_t *f, float a)
@@ -182,7 +221,7 @@ static int main_moving_boxes(int b[][4], int max)
     const fig_cruise_now_t *n = fig_cruise_now();
     int nb = 0;
     float nw = fig_text_width(&FIG_TYPE_DISPLAY_LARGE, "888"); if (nw < 120) nw = 120;
-    nb = add_box(b, nb, max, FIG_REF_C - nw / 2 - 6, 214, FIG_REF_C + nw / 2 + 6, NAV_UNIT_CY + 22);   // number + unit
+    nb = add_box(b, nb, max, FIG_REF_C - nw / 2 - 6, 234, FIG_REF_C + nw / 2 + 6, NAV_UNIT_CY + 22);   // number + unit
     if (n && n->road[0])
         nb = add_box(b, nb, max, FIG_REF_C - chord_half(NAV_ROAD_CY), NAV_ROAD_CY - 24, FIG_REF_C + chord_half(NAV_ROAD_CY), NAV_ROAD_CY + 24);
     if (g->remain_m > 0 || g->remain_s > 0)
