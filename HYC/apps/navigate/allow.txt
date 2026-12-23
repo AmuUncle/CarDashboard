@@ -1,0 +1,5 @@
+# What figos check finds in Navigate that is accepted for now: check | screen | label  # why
+# The maneuver arrow is custom vector art (no toolkit glyph turns by an arbitrary angle). It is drawn through
+# FIG_X/FIG_Y and f->k with inline `figos-lint: allow` markers, the same way pomodoro's dial wedge and orbit's
+# paddle draw their shapes: fig_gfx_line/fill_poly take panel pixels, and the mapping to them is explicit.
+# Chinese copy (等待导航, the trip line, road names) uses the FIG_TYPE_CN_* roles, as in the Cruise app.

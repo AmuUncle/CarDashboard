@@ -1161,6 +1161,7 @@ void fig_run(void)
 #endif
     { extern void fig__weather_init(void); fig__weather_init(); }   // PLAN-014: RAM weather snapshot + `weather` command
     { extern void fig__cruise_init(void); fig__cruise_init(); }     // PLAN-015: RAM cruise snapshot + `cruise` command
+    { extern void fig__guidance_init(void); fig__guidance_init(); } // PLAN-025: RAM navigation-guidance snapshot + `guidance` command
     { extern void fig__userbg_init(void); fig__userbg_init(); }     // PLAN-015: load the uploaded cruise background
     phase = "boot: power and sound";
     pm_init();                                       // the power service: held awake while the screen is on (pm.h)

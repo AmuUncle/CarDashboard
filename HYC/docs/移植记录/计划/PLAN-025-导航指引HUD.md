@@ -1,0 +1,97 @@
+# PLAN-025 导航指引 HUD（原生重设计，非移植地图）
+
+## 0. 决策（与用户确认）
+
+- **不做完整移植**：参考固件 `MotoNav-1.75C-IDF` 把手机发来的矢量/栅格地图在设备上重渲染，代价是 `mapInit()` 一次性 eager ~1.5MB PSRAM（HYC 剩余预算不足，MultiNet 已回退开机常驻 ~2.9MB）+ 128KB C++→C 渲染重写 + 888→565 逐帧转换/撕裂风险。性价比最低。
+- **改为原生重设计，分阶段**：
+  - **A（本计划）**：纯**极简导航指引 HUD**，无地图，只 4 件——大转向箭头 + 到转弯距离 + 下一路名 + 全程行程条（剩余/ETA/灯数）。全部用现成 figOS 文本/绘图原语，**零新增 PSRAM**。倒计时环、电子眼/限速角标、路名跑马灯等一律**不做**（cruise 已有速度/电子眼；本阶段追求极简）。
+  - **B（后续按需）**：若要空间感，再加"车标 + 路线折线"的雷达式极简小图（只收 route type=2 + pose，不收完整地图/栅格，会话内懒分配）。
+  - **C（除非要求视觉对齐）**：完整地图移植，暂不做。
+- **导航引擎在手机端**：iOS 跑高德导航，把指引/位姿经 BLE 推给设备，设备只展示。
+- **承载形态**：**独立 `apps/navigate` app**（不进 cruise）。
+- **路名/剩余获取**：给 iOS **补少量文本指令**（而非移植 `B` 位图文字通道），固件直接用 fig_text 画。
+
+## 1. 现有可复用底座
+
+- `fig_cruise`（`components/figos/include/fig_cruise.h`）：BLE 推送的纯 RAM 快照，已含 `speed / has_cam / cam_limit / cam_dist / road / warn / dist_m / dur_s / layout / bg / on / have_speed / rx_at`，并已解析 `#z/#v/#k/#CN/#CW/#JL/#LAYOUT/#BG`。导航时 iOS 同样发 `#v`（车速）、`#k`（电子眼/限速），路名本计划补发 `#CN`——**navigate app 直接复用 fig_cruise 的 speed/camera/road/warn，不重复解析**。
+- `fig_bt_gatt.c`：BLE 文本命令解析入口（`handle` 里逐条 `strncmp("#..")`，未知帧末尾走校时解析）。`'M'` 大块已路由到 `fig__userbg_feed`（type 5/7）；type 1/2/3/4 目前无人认领——**A 阶段仍不消费大块**（不进 B 之前维持丢弃）。
+- `apps/cruise/cruise.c`：figOS C 屏的范例（`.draw/.draw_moving/.moving_boxes/.step/.enter` 分工、跑马灯、DSEG 数字描边、续航要点）。navigate 屏照此写。
+- fig 文本/绘图原语：`fig_text*` + 中文字库（HarmonyOS 24）、`FIG_TYPE_*`、`fig_gfx_arc/line/polyline/fill_poly/fill_circle`、`fig_rrect/fig_circle/fig_icon`。
+
+## 2. 新增固件模块 `fig_guidance`（比照 fig_cruise，纯 RAM）
+
+> 命名说明：`fig_nav` 已被 figOS 自身的**屏幕导航栈**（Wear 页面 push/pop，`components/figos/include/fig_nav.h`、`sys/nav.h`）占用，与地图导航无关，故本模块取名 **`fig_guidance`**。
+
+`components/figos/include/fig_guidance.h` + `components/figos/sys/fig_guidance.c`。只存**导航独有**数据：
+
+```c
+typedef struct {
+    char   dir[4];        // 转向动作码: S/L/R/SL/SR/U/A（空=未收到）
+    int    dist;          // 到下一转弯的剩余距离, m（裸帧 <dir>,<dist>）
+    float  angle;         // 实际转角, 度; NAN=无（左负右正）
+    int    remain_m;      // 全程剩余距离, m（#NA）
+    int    remain_s;      // 全程剩余时间, s（#NA）
+    int    lights;        // 剩余红绿灯数（#NA）
+    int    light_dist;    // 前方红绿灯距离, m; -1=无（#g）
+    bool   in_nav;        // 导航中：收到有效转向帧置真；"A"到达/断开清除
+    double rx_at;         // fig_now() 最后一帧导航数据
+} fig_guidance_t;
+```
+
+读取：`fig_guidance_now()` / `fig_guidance_ready()` / `fig_guidance_active()`（in_nav 且未 stale）/ `fig_guidance_stale()`（>`FIG_GUIDANCE_STALE_S` 秒，取 6.0）/ `fig_guidance_version()`。
+写入（OS 内部，仅 BLE 解析调用）：`fig__guidance_init()`、`fig__guidance_set_maneuver(dir,dist,angle)`（置 in_nav、bump version；dir=="A" 视作到达：清 in_nav）、`fig__guidance_set_trip(remain_m,remain_s,lights)`、`fig__guidance_set_light(dist)`、`fig__guidance_reset()`（断开/UNPAIR）。
+
+## 3. 命令契约（两侧）
+
+固件 `fig_bt_gatt.c` 新增解析（放在既有 `#..` 命令之后、校时 fallthrough 之前）：
+
+| 帧 | 来源 | 动作 |
+|---|---|---|
+| 裸 `<dir>,<dist>[,<angle>]`（dir∈S/L/R/SL/SR/U/A，无 `#`） | iOS `pushNav`（已发） | 解析首个 token 属于方向集才认领，写 `fig__guidance_set_maneuver`；顺带 `fig__app_request_open/close("navigate")`；否则落回校时 fallthrough |
+| `#g,<dist>` 或 `#g`（清除） | iOS `pushLight`（已发） | `fig__guidance_set_light(dist / -1)` |
+| `#NA,<remainM>,<remainS>,<lights>` | iOS **新增** | `fig__guidance_set_trip` |
+| `#CN,<road>` | iOS **导航时补发**（现为巡航/模拟器发） | 走现有 `fig__cruise_set_road`，navigate 复用 |
+
+iOS（`NaviBridge.swift`）新增（极小、纯追加）：
+- `updateTexts(...)`：路名文本变化时除 `TextImage.send` 位图外，**追加** `BleLink.shared.send("#CN," + road)`（road 已有：A→"前方为目的地"，S→"沿 X 直行"，否则"进入 Y"）。
+- `updateTexts(...)`：同一处**追加** `send("#NA,\(remainM),\(remainS),\(lights)")`（remainS 为秒，HUD 自算分钟）；去重键 `lastNA`。
+- 裸转向帧（`pushNav`）、`#v`、`#k`、`#g`、`#z` 均已存在，不改。
+
+## 4. navigate app HUD 布局（466 圆屏，参考 figOS 设计空间）
+
+**极简 4 件**（`apps/navigate/navigate.c` 实际实现）：
+- **中央大转向箭头**（cy≈150）：一个标准上指箭头按转角旋转绘制——`fig_gfx_line`（杆，圆头）+ `fig_gfx_fill_poly`（三角头）。转角 = 有 `angle` 用之，否则按 dir 查表（S=0 SR=45 R=90 SL=-45 L=-90 U=180，左负）。到达态 "A" 画目的地靶（`fig_circle` 环+心）。坐标走 `FIG_X/FIG_Y`、粗细×`f->k`（带 `figos-lint: allow` 注释）。
+- **到转弯距离**（cy≈250/298）：大数字 `FIG_TYPE_DISPLAY_LARGE` + 单位 `FIG_TYPE_LABEL_LARGE`。<1000 显示 `xxx m`，≥1000 显示 `x.x km`。
+- **下一路名**（cy≈344）：读 `fig_cruise_now()->road`，`FIG_TYPE_CN_BODY_MEDIUM`，按圆屏弦宽截断加省略号（无跑马灯）。
+- **底部行程条**（cy≈396）：`FIG_TYPE_CN_BODY_SMALL`，“剩x.xkm · y分 · n灯”（`#NA`）。
+- **占位**：`!fig_guidance_active()` 时画 `FIG_ICON_LOCATION` 灰图 + “等待导航”。
+- **不做**（本阶段）：倒计时环、电子眼/限速角标、速度、路名跑马灯。
+
+### 渲染纪律（引用已知坑，navigate.c 已遵守）
+- 背景圆盘 + 箭头/占位（静止）进 `.draw`；每约一秒变动的三个文本值（距离/路名/行程）进 `.draw_moving` + `.moving_boxes`，各自小框，避免整屏重画。箭头 dir 变化触发 `.draw` 哈希变化→一次整屏重绘即可。
+- **不要**在 `gfx_probing()` 时提前 `return`；矢量/文本绘制两趟参与同一哈希（无需手写 token，fig_gfx/fig_text 自带内容哈希）。
+
+## 5. 进入/退出
+
+- 手动：`apps/navigate` 注册后从启动器可开；`on_open` 走 `fig_nav_jump(&MAIN)`（无转场）。
+- **自动（本阶段已实现）**：`fig_bt_gatt.c` 的 `parse_guidance_maneuver` 首次置 in_nav 时 `fig__app_request_open("navigate")`，到达("A"/in_nav=false) 时 `fig__app_request_close("navigate")`（延迟到帧循环，不在 BLE 回调里阻塞，同 cruise `#z`）。顶键 `top_press` 手动 `fig_nav_back()` 离开（不通知手机）。
+
+## 6. 构建/集成清单
+
+- `fig_guidance.c` 同时登记 `components/figos/CMakeLists.txt` SRCS **与** `tools/host/Makefile` 的 `OS_SRCS`（否则 host 链接缺符号）；`figos.h` 已 `#include "fig_guidance.h"` 供 app 使用。
+- 新 app `apps/navigate/`：`navigate.c/.h`、`figos.json`（id `navigate`、symbol `NAVIGATE_APP`、seed `0x2F6BD9`）、`CMakeLists.txt`（只 `navigate.c`，无自绘图标，用 `FIG_ICON_LOCATION`）、`allow.txt`、`scenarios/tour.scn`；`main/main.c` `fig_app_register(&NAVIGATE_APP)`、`main/CMakeLists.txt` REQUIRES 加 `navigate`。
+- 更新 `docs/静态内存账本.md`：A 阶段导航零新增 PSRAM（纯 RAM 小快照，<128B .bss）。
+- 内存影响：`fig_guidance` 结构 <128B，无堆分配；navigate app 无静态缓冲。
+
+## 7. 交付顺序（每步可单独评审；助手只写码不编译/测试）
+
+1. `fig_guidance.h/.c` + 构建登记（p2/p4）
+2. `fig_bt_gatt.c` 命令解析（p3）
+3. `apps/navigate` HUD 渲染（p5）+ app 注册/tour.scn（p6）
+4. iOS 文本指令补发（p7）
+5. 用户编译/联调，回报实测（帧率/内存/显示），据此进入 B 或调整
+
+## 8. 变更记录
+
+- 2026-12-23：方案由"完整移植地图"改为"原生指引 HUD 分阶段（A 起步）"。确认 iOS 为导航引擎。定承载=独立 app、路名/剩余=补 iOS 文本指令。删除移植路线遗留的 `fig_navmap.h`（未写 .c）。
+- 2026-12-23：模块改名 `fig_nav`→`fig_guidance`（避免与 figOS 屏幕导航栈冲突）。A 阶段 HUD 收敛为**极简 4 件**（去掉倒计时环/电子眼/速度/跑马灯）；自动进出由 `fig__app_request_open/close("navigate")` 实现（不再列为待办）；iOS `#NA` 改在 `updateTexts` 与 `#CN` 同处补发。p2~p7 代码已全部落地，待用户编译/实机验收。

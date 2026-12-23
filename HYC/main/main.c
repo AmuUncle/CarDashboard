@@ -7,6 +7,7 @@
 #include "tiltmaze.h"
 #include "weather.h"
 #include "cruise.h"
+#include "navigate.h"
 #include "level.h"
 #include "tiles.h"
 #include "pomodoro.h"
@@ -25,6 +26,7 @@ void app_main(void)
     fig_app_register(&LEVEL_APP);
     fig_app_register(&WEATHER_APP);
     fig_app_register(&CRUISE_APP);
+    fig_app_register(&NAVIGATE_APP);     // the turn-by-turn HUD the phone opens on a live maneuver (PLAN-025)
     fig_app_register(&TILTMAZE_APP);
     fig_app_register(&PLAYGROUND_APP);
     hyc_diag_init();

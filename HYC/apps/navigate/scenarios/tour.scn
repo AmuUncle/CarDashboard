@@ -1,0 +1,13 @@
+# Navigate's tour covers what HOST can reach without BLE: the HUD opened from the launcher shows its placeholder
+# (no live maneuver), and the top button leaves it back to the face. The arrow, distance, road and trip line are
+# driven by real MotoNav frames (a bare "<dir>,<dist>[,<angle>]", "#NA,..." and "#CN,...") in the acceptance run,
+# not by a serial simulation command.
+wait 0.5
+open navigate
+wait 1.0
+expect screen navigate
+shot 01-placeholder
+# The top button leaves the HUD (the phone still owns the nav session).
+button top press
+wait 0.8
+shot 02-left

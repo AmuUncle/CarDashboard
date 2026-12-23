@@ -9,6 +9,7 @@
 #include "fig_clock.h"
 #include "fig_weather.h"
 #include "fig_cruise.h"
+#include "fig_guidance.h"
 #include "fig_userbg.h"
 #include "logring.h"
 
@@ -345,6 +346,52 @@ static void parse_cruise_v(const char *p)
     fig__cruise_set_speed(v);
 }
 
+// PLAN-025 (阶段A): navigation guidance commands. #NA = whole-route trip, #g = next traffic light, and the bare
+// "<dir>,<dist>[,<angle>]" maneuver frame (no '#'). The HUD auto-opens on a live maneuver and closes on arrive
+// ("A"), using the same deferred app open/close as cruise (#z) so nothing blocks in the BLE callback.
+static void parse_guidance_na(const char *p)
+{
+    // "#NA,<remainM>,<remainS>,<lights>"
+    char *e1, *e2, *e3;
+    errno = 0;
+    long m = strtol(p + 4, &e1, 10);
+    if (errno || e1 == p + 4 || *e1 != ',') return;
+    errno = 0;
+    long s = strtol(e1 + 1, &e2, 10);
+    if (errno || e2 == e1 + 1 || *e2 != ',') return;
+    errno = 0;
+    long l = strtol(e2 + 1, &e3, 10);
+    if (errno || e3 == e2 + 1 || *e3) return;
+    fig__guidance_set_trip((int)m, (int)s, (int)l);
+}
+
+static void parse_guidance_g(const char *p)
+{
+    // "#g,<dist>" shows the next light at dist metres; a bare "#g" clears it.
+    p += 2;
+    if (*p != ',') { fig__guidance_set_light(-1); return; }
+    int d;
+    if (!bt_parse_int(p + 1, &d, 0, 99999)) { fig__guidance_set_light(-1); return; }
+    fig__guidance_set_light(d);
+}
+
+static bool parse_guidance_maneuver(const char *text)
+{
+    // A bare maneuver frame starts with a direction code, so it is the only thing that can reach here without a
+    // '#'. sscanf reads the code up to the first comma; an unrecognised code (or a time frame) falls through.
+    char dir[4] = { 0 };
+    int dist = 0;
+    float angle = NAN;
+    int got = sscanf(text, "%3[^,],%d,%f", dir, &dist, &angle);
+    if (got < 2) return false;                          // need at least <dir>,<dist>
+    bool was = fig_guidance_active();
+    if (!fig__guidance_set_maneuver(dir, dist, angle)) return false;   // not a known code: not ours
+    const fig_guidance_t *g = fig_guidance_now();
+    if (g && g->in_nav) { if (!was) fig__app_request_open("navigate"); }
+    else fig__app_request_close("navigate");            // arrived ("A"): leave the HUD
+    return true;
+}
+
 // PLAN-016: #DIAL,n keeps MotoNav's original 0..13 numbering. The Speed (3) and Gradient (8) faces
 // were removed from the product, so their numbers are deliberately rejected; the iOS app is unchanged.
 static void parse_dial(const char *p)
@@ -484,6 +531,7 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     if (len == 7 && memcmp(text, "#UNPAIR", 7) == 0) {
         fig_bt_unpair_other();
         fig__cruise_reset();                             // PLAN-015: pairing change drops the stale cruise snapshot
+        fig__guidance_reset();                           // PLAN-025: and the stale navigation guidance too
         return;
     }
 
@@ -511,6 +559,10 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     if (strncmp(text, "#BG", 3) == 0) { parse_cruise_bg(text); return; }
     if (strncmp(text, "#CN,", 4) == 0) { fig__cruise_set_road(text + 4); return; }
     if (strncmp(text, "#CW,", 4) == 0) { fig__cruise_set_warn(text + 4); return; }
+    // PLAN-025: navigation guidance (whole-route trip and next traffic light); the maneuver frame has no '#' and is
+    // handled in the fallthrough below.
+    if (strncmp(text, "#NA,", 4) == 0) { parse_guidance_na(text); return; }
+    if (strncmp(text, "#g", 2) == 0) { parse_guidance_g(text); return; }
     if (strncmp(text, "#DIAL,", 6) == 0) { parse_dial(text); return; }
     // PLAN-024: opt-in remote log stream (redacted ring lines only, throttled by logring_ble_pump).
     if (strncmp(text, "#LOG,", 5) == 0) {
@@ -523,6 +575,10 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
         }
         return;
     }
+
+    // PLAN-025: a bare "<dir>,<dist>[,<angle>]" navigation maneuver frame (dir ∈ S/L/R/SL/SR/U/A, no '#'). Anything
+    // that is not a recognised maneuver falls through to the fixed-time parse below.
+    if (text[0] != '#' && parse_guidance_maneuver(text)) return;
 
     uint64_t utc = 0;
     int offset = 0;

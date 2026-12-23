@@ -164,6 +164,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var tripMeters = 0.0, tripMaxKmh = 0, tripStarted = Date()
     private var tripPosition: (lat: Double,lng: Double)?
     private var lastTrip = ""
+    private var lastNA = ""
     private var lastSpeedMsg = ""
     private var rerouting = false
     private var myLat = Double.nan, myLng = Double.nan
@@ -703,6 +704,10 @@ final class NaviBridge: NSObject, ObservableObject {
         if road != lastRoadText {
             lastRoadText = road
             TextImage.send(slot: 0, road, maxW: 290, size: 26, minSize: 18)
+            // PLAN-025: also push the guidance line as #CN text so figOS can render it with its own fonts (the
+            // navigate HUD reads fig_cruise.road). The bitmap channel above stays for the map build; this is the
+            // lightweight text side.
+            BleLink.shared.send("#CN,\(road)")
         }
         let km = remainM >= 1000 ? String(format: "%.1fkm", Double(remainM) / 1000) : "\(remainM)m"
         let eta = Calendar.current.date(byAdding: .second, value: remainS, to: Date()) ?? Date()
@@ -716,6 +721,9 @@ final class NaviBridge: NSObject, ObservableObject {
         let rm = remainM >= 1000 ? (remainM + 50) / 100 * 100 : remainM
         let trip = "#e,\(rm),\(hh * 100 + mm),\(max(0, lights))"
         if trip != lastTrip { lastTrip = trip; BleLink.shared.send(trip) }
+        // PLAN-025: the whole-route trip as #NA (remaining metres, remaining seconds, light count) for the navigate HUD.
+        let na = "#NA,\(remainM),\(remainS),\(max(0, lights))"
+        if na != lastNA { lastNA = na; BleLink.shared.send(na) }
     }
 
     // MARK: - 前方红绿灯

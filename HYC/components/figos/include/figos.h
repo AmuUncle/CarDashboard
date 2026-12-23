@@ -40,6 +40,7 @@
 #include "fig_console.h"
 #include "fig_weather.h"
 #include "fig_cruise.h"
+#include "fig_guidance.h"
 #include "fig_userbg.h"
 #include "fig_image.h"
 #include "fig_hw.h"
