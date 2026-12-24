@@ -679,14 +679,24 @@ final class BleLink: NSObject, ObservableObject {
         }
     }
 
-    /// 编译时间版本号：每次 Xcode Build 都会变化，连上圆屏时以 #VER 主动上报，
+    /// 构建时间版本号：Xcode 每次构建都会重新写入 app bundle 里的 Info.plist，
+    /// 因此用它的修改时间作为构建时间戳；连上圆屏后以 #VER 主动上报，
     /// 用来确认手机装的是不是含最新 BLE 协议的版本（避免旧 App 发 4 段 #NA 之类的误判）。
+    /// Swift 没有 C 的 __DATE__/__TIME__ 宏，故不依赖 Objective-C 桥接。
     static let appBuildTag: String = {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "x"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "x"
-        let date = String(describing: __DATE__).filter { $0 != " " }
-        let time = String(describing: __TIME__).filter { $0 != ":" }
-        return "v\(ver).\(build)-\(date)-\(time)"
+        var stamp = "unknown"
+        if let url = Bundle.main.url(forResource: "Info", withExtension: "plist"),
+           let attr = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let date = attr[.modificationDate] as? Date {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.timeZone = TimeZone(secondsFromGMT: 0)
+            fmt.dateFormat = "MMMddyyyy-HHmmss"
+            stamp = fmt.string(from: date)
+        }
+        return "v\(ver).\(build)-\(stamp)"
     }()
 
     /// 连上后：设置类消息放最前，再补发其他状态和文字图片
