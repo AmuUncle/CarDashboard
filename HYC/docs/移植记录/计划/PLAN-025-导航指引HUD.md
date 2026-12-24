@@ -39,7 +39,7 @@ typedef struct {
 ```
 
 读取：`fig_guidance_now()` / `fig_guidance_ready()` / `fig_guidance_active()`（in_nav 且未 stale）/ `fig_guidance_stale()`（>`FIG_GUIDANCE_STALE_S` 秒，取 6.0）/ `fig_guidance_version()`。
-写入（OS 内部，仅 BLE 解析调用）：`fig__guidance_init()`、`fig__guidance_set_maneuver(dir,dist,angle)`（置 in_nav、bump version；dir=="A" 视作到达：清 in_nav）、`fig__guidance_set_trip(remain_m,remain_s,lights)`、`fig__guidance_set_light(dist)`、`fig__guidance_reset()`（断开/UNPAIR）。
+写入（OS 内部，仅 BLE 解析调用）：`fig__guidance_init()`、`fig__guidance_set_maneuver(dir,dist,angle)`（置 in_nav、bump version；dir=="A" 视作到达：清 in_nav）、`fig__guidance_set_trip(remain_m,remain_s,lights,total_m)`、`fig__guidance_set_light(dist)`、`fig__guidance_reset()`（断开/UNPAIR）。
 
 ## 3. 命令契约（两侧）
 
@@ -49,12 +49,12 @@ typedef struct {
 |---|---|---|
 | 裸 `<dir>,<dist>[,<angle>]`（dir∈S/L/R/SL/SR/U/A，无 `#`） | iOS `pushNav`（已发） | 解析首个 token 属于方向集才认领，写 `fig__guidance_set_maneuver`；顺带 `fig__app_request_open/close("navigate")`；否则落回校时 fallthrough |
 | `#g,<dist>` 或 `#g`（清除） | iOS `pushLight`（已发） | `fig__guidance_set_light(dist / -1)` |
-| `#NA,<remainM>,<remainS>,<lights>` | iOS **新增** | `fig__guidance_set_trip` |
+| `#NA,<remainM>,<remainS>,<lights>[,<totalM>]` | iOS **新增** | `fig__guidance_set_trip`；totalM 为高德 `routeLength`，全程进度由 `(totalM-remainM)/totalM` 直接算，设备端不累加 |
 | `#CN,<road>` | iOS **导航时补发**（现为巡航/模拟器发） | 走现有 `fig__cruise_set_road`，navigate 复用 |
 
 iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 - `updateTexts(...)`：路名文本变化时除 `TextImage.send` 位图外，**追加** `BleLink.shared.send("#CN," + road)`（road 已有：A→"前方为目的地"，S→"沿 X 直行"，否则"进入 Y"）。
-- `updateTexts(...)`：同一处**追加** `send("#NA,\(remainM),\(remainS),\(lights)")`（remainS 为秒，HUD 自算分钟）；去重键 `lastNA`。
+- `updateTexts(...)`：同一处**追加** `send("#NA,\(remainM),\(remainS),\(lights),\(totalM)")`（remainS 为秒，HUD 自算分钟；totalM 取 `manager.naviRoute?.routeLength`）；去重键 `lastNA`。
 - 裸转向帧（`pushNav`）、`#v`、`#k`、`#g`、`#z` 均已存在，不改。
 
 ## 4. navigate app HUD 布局（466 圆屏，参考 figOS 设计空间）
@@ -95,3 +95,4 @@ iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 
 - 2026-12-23：方案由"完整移植地图"改为"原生指引 HUD 分阶段（A 起步）"。确认 iOS 为导航引擎。定承载=独立 app、路名/剩余=补 iOS 文本指令。删除移植路线遗留的 `fig_navmap.h`（未写 .c）。
 - 2026-12-23：模块改名 `fig_nav`→`fig_guidance`（避免与 figOS 屏幕导航栈冲突）。A 阶段 HUD 收敛为**极简 4 件**（去掉倒计时环/电子眼/速度/跑马灯）；自动进出由 `fig__app_request_open/close("navigate")` 实现（不再列为待办）；iOS `#NA` 改在 `updateTexts` 与 `#CN` 同处补发。p2~p7 代码已全部落地，待用户编译/实机验收。
+- 2026-12-24：`#NA` 扩展第 5 段 `totalM`（高德 `AMapNaviRoute.routeLength`），固件删除 `prog_done/prog_last_rm/prog_last_at` 本地累加与 HUD 只进不退钳制，进度直接由 `(total_m - remain_m) / total_m` 算出；旧 4 段 `#NA` 仍兼容但无进度。

@@ -1,9 +1,9 @@
 // PLAN-025 (阶段A): navigation guidance state. See fig_guidance.h. The phone pushes a bare "<dir>,<dist>[,<angle>]"
-// maneuver frame, "#NA,<remainM>,<remainS>,<lights>" for the trip and "#g,<dist>" for the next light; this module
-// keeps the last snapshot in RAM and exposes it to apps/navigate. No allocation, no blocking, no drawing. Layout is
-// fixed (unlike cruise's two layouts); only the shared telemetry lives elsewhere (fig_cruise). 阶段B adds what the
-// 1:1 MotoNav arrow page needs around the glyph: lanes (#j), hint banners (#y/#h/#x) and the trip-ring progress
-// accumulated across #NA frames (MotoNav CommandReceiver progDone, "a remaining that shrinks was driven").
+// maneuver frame, "#NA,<remainM>,<remainS>,<lights>[,<totalM>]" for the trip and "#g,<dist>" for the next light;
+// this module keeps the last snapshot in RAM and exposes it to apps/navigate. No allocation, no blocking, no drawing.
+// Layout is fixed (unlike cruise's two layouts); only the shared telemetry lives elsewhere (fig_cruise). 阶段B adds what the
+// 1:1 MotoNav arrow page needs around the glyph: lanes (#j), hint banners (#y/#h/#x) and the route total length
+// carried by #NA (from AMapNaviRoute.routeLength; the phone computes trip progress, no device-side accumulation).
 #include "fig_guidance.h"
 
 #include <inttypes.h>
@@ -19,15 +19,24 @@
 #ifndef HOST
 #include "fig_bt.h"                                  // fig_bt_last_rx: the link heartbeat the phone's P frames feed
 #else
-// HOST has no bt/ sources: the same stub fig_cruise.c uses. Returning 0 ("no link") leaves stale as a pure
-// data-age test, so the scenarios' `wait`-based NO DATA shot still plays on the simulator.
+// HOST has no bt/ sources: fig_cruise.c provides the single shared stub fig_bt_last_rx() { return 0; }
+// ("no link"), which leaves stale as a pure data-age test for the scenarios' `wait`-based NO DATA shot.
 uint32_t fig_bt_last_rx(void);
-uint32_t fig_bt_last_rx(void) { return 0; }
 #endif
 
 static fig_guidance_t s_now;
 static bool s_have;
 static uint32_t s_version;
+static int s_nav_style = 1;             // 导航 HUD 默认样式：0 = MotoNav 大箭头页，1 = 极简新版
+
+int fig__guidance_style(void) { return s_nav_style; }
+
+bool fig__guidance_set_style(int style)
+{
+    if (style != 0 && style != 1) return false;
+    s_nav_style = style;
+    return true;
+}
 
 // ---- simulator feed (no BLE): `guidance demo` plays a looping turn-by-turn session, `guidance inject/trip/…`
 // sets one snapshot. The BLE entry fig_bt_handle_message needs a connected+authenticated link, which the simulator
@@ -37,6 +46,11 @@ static uint32_t s_version;
 static bool s_demo;
 static double s_demo_t0;
 static int s_demo_step = -1;
+// demo 驱动的车速/电子眼（写入 fig_cruise，和 #v/#k BLE 帧同一路径）；缓存上次值避免每帧触发刷新
+static int  s_demo_speed = -1;
+static bool s_demo_cam;
+static int  s_demo_cam_limit = -1;
+static int  s_demo_cam_dist = -1;
 
 // `guidance arrows`: a calibration cycle that shows every maneuver glyph one after another, with the road line
 // replaced by that direction's text, so each arrow shape can be matched to its label.
@@ -44,15 +58,16 @@ static bool s_arrows;
 static double s_arrows_t0;
 static int s_arrow_idx = -1;
 
-typedef struct { const char *dir; int dist0; const char *road; const char *lanes; } nav_step_t;
+typedef struct { const char *dir; int dist0; const char *road; const char *lanes; int limit; } nav_step_t;
 static const nav_step_t NAV_STEPS[] = {
     // lanes: "#j" hex pairs (background, recommended) per lane, Amap codes 0 straight / 1 left / 3 right, f = not
     // recommended (iOS NaviBridge.onLanes encoding) — so the demo also exercises the lane row.
-    { "R",  850, "建国门外大街", "0f0f33" },
-    { "L",  620, "长安街",       "110f0f" },
-    { "SR", 400, "东三环中路",   NULL },
-    { "S", 1200, "通惠河北路",   NULL },
-    { "U",  150, "广渠门桥",     NULL },
+    // limit: 每段路的限速（电子眼限速牌与超速判定用它）。
+    { "R",  850, "建国门外大街", "0f0f33", 60 },
+    { "L",  620, "长安街",       "110f0f", 60 },
+    { "SR", 400, "东三环中路",   NULL,     80 },
+    { "S", 1200, "通惠河北路",   NULL,     70 },
+    { "U",  150, "广渠门桥",     NULL,     40 },
 };
 #define NAV_NSTEPS ((int)(sizeof NAV_STEPS / sizeof NAV_STEPS[0]))
 #define NAV_STEP_S 4.0        // each maneuver shows this long; its distance counts down across it
@@ -139,7 +154,8 @@ static void demo_tick(void)
     const nav_step_t *st = &NAV_STEPS[step];
     float phase = (float)((tl - step * NAV_STEP_S) / NAV_STEP_S);        // 0..1 across the step
     int dist = (int)(st->dist0 * (1.0f - phase) + 0.5f);                  // counts down to the turn
-    int remain_m = 8000 - (int)(tl * 420.0); if (remain_m < 200) remain_m = 200;
+    const int total_m = 8000;                                             // demo 的总里程，等同高德 routeLength
+    int remain_m = total_m - (int)(tl * 420.0); if (remain_m < 200) remain_m = 200;
     int remain_s = 1500 - (int)(tl * 70.0);  if (remain_s < 30) remain_s = 30;
     int lights = 6 - (int)(tl / 2.2);        if (lights < 0) lights = 0;
 
@@ -147,6 +163,19 @@ static void demo_tick(void)
         fig__cruise_set_road(st->road);
         set_lanes_hex(st->lanes);                 // lanes follow the maneuver, as with the real SDK feed
         s_demo_step = step;
+    }
+
+    // 限速 + 电子眼演示：每 8 s 出现一次 5 s 的接近电子眼过程（距离 350 m 递减到 0），
+    // 车速在当前限速附近正弦波动（±6 km/h），于是会周期性地触发超速红带与红色车速。
+    double cam_t = fmod(t, 8.0);
+    bool has_cam = cam_t < 5.0;
+    int cam_dist = has_cam ? (int)(350.0 * (1.0 - cam_t / 5.0)) : 0;
+    int speed = st->limit + (int)(6.0 * sinf((float)t * 0.9f) + 0.5f);
+    if (speed < 20) speed = 20;
+    if (speed != s_demo_speed) { fig__cruise_set_speed(speed); s_demo_speed = speed; }
+    if (has_cam != s_demo_cam || (has_cam && (st->limit != s_demo_cam_limit || cam_dist != s_demo_cam_dist))) {
+        fig__cruise_set_cam(has_cam, st->limit, cam_dist);
+        s_demo_cam = has_cam; s_demo_cam_limit = st->limit; s_demo_cam_dist = cam_dist;
     }
 
     if (s_have && !strcmp(s_now.dir, st->dir) && s_now.dist == dist &&
@@ -158,12 +187,9 @@ static void demo_tick(void)
     snprintf(s_now.dir, sizeof s_now.dir, "%s", st->dir);
     s_now.dist = dist;
     s_now.angle = NAN;                                                    // let the HUD rotate the arrow from the dir code
-    s_now.remain_m = remain_m;
-    s_now.remain_s = remain_s;
-    s_now.lights = lights;
     s_now.light_dist = -1;
     s_now.in_nav = true;
-    touch();
+    fig__guidance_set_trip(remain_m, remain_s, lights, total_m);  // 底部进度线与全程环直接用高德总里程计算
 }
 
 bool fig_guidance_ready(void) { return s_have; }
@@ -190,13 +216,11 @@ bool fig_guidance_active(void)
     return s_have && s_now.in_nav && !fig_guidance_stale();
 }
 
-// MotoNav ProgressRings.tripFrac: driven / (driven + remaining); no trip yet or a route under 300 m shows no ring.
+// 全程进度由手机侧高德 routeLength 与 routeRemainDistance 决定，设备端只做一次减法，不累加。
 float fig_guidance_trip_frac(void)
 {
-    if (!s_have || !s_now.in_nav || s_now.prog_last_rm < 0) return -1.0f;
-    long total = s_now.prog_done + (long)s_now.remain_m;
-    if (total < 300) return -1.0f;
-    float p = (float)s_now.prog_done / (float)total;
+    if (!s_have || !s_now.in_nav || s_now.total_m < 300) return -1.0f;
+    float p = (float)(s_now.total_m - s_now.remain_m) / (float)s_now.total_m;
     return p < 0.0f ? 0.0f : (p > 1.0f ? 1.0f : p);
 }
 
@@ -216,7 +240,6 @@ bool fig__guidance_set_maneuver(const char *dir, int dist, float angle)
     if (!dir || !dir_known(dir)) return false;         // not a maneuver frame: let the caller fall through
     // MotoNav CommandReceiver: a fresh nav started after an arrive recounts the trip ring from zero.
     if (!strcmp(dir, "A")) { s_now.lane_n = 0; }       // lanes are gone at the destination
-    else if (s_have && !strcmp(s_now.dir, "A")) { s_now.prog_done = 0; s_now.prog_last_rm = -1; s_now.prog_last_at = 0; }
     s_have = true;
     snprintf(s_now.dir, sizeof s_now.dir, "%s", dir);
     s_now.dist = dist < 0 ? 0 : (dist > 999999 ? 999999 : dist);
@@ -227,23 +250,13 @@ bool fig__guidance_set_maneuver(const char *dir, int dist, float angle)
     return true;
 }
 
-void fig__guidance_set_trip(int remain_m, int remain_s, int lights)
+void fig__guidance_set_trip(int remain_m, int remain_s, int lights, int total_m)
 {
-    double now = fig_now();
-    // MotoNav v7.3 progress: the remaining shrinking counts as driven; a drop bigger than 60 m/s (plus a 200 m
-    // margin) is a recalculation, not driving, and is not counted.
-    if (remain_m >= 0) {
-        if (s_now.prog_last_rm >= 0) {
-            long d = (long)s_now.prog_last_rm - remain_m;
-            long cap = 200 + (long)(now - s_now.prog_last_at) * 60;
-            if (d > 0 && d <= cap) s_now.prog_done += d;
-        }
-        s_now.prog_last_rm = remain_m; s_now.prog_last_at = now;
-    }
     s_have = true;
     s_now.remain_m = remain_m < 0 ? 0 : remain_m;
     s_now.remain_s = remain_s < 0 ? 0 : remain_s;
     s_now.lights = lights < 0 ? 0 : (lights > 999 ? 999 : lights);
+    s_now.total_m = total_m > 0 ? total_m : -1;
     touch();
 }
 
@@ -293,10 +306,11 @@ void fig__guidance_reset(void)
     memset(&s_now, 0, sizeof s_now);
     s_now.angle = NAN;
     s_now.light_dist = -1;
-    s_now.prog_last_rm = -1;
+    s_now.total_m = -1;
     s_have = false;
     s_demo = false;                                       // a pairing change stops the simulated session too
     s_demo_step = -1;
+    s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
     s_arrows = false;                                     // and the calibration cycle
     s_arrow_idx = -1;
     s_version++;
@@ -304,10 +318,14 @@ void fig__guidance_reset(void)
 
 // ---- the console: read-only dump, plus a simulator feed so the HUD can be driven without a Bluetooth link ----
 //   guidance                                print the current snapshot
-//   guidance demo [on|off]                  play a looping turn-by-turn session (opens the navigate app)
+//   guidance demo [on|off] [0|1]            play a looping turn-by-turn session (opens the navigate app);
+//                                           optional style 0 = MotoNav big-arrow page, 1 = minimal HUD;
+//                                           also drives speed, speed limit and a periodically approaching camera
+//                                           (into fig_cruise, the same path as #v/#k) so overspeed can be seen
+//   guidance style [0|1]                    set or query the navigation HUD style (0 = MotoNav, 1 = minimal)
 //   guidance arrows [off]                   cycle every maneuver glyph, road line = its direction word (calibration)
 //   guidance inject <dir> <dist> [angle]    one maneuver frame (dir ∈ S/L/R/SL/SR/U/A), opens the app
-//   guidance trip <remainM> <remainS> [lights]   whole-route remaining (m, s, count)
+//   guidance trip <remainM> <remainS> [lights] [totalM]   whole-route remaining (m, s, count) and route length (m)
 //   guidance light <dist>                   metres to the next traffic light (negative clears)
 //   guidance speed <kmh> [limit dist]       the arrow page's speed block (#v; with a limit and a distance the
 //                                           speed camera sign too, #k) — both go through fig_cruise, as live frames do
@@ -326,10 +344,33 @@ static void cmd_guidance(const char *a, const char *rest)
 
     if (!strcmp(w, "demo")) {
         char m[8] = "";
+        int st = -1;                                       // 可选样式：0 = MotoNav，1 = 极简新版
         sscanf(args, " %7s", m);
-        if (!strcmp(m, "off")) { s_demo = false; s_arrows = false; printf("@OK guidance demo off\n"); }
-        else { s_demo = true; s_arrows = false; s_demo_t0 = fig_now(); s_demo_step = -1; fig__app_request_open("navigate");
-               printf("@OK guidance demo on\n"); }
+        if (!strcmp(m, "on") || !strcmp(m, "off") || !*m) sscanf(args, " %*s %d", &st);
+        else if (!strcmp(m, "0") || !strcmp(m, "1")) st = m[0] - '0';
+        else if (*m) { printf("@ERR guidance demo [on|off] [0|1]\n"); return; }
+        if (st >= 0 && !fig__guidance_set_style(st)) { printf("@ERR guidance style 0|1\n"); return; }
+        if (!strcmp(m, "off")) {
+            s_demo = false; s_arrows = false;
+            fig__cruise_set_speed(-1); fig__cruise_set_cam(false, 0, 0);   // 停掉 demo 提供的车速/电子眼
+            s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
+            printf("@OK guidance demo off (style %d)\n", fig__guidance_style());
+        } else {
+            s_demo = true; s_arrows = false; s_demo_t0 = fig_now(); s_demo_step = -1;
+            s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
+            fig__app_request_open("navigate");
+            printf("@OK guidance demo on (style %d)\n", fig__guidance_style());
+        }
+        return;
+    }
+    if (!strcmp(w, "style")) {
+        char m[8] = "";
+        sscanf(args, " %7s", m);
+        if (*m) {
+            if (strcmp(m, "0") && strcmp(m, "1")) { printf("@ERR guidance style 0|1\n"); return; }
+            fig__guidance_set_style(m[0] - '0');
+        }
+        printf("@OK guidance style %d\n", fig__guidance_style());
         return;
     }
     if (!strcmp(w, "arrows")) {
@@ -349,10 +390,10 @@ static void cmd_guidance(const char *a, const char *rest)
         return;
     }
     if (!strcmp(w, "trip")) {
-        int rm = 0, rs = 0, lt = 0;
-        if (sscanf(args, " %d %d %d", &rm, &rs, &lt) < 2) { printf("@ERR guidance trip <remainM> <remainS> [lights]\n"); return; }
-        fig__guidance_set_trip(rm, rs, lt);
-        printf("@OK guidance trip %dm %ds %d lights\n", rm, rs, lt);
+        int rm = 0, rs = 0, lt = 0, tm = -1;
+        if (sscanf(args, " %d %d %d %d", &rm, &rs, &lt, &tm) < 2) { printf("@ERR guidance trip <remainM> <remainS> [lights] [totalM]\n"); return; }
+        fig__guidance_set_trip(rm, rs, lt, tm);
+        printf("@OK guidance trip %dm %ds %d lights total=%dm\n", rm, rs, lt, tm);
         return;
     }
     if (!strcmp(w, "light")) {
@@ -402,14 +443,14 @@ static void cmd_guidance(const char *a, const char *rest)
     if (!strcmp(w, "clear")) { s_demo = false; fig__guidance_reset(); printf("@OK guidance cleared\n"); return; }
 
     if (!s_have) { printf("@OK guidance no data\n"); return; }
-    printf("@OK guidance%s%s in_nav=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d lanes=%d hints=%d%d%d"
-           " prog=%ld trip=%.2f stale=%d rx=%.1f ver=%u\n",
-           s_demo ? " DEMO" : "", s_arrows ? " ARROWS" : "",
+    printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d lanes=%d hints=%d%d%d"
+           " total=%d trip=%.2f stale=%d rx=%.1f ver=%u\n",
+           s_demo ? " DEMO" : "", s_arrows ? " ARROWS" : "", fig__guidance_style(),
            (int)s_now.in_nav, s_now.dir, s_now.dist, isnan(s_now.angle) ? -999.0 : (double)s_now.angle,
            s_now.remain_m, s_now.remain_s, s_now.lights, s_now.light_dist, (int)s_now.lane_n,
            (int)(s_now.rerouting && fig_now() - s_now.reroute_at < 20.0),
            (int)(s_now.faster_at && fig_now() - s_now.faster_at < 30.0), (int)s_now.gps_weak,
-           s_now.prog_done, (double)fig_guidance_trip_frac(),
+           s_now.total_m, (double)fig_guidance_trip_frac(),
            (int)fig_guidance_stale(), fig_now() - s_now.rx_at, (unsigned)s_version);
 }
 
@@ -418,7 +459,7 @@ void fig__guidance_init(void)
     memset(&s_now, 0, sizeof s_now);
     s_now.angle = NAN;
     s_now.light_dist = -1;
-    s_now.prog_last_rm = -1;
+    s_now.total_m = -1;
     s_now.rx_at = fig_now();
     s_have = false;
     s_version = 0;

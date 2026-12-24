@@ -694,7 +694,7 @@ final class NaviBridge: NSObject, ObservableObject {
 
     // MARK: - 路名、底部信息、行程
 
-    private func updateTexts(dir: String, curRoad: String, nextRoad: String, remainM: Int, remainS: Int, lights: Int) {
+    private func updateTexts(dir: String, curRoad: String, nextRoad: String, remainM: Int, remainS: Int, lights: Int, totalM: Int = -1) {
         let road: String
         if dir == "A" { road = "前方为目的地" }
         else if dir == "S" && !curRoad.isEmpty { road = "沿 \(curRoad) 直行" }
@@ -721,8 +721,10 @@ final class NaviBridge: NSObject, ObservableObject {
         let rm = remainM >= 1000 ? (remainM + 50) / 100 * 100 : remainM
         let trip = "#e,\(rm),\(hh * 100 + mm),\(max(0, lights))"
         if trip != lastTrip { lastTrip = trip; BleLink.shared.send(trip) }
-        // PLAN-025: the whole-route trip as #NA (remaining metres, remaining seconds, light count) for the navigate HUD.
-        let na = "#NA,\(remainM),\(remainS),\(max(0, lights))"
+        // PLAN-025: the whole-route trip as #NA (remaining metres, remaining seconds, light count, route length).
+        // routeLength comes straight from AMapNaviRoute, so the HUD can compute trip progress without accumulating.
+        let na = totalM > 0 ? "#NA,\(remainM),\(remainS),\(max(0, lights)),\(totalM)"
+                            : "#NA,\(remainM),\(remainS),\(max(0, lights))"
         if na != lastNA { lastNA = na; BleLink.shared.send(na) }
     }
 
@@ -1573,11 +1575,13 @@ extension NaviBridge {
             updateRouteFacilities(r, key: rk, remain: n.routeRemainDistance)
         }
         uiRemainM = n.routeRemainDistance; uiRemainS = n.routeRemainTime
+        let totalM = manager.naviRoute?.routeLength ?? -1
         baseDist = n.segmentRemainDistance
         baseAt = Date()
         pushNav(dir, n.segmentRemainDistance, real: true)
         updateTexts(dir: dir, curRoad: n.currentRoadName ?? "", nextRoad: n.nextRoadName ?? "",
-                    remainM: n.routeRemainDistance, remainS: n.routeRemainTime, lights: n.routeRemainTrafficLightCount)
+                    remainM: n.routeRemainDistance, remainS: n.routeRemainTime, lights: n.routeRemainTrafficLightCount,
+                    totalM: totalM)
         lightBase = nextLightDist(step: step, curLink: n.currentLinkIndex, stepRemain: n.segmentRemainDistance) ?? -1
         lightAt = Date()
         pushLight(lightBase)

@@ -352,7 +352,7 @@ static void parse_cruise_v(const char *p)
 // ("A"), using the same deferred app open/close as cruise (#z) so nothing blocks in the BLE callback.
 static void parse_guidance_na(const char *p)
 {
-    // "#NA,<remainM>,<remainS>,<lights>"
+    // "#NA,<remainM>,<remainS>,<lights>[,<totalM>]" — totalM 是高德 routeLength，供 HUD 直接算全程进度。
     char *e1, *e2, *e3;
     errno = 0;
     long m = strtol(p + 4, &e1, 10);
@@ -362,8 +362,16 @@ static void parse_guidance_na(const char *p)
     if (errno || e2 == e1 + 1 || *e2 != ',') return;
     errno = 0;
     long l = strtol(e2 + 1, &e3, 10);
-    if (errno || e3 == e2 + 1 || *e3) return;
-    fig__guidance_set_trip((int)m, (int)s, (int)l);
+    if (errno || e3 == e2 + 1 || (*e3 && *e3 != ',')) return;
+    int total = -1;
+    if (*e3 == ',') {
+        char *e4;
+        errno = 0;
+        long t = strtol(e3 + 1, &e4, 10);
+        if (errno || e4 == e3 + 1 || *e4) return;
+        total = (int)t;
+    }
+    fig__guidance_set_trip((int)m, (int)s, (int)l, total);
 }
 
 static void parse_guidance_g(const char *p)

@@ -1,86 +1,92 @@
-// PLAN-025 (导航指引 HUD · 阶段A): the navigation guidance snapshot pushed by the MotoNav app over BLE. Pure RAM,
-// mirrors fig_cruise: no network, no image slots, no PSRAM. The phone is the navigation engine (Amap on iOS); this
-// module only holds what the round-screen HUD needs and does not draw. The BLE parser writes it; apps/navigate reads
-// it. Shared telemetry (speed, camera/speed-limit, road name, warning) is NOT duplicated here — the HUD reads those
-// from fig_cruise, which the same #v/#k/#CN/#CW frames already fill. What lives here is nav-only: the maneuver
-// (direction code + distance + turn angle), the whole-route trip (remaining distance/time/lights) and the next
-// traffic-light distance, plus whether a nav session is running.
+// PLAN-025（导航指引 HUD · 阶段 A）：由 MotoNav 手机端经 BLE 推送的导航快照，纯 RAM，
+// 与 fig_cruise 同构：无网络请求、无图片槽、无 PSRAM。手机（iOS 高德）负责导航计算，
+// 本模块只保存圆形屏幕 HUD 需要的数据，本身不做绘制。BLE 解析器写入，apps/navigate 读取。
+// 共享遥测（车速、电子眼限速、道路名、警示）不在这里重复保存——HUD 直接从 fig_cruise 读取，
+// 同一批 #v/#k/#CN/#CW 帧已经填充了这些字段。这里只放导航专属数据：转向动作
+//（方向码 + 到下一路口距离 + 路口转角）、全程行程（剩余距离/时间/红绿灯）以及下一红灯距离、
+// 导航会话是否在进行中。
 //
-// (The name is fig_guidance, not fig_nav: components/figos/include/fig_nav.h and sys/nav.h are figOS's own screen
-// navigation stack — Wear-style page push/pop — and have nothing to do with map navigation.)
+// （命名为 fig_guidance 而不是 fig_nav：components/figos/include/fig_nav.h 与 sys/nav.h
+// 是 figOS 自己的页面导航栈——Wear 风格的 push/pop，与地图导航无关。）
 //
-// Maneuver direction codes (NaviBridge.iconToDir / reference VectorDrawing.dirAngle): S straight, L left, R right,
-// SL slight-left, SR slight-right, U u-turn, A arrive. A bare BLE frame "<dir>,<dist>[,<angle>]" carries them; angle
-// (degrees, left negative) is optional and only present for L/R/SL/SR when the phone computed the junction angle.
+// 转向方向码（NaviBridge.iconToDir / 参考固件 VectorDrawing.dirAngle）：
+//   S 直行，L 左转，R 右转，SL 左前小转，SR 右前小转，U 掉头，A 到达。
+// 裸 BLE 帧 "<dir>,<dist>[,<angle>]" 携带这些码；angle（角度，左负右正）为可选项，
+// 仅在手机算出路口转角时随 L/R/SL/SR 一起发送。
 //
-// PLAN-025 (阶段B, 1:1 移植 MotoNav 大箭头页 NavigationPage.drawNavFrame): the snapshot also carries what the arrow
-// page draws around the maneuver glyph — the lane lines (#j), the hint banners (#y rerouting / #h faster route /
-// #x weak GPS) and the trip-ring progress (accumulated from the #NA remaining, MotoNav's progDone/progLastRm).
+// PLAN-025（阶段 B，1:1 移植 MotoNav 大箭头页 NavigationPage.drawNavFrame）：
+// 快照还承载箭头周围要画的内容——车道线（#j）、提示横幅（#y 重新规划 / #h 更快路线 /
+// #x 弱 GPS）以及全程路线总里程（#NA 第 5 段，来自高德 AMapNaviRoute.routeLength）。
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
-    char  dir[4];         // maneuver code: S/L/R/SL/SR/U/A; empty until the first valid frame
-    int   dist;           // metres to the next maneuver (#<dir>,<dist>)
-    float angle;          // junction turn angle in degrees (left negative); NAN when the phone sent none
-    int   remain_m;       // whole-route remaining distance, m (#NA)
-    int   remain_s;       // whole-route remaining time, s (#NA)
-    int   lights;         // remaining traffic lights (#NA)
-    int   light_dist;     // metres to the next traffic light, m; -1 when none (#g)
-    bool  in_nav;         // a nav session is running: set by a maneuver frame, cleared on arrive ("A") / reset
-    double rx_at;         // fig_now() of the last nav frame (drives staleness)
-    // lanes (#j): up to 8 lanes, each a pair of Amap direction codes (background / recommended). lane_n 0: none
-    // shown; a recommended code of 0xF marks a lane that must not be highlighted (MotoNav laneBg/laneFr).
+    char  dir[4];         // 转向码：S/L/R/SL/SR/U/A；收到首个有效帧前为空
+    int   dist;           // 到下一转向动作的距离，米（#<dir>,<dist>）
+    float angle;          // 路口转角，度（左负右正）；手机未提供时为 NAN
+    int   remain_m;       // 全程剩余距离，米（#NA）
+    int   remain_s;       // 全程剩余时间，秒（#NA）
+    int   lights;         // 剩余红绿灯数量（#NA）
+    int   light_dist;     // 到下一个红绿灯的距离，米；无红灯时为 -1（#g）
+    bool  in_nav;         // 导航会话进行中：收到转向帧置位，到达 "A" 或重置时清除
+    double rx_at;         // 最近一帧导航数据的 fig_now() 时刻（用于判定数据超时）
+    // 车道（#j）：最多 8 条车道，每条是一对高德方向码（底图可行驶 / 推荐）。
+    // lane_n 为 0 表示不显示车道；推荐码 0xF 表示该车道不高亮（MotoNav laneBg/laneFr）。
     uint8_t lane_n;
     uint8_t lane_bg[8];
     uint8_t lane_fr[8];
-    // hints (MotoNav drawNavHints): rerouting banner (shown at most 20 s from the event, #y,1), faster-route banner
-    // (30 s, #h,<min>; a bare #h clears it), weak-GPS mark (#x,1). *_at holds fig_now() of the event, 0 = none.
+    // 提示信息（MotoNav drawNavHints）：重新规划横幅（事件后最多显示 20 s，#y,1）、
+    // 更快路线横幅（30 s，#h,<min>；裸 #h 清除）、弱 GPS 标记（#x,1）。
+    // *_at 保存事件发生的 fig_now() 时刻，0 表示没有。
     bool   rerouting;
     double reroute_at;
     int    faster_min;
     double faster_at;
     bool   gps_weak;
-    // trip ring (MotoNav progDone/progLastRm/progLastAt, fed by #NA remaining): metres counted as driven.
-    long   prog_done;
-    int    prog_last_rm;  // last received remaining metres; -1 = none yet
-    double prog_last_at;
+    // 全程进度（#NA 第 5 段，高德路线总里程，米；-1 = 手机未提供，不显示进度）。
+    int    total_m;
 } fig_guidance_t;
 
-/// A nav frame has arrived at least once (the snapshot is populated).
+/// 是否至少收到过一帧导航数据（快照已填充）。
 bool fig_guidance_ready(void);
 const fig_guidance_t *fig_guidance_now(void);
-/// True while a session is running and its last frame is fresh. The HUD uses this to pick guidance vs placeholder.
+/// 会话进行中且最近一帧数据仍新鲜：HUD 据此在指引画面与占位画面之间选择。
 bool fig_guidance_active(void);
-/// Bumps on every nav state change so a screen can drive its frame hash.
+/// 每次导航状态变化时递增，供页面更新帧哈希。
 uint32_t fig_guidance_version(void);
-/// The last nav frame is older than FIG_GUIDANCE_STALE_S seconds (data-interrupted placeholder).
+/// 最近一帧导航数据超过 FIG_GUIDANCE_STALE_S 秒（用于显示数据中断占位）。
 #define FIG_GUIDANCE_STALE_S 6.0
 bool fig_guidance_stale(void);
-/// Trip-ring target: driven / (driven + remaining), 0…1; -1 when there is no meaningful progress yet (MotoNav
-/// tripFrac: needs a received remaining, and a route of at least 300 m). Smoothed by the HUD, not here.
+/// 全程进度：(总里程 - 剩余里程) / 总里程，范围 0…1；手机未提供总里程或路线不足 300 m 时为 -1。
+/// 总里程来自高德 routeLength，设备端不做本地累加；平滑插值由 HUD 负责。
 float fig_guidance_trip_frac(void);
-/// "HH:MM" estimated arrival (wall clock + remain_s); false when either is unavailable.
+/// 预计到达时间 "HH:MM"（系统时间 + 剩余秒数）；任一不可用时返回 false。
 bool fig_guidance_arrival(char *out, size_t n);
 
-// OS-internal writers. The BLE parser is the only production caller.
+// 系统内部写入接口。生产环境中唯一的调用方是 BLE 解析器。
 void fig__guidance_init(void);
-/// A bare "<dir>,<dist>[,<angle>]" maneuver frame. Sets in_nav true (arrive "A" ends the session), clamps dist.
-/// Returns true when dir was a recognised code (so the parser can tell a maneuver frame from an unknown bare frame).
+/// 裸转向帧 "<dir>,<dist>[,<angle>]"：置 in_nav 为真（到达 "A" 结束会话），对 dist 做限幅。
+/// 返回 dir 是否为已识别的方向码（供解析器区分裸帧与未知帧）。
 bool fig__guidance_set_maneuver(const char *dir, int dist, float angle);
-/// "#NA,<remainM>,<remainS>,<lights>": whole-route remaining distance (m), time (s), traffic-light count.
-void fig__guidance_set_trip(int remain_m, int remain_s, int lights);
-/// "#g,<dist>": metres to the next traffic light; pass a negative dist to clear (no light ahead).
+/// "#NA,<remainM>,<remainS>,<lights>[,<totalM>]"：全程剩余距离（米）、剩余时间（秒）、红绿灯数、
+/// 高德路线总里程（米；缺省或 <= 0 表示未知）。
+void fig__guidance_set_trip(int remain_m, int remain_s, int lights, int total_m);
+/// "#g,<dist>"：到下一红绿灯的距离；传入负值表示清除（前方无红灯）。
 void fig__guidance_set_light(int dist);
-/// "#j,<hex pairs>": n lanes (≤ 8) of (background, recommended) Amap codes; n 0 clears (a bare "#j").
+/// "#j,<hex pairs>"：n 条车道（≤ 8），每条为 (底图, 推荐) 一对高德码；n 为 0 表示清除（裸 "#j"）。
 void fig__guidance_set_lanes(const uint8_t *bg, const uint8_t *fr, int n);
-/// "#y,0/1": rerouting banner. on stamps the event time (the HUD shows it at most 20 s) and clears a faster banner.
+/// "#y,0/1"：重新规划横幅；为 1 时记录事件时刻（HUD 最多显示 20 s）并清除更快路线横幅。
 void fig__guidance_set_reroute(bool on);
-/// "#h,<min>": faster-route banner with its minutes; a negative min clears it (a bare "#h").
+/// "#h,<min>"：更快路线横幅及节省分钟数；负数表示清除（裸 "#h"）。
 void fig__guidance_set_faster(int minutes);
-/// "#x,0/1": weak-GPS mark.
+/// "#x,0/1"：弱 GPS 标记。
 void fig__guidance_set_gps(bool weak);
-/// Full reset (disconnect / UNPAIR): drops the snapshot and ends the session.
+/// 完全重置（BLE 断连 / UNPAIR）：清空快照并结束会话。
 void fig__guidance_reset(void);
+/// 导航 HUD 样式：0 = MotoNav 大箭头页（默认），1 = 极简新版（apps/navigate/navigate_minimal.c）。
+/// 由 `guidance style 0|1` / `guidance demo [0|1]` / `navstyle 0|1` 控制台命令设置，navigate.c 读取。
+int fig__guidance_style(void);
+/// 设置导航 HUD 样式（仅接受 0 或 1，返回是否接受）。
+bool fig__guidance_set_style(int style);

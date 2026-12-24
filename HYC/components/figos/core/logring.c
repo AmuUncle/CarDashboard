@@ -398,4 +398,18 @@ void logring_ble_pump(void)
 void logring_ble_enable(void) {}
 void logring_ble_disable(void) {}
 void logring_ble_pump(void) {}
+// HOST 模拟器没有 BLE 推送，但 os.c / board.c 的 @I、@K 输入诊断仍会调用 logring_diag：
+// 与板级实现一样常开打印到控制台，只是不写入日志环。
+void logring_diag(const char *fmt, ...)
+{
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if (n >= (int)sizeof line - 1) n = (int)sizeof line - 2;
+    if (line[n - 1] != '\n') { line[n++] = '\n'; line[n] = 0; }
+    fputs(line, stdout);
+}
 #endif

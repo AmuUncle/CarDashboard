@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>导航 UI 改版预览</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;overflow:hidden}
+  svg{display:block}
+  text{font-family:"Microsoft YaHei","DengXian",sans-serif}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const W = 466, C = 233;
+const COL = {
+  bg:'#000000', white:'#FFFFFF', grey:'#6E6E6E', sep:'#333333',
+  outline:'#3A3A3A', track:'#262626', red:'#FF2626', orange:'#FF8A00',
+  yellow:'#F5C518', green:'#22C55E', dimWhite:'#A8A8A8', blue:'#1E90FF'
+};
+
+const pt = (a, r, degFromTop) => {
+  const a0 = (degFromTop - 90) * Math.PI / 180;
+  return [C + r * Math.cos(a0), C + r * Math.sin(a0)];
+};
+const arcPath = (r, frac) => {
+  if (frac <= 0) return '';
+  const [x0,y0] = pt(0,r,0), [x1,y1] = pt(0,r,frac*360);
+  const large = frac > 0.5 ? 1 : 0;
+  return `M ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1}`;
+};
+
+function sevenSeg(x, y, digits, color, scale=1) {
+  const w=17*scale, h=30*scale, t=3.6*scale, gap=6*scale;
+  const segs = {
+    '0':'abcdef','1':'bc','2':'abged','3':'abgcd','4':'fgbc',
+    '5':'afgcd','6':'afgecd','7':'abc','8':'abcdefg','9':'abfgcd'
+  };
+  let out = '';
+  for (let i=0;i<digits.length;i++) {
+    const ox = x + i*(w+gap), oy = y, hm = h/2;
+    const L = {
+      a:[ox+t/2,oy,ox+w-t/2,oy], b:[ox+w,oy+t/2,ox+w,oy+hm-t/2],
+      c:[ox+w,oy+hm+t/2,ox+w,oy+h-t/2], d:[ox+t/2,oy+h,ox+w-t/2,oy+h],
+      e:[ox,oy+hm+t/2,ox,oy+h-t/2], f:[ox,oy+t/2,ox,oy+hm-t/2],
+      g:[ox+t/2,oy+hm,ox+w-t/2,oy+hm]
+    };
+    const on = segs[digits[i]] || '';
+    for (const k of on) {
+      const [x1,y1,x2,y2] = L[k];
+      out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${t}" stroke-linecap="square"/>`;
+    }
+  }
+  return out;
+}
+
+function arrow(dir, x, y, s, color, far) {
+  // x,y = 箭头绘制区左上角, s = 相对缩放, 区域约 100×80 * s
+  const g = (inner) => `<g transform="translate(${x},${y}) scale(${s})">${inner}</g>`;
+  if (far) {
+    // 远距预览：白色直杆 + 灰色「下一动作」在上方
+    if (dir === 'R')
+      return g(`<path d="M 40 78 L 40 42 Q 40 24 58 24 L 74 24" fill="none" stroke="${COL.white}" stroke-width="15" stroke-linejoin="round"/>
+                <path d="M 70 9 L 98 24 L 70 39 Z" fill="${COL.grey}"/>`);
+    return g(`<line x1="40" y1="10" x2="40" y2="78" stroke="${COL.white}" stroke-width="15" stroke-linecap="butt"/>`);
+  }
+  if (dir === 'R')
+    return g(`<path d="M 18 78 L 18 40 Q 18 20 38 20 L 66 20" fill="none" stroke="${color}" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/>
+              <path d="M 60 2 L 94 20 L 60 38 Z" fill="${color}"/>`);
+  if (dir === 'L')
+    return g(`<g transform="translate(112,0) scale(-1,1)">
+                <path d="M 18 78 L 18 40 Q 18 20 38 20 L 66 20" fill="none" stroke="${color}" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round"/>
+                <path d="M 60 2 L 94 20 L 60 38 Z" fill="${color}"/></g>`);
+  if (dir === 'U')
+    return g(`<path d="M 76 78 L 76 36 A 24 24 0 0 0 28 36 L 28 60" fill="none" stroke="${color}" stroke-width="16" stroke-linecap="butt"/>
+              <path d="M 13 54 L 28 78 L 43 54 Z" fill="${color}"/>`);
+  if (dir === 'A')
+    return g(`<circle cx="50" cy="40" r="32" fill="${color}"/><circle cx="50" cy="40" r="16" fill="${COL.bg}"/><circle cx="50" cy="40" r="8" fill="${color}"/>`);
+  // S 直行
+  return g(`<line x1="50" y1="78" x2="50" y2="28" stroke="${color}" stroke-width="17" stroke-linecap="butt"/>
+            <path d="M 28 34 L 50 4 L 72 34 Z" fill="${color}"/>`);
+}
+
+function laneGlyph(cx, y0, flags, color) {
+  const h = 32, w = 4.2, base = y0 + h, top = y0 + 4;
+  let s = '';
+  const head = (x,y,deg) => {
+    const a = deg*Math.PI/180, dx=Math.sin(a), dy=-Math.cos(a), px=Math.cos(a), py=Math.sin(a), sz=6;
+    return `<polygon points="${x+dx*sz},${y+dy*sz} ${x+px*sz*0.8},${y+py*sz*0.8} ${x-px*sz*0.8},${y-py*sz*0.8}" fill="${color}"/>`;
+  };
+  if (flags & 1) s += `<line x1="${cx}" y1="${base}" x2="${cx}" y2="${top+6}" stroke="${color}" stroke-width="${w}"/>` + head(cx, top+6, 0);
+  if (flags & 2) s += `<line x1="${cx}" y1="${base}" x2="${cx}" y2="${y0+17}" stroke="${color}" stroke-width="${w}"/>
+                       <path d="M ${cx} ${y0+17} Q ${cx} ${y0+10} ${cx-9} ${y0+10} L ${cx-13} ${y0+10}" fill="none" stroke="${color}" stroke-width="${w}"/>` + head(cx-13, y0+10, -90);
+  if (flags & 4) s += `<line x1="${cx}" y1="${base}" x2="${cx}" y2="${y0+17}" stroke="${color}" stroke-width="${w}"/>
+                       <path d="M ${cx} ${y0+17} Q ${cx} ${y0+10} ${cx+9} ${y0+10} L ${cx+13} ${y0+10}" fill="none" stroke="${color}" stroke-width="${w}"/>` + head(cx+13, y0+10, 90);
+  return s;
+}
+
+function lanes(y0, data) {
+  // 深色圆角胶囊底 + 蓝色高亮推荐车道（去掉虚线分隔，与参考截图一致）
+  const lw = 38, n = data.length, x0 = C - lw*n/2, pad = 10;
+  let s = `<rect x="${x0-pad}" y="${y0-3}" width="${lw*n+pad*2}" height="38" rx="8" fill="#151515"/>`;
+  data.forEach(([bg,fr],i) => {
+    const cx = x0 + lw*(i+0.5);
+    s += laneGlyph(cx, y0, bg, fr === null ? COL.sep : COL.dimWhite);
+    if (fr !== null) s += laneGlyph(cx, y0, fr, COL.blue);
+  });
+  return s;
+}
+
+function pinIcon(cx, cy) {
+  return `<g transform="translate(${cx},${cy})">
+    <path d="M 0 11 C -7 2 -9 -2 -9 -6 A 9 9 0 1 1 9 -6 C 9 -2 7 2 0 11 Z" fill="none" stroke="${COL.white}" stroke-width="2.2"/>
+    <circle cx="0" cy="-6" r="3.1" fill="none" stroke="${COL.white}" stroke-width="2.2"/></g>`;
+}
+function clockIcon(cx, cy) {
+  return `<g transform="translate(${cx},${cy})">
+    <circle cx="0" cy="0" r="10" fill="none" stroke="${COL.white}" stroke-width="2.2"/>
+    <path d="M 0 -5.5 L 0 0 L 4.5 2.5" fill="none" stroke="${COL.white}" stroke-width="2.2" stroke-linecap="round"/></g>`;
+}
+function lightIcon(cx, cy) {
+  return `<g transform="translate(${cx},${cy})">
+    <rect x="-8.5" y="-11" width="17" height="25" rx="4" fill="#171717" stroke="${COL.outline}" stroke-width="1.6"/>
+    <circle cx="0" cy="-5" r="3" fill="${COL.red}"/>
+    <circle cx="0" cy="1.5" r="3" fill="${COL.yellow}"/>
+    <circle cx="0" cy="8" r="3" fill="${COL.green}"/></g>`;
+}
+
+function banner(text, y, color) {
+  const fs = 12, tw = text.length * fs * 0.65 + 26, w = Math.max(120, tw);
+  return `<g>
+    <rect x="${C-w/2}" y="${y-11}" width="${w}" height="22" rx="11" fill="${color}" fill-opacity="0.16"/>
+    <text x="${C}" y="${y+4}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${color}">${text}</text></g>`;
+}
+function gpsBadge(cx, cy) {
+  return `<g>
+    <circle cx="${cx}" cy="${cy}" r="15" fill="${COL.bg}" stroke="${COL.outline}" stroke-width="1.5"/>
+    <text x="${cx}" y="${cy+3.5}" text-anchor="middle" font-size="9" font-weight="700" fill="${COL.orange}">GPS</text>
+    <line x1="${cx-9}" y1="${cy+7}" x2="${cx+9}" y2="${cy-7}" stroke="${COL.red}" stroke-width="2"/>
+    <line x1="${cx-9}" y1="${cy+8}" x2="${cx+9}" y2="${cy-6}" stroke="${COL.red}" stroke-width="2"/></g>`;
+}
+
+function screen(st) {
+  const dirText = {R:'右转',L:'左转',SL:'稍向左转',SR:'稍向右转',S:'直行',U:'掉头',A:'到达'}[st.dir] || '直行';
+  let s = `<circle cx="${C}" cy="${C}" r="${C}" fill="${COL.bg}"/>`;
+
+  // 外圈：底轨 + 倒计时/全程环 + 超速红带 / 断流红环
+  if (!st.noData) {
+    s += `<circle cx="${C}" cy="${C}" r="222" fill="none" stroke="${COL.outline}" stroke-width="${st.countdown?6:2.5}"/>`;
+    if (st.countdown) {
+      const frac = 1 - st.dist/500;
+      s += `<path d="${arcPath(222, frac)}" fill="none" stroke="${st.near?COL.orange:COL.yellow}" stroke-width="${st.near?9:6}" stroke-linecap="round"/>`;
+    } else if (st.tripRing) {
+      s += `<path d="${arcPath(222, 1)}" fill="none" stroke="${COL.green}" stroke-width="3.5"/>`;
+      s += `<path d="${arcPath(222, 0.42)}" fill="none" stroke="${COL.outline}" stroke-width="3.5" stroke-linecap="round"/>`;
+      const [dx,dy] = pt(0,222,0.42*360);
+      s += `<circle cx="${dx}" cy="${dy}" r="4.5" fill="${COL.bg}" stroke="${COL.white}" stroke-width="2"/>`;
+    }
+    if (st.over) s += `<circle cx="${C}" cy="${C}" r="230" fill="none" stroke="${COL.red}" stroke-width="5"/>`;
+  } else {
+    s += `<circle cx="${C}" cy="${C}" r="227" fill="none" stroke="${COL.red}" stroke-width="10"/>`;
+  }
+
+  if (st.noData) {
+    s += `<text x="${C}" y="300" text-anchor="middle" font-size="38" font-weight="700" fill="${COL.red}">NO DATA</text>`;
+    return `<g>${s}</g>`;
+  }
+
+  // 顶部左肩：七段车速 + km/h
+  if (st.speed >= 0) {
+    const sc = st.over ? COL.red : COL.white;
+    s += sevenSeg(98, 52, String(st.speed), sc, 0.75);
+    s += `<text x="114" y="96" text-anchor="middle" font-size="12" fill="${st.over?COL.red:COL.grey}">km/h</text>`;
+  }
+  // 顶部正中：限速牌（红圈黑底白字，由右上电子眼牌重新分配而来）+ 到电子眼距离
+  if (st.limit > 0) {
+    s += `<circle cx="${C}" cy="60" r="27" fill="${COL.bg}" stroke="${COL.red}" stroke-width="4.5"/>`;
+    s += `<text x="${C}" y="70" text-anchor="middle" font-size="30" font-weight="700" fill="${COL.white}">${st.limit}</text>`;
+    s += `<text x="${C}" y="102" text-anchor="middle" font-size="12" fill="${COL.grey}">${st.camDist}m</text>`;
+  }
+  // 顶部右肩：弱 GPS 徽标
+  if (st.gps) s += gpsBadge(360, 66);
+  // 提示横幅（限速牌与主行之间）
+  if (st.banner) s += banner(st.banner, 120, st.bannerColor || COL.orange);
+
+  // 主行：箭头 + 距离（左右并排；数字与单位用 tspan 自动排布，不重叠）
+  const iconY = 143, iconS = 0.90;
+  s += arrow(st.dir, 74, iconY, iconS, st.near?COL.orange:COL.white, st.far);
+  const distStr = st.dist >= 1000 ? (st.dist/1000).toFixed(1) : String(st.dist);
+  const unit = st.dist >= 1000 ? 'km' : 'm';
+  s += `<text x="204" y="207" font-size="76" font-weight="700" letter-spacing="-2" fill="${COL.white}">${distStr}<tspan dx="4" font-size="34" font-weight="700" letter-spacing="0">${unit}</tspan></text>`;
+
+  // 动作 + 道路名
+  s += `<text x="${C}" y="244" text-anchor="middle" font-size="23">
+          <tspan fill="${COL.white}" font-weight="700">${dirText}</tspan>
+          <tspan fill="${COL.grey}">  进入  ${st.road}</tspan></text>`;
+
+  // 车道行
+  if (st.lanes) s += lanes(258, st.lanes);
+
+  // 底部三栏（仅图标 + 数值，无中文说明）：剩余距离 / 预计到达分钟 / 红绿灯数
+  const colY = st.lanes ? 316 : 310, divTop = colY, divBot = colY + 64;
+  s += `<line x1="166" y1="${divTop}" x2="166" y2="${divBot}" stroke="${COL.outline}" stroke-width="1.2"/>`;
+  s += `<line x1="300" y1="${divTop}" x2="300" y2="${divBot}" stroke="${COL.outline}" stroke-width="1.2"/>`;
+  s += pinIcon(100, colY+10) + clockIcon(233, colY+10) + lightIcon(366, colY+10);
+  const numY = colY + 54;
+  s += `<text x="100" y="${numY}" text-anchor="middle" font-size="28" font-weight="700" fill="${COL.white}">12.5<tspan font-size="13" font-weight="400" fill="${COL.grey}"> km</tspan></text>`;
+  s += `<text x="233" y="${numY}" text-anchor="middle" font-size="28" font-weight="700" fill="${COL.white}">18<tspan font-size="13" font-weight="400" fill="${COL.grey}"> min</tspan></text>`;
+  s += `<text x="366" y="${numY}" text-anchor="middle" font-size="28" font-weight="700" fill="${COL.white}">2</text>`;
+  return `<g>${s}</g>`;
+}
+
+const mainState = {
+  dir:'R', dist:300, road:'科技大道', speed:72, limit:60, camDist:250, over:true,
+  near:false, far:false, countdown:true, tripRing:false, lanes:[[1,null],[1,null],[4,4]],
+  banner:null, gps:false, noData:false
+};
+const states = [
+  { title:'① 常规中距（全部元素）', st: mainState },
+  { title:'② 远距 >500m（预览 / 全程环 / 横幅 / GPS）',
+    st:{...mainState, dist:800, far:true, countdown:false, tripRing:true, over:false, speed:52,
+        banner:'FASTER ROUTE  -8min', bannerColor:COL.green, gps:true} },
+  { title:'③ 近距 ≤100m（橙色 / 重新规划）',
+    st:{...mainState, dist:60, near:true, speed:72, over:true, banner:'REROUTING...', bannerColor:COL.orange} },
+  { title:'④ 直行 · 无车道 · 无测速',
+    st:{dir:'S', dist:1200, road:'中关村大街', speed:-1, limit:0, camDist:0, over:false,
+        near:false, far:true, countdown:false, tripRing:true, lanes:null, banner:null, gps:false, noData:false} },
+  { title:'⑤ 到达目的地',
+    st:{...mainState, dir:'A', dist:20, road:'科技大道', speed:35, limit:0, over:false,
+        far:false, countdown:false, tripRing:true, lanes:null, banner:null, gps:false} },
+  { title:'⑥ 断流 NO DATA（红环）',
+    st:{...mainState, noData:true} }
+];
+
+const params = new URLSearchParams(location.search);
+if (params.get('view') === 'states') {
+  const cell = 420, cols = 3, rows = 2, k = 0.82;
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" width="${cell*cols}" height="${cell*rows}" viewBox="0 0 ${cell*cols} ${cell*rows}">
+             <rect width="100%" height="100%" fill="#101010"/>`;
+  states.forEach((item, i) => {
+    const ox = (i%cols)*cell, oy = Math.floor(i/cols)*cell;
+    out += `<g transform="translate(${ox},${oy})">
+      <rect x="0" y="0" width="${cell}" height="${cell}" fill="#0A0A0A"/>
+      <g transform="translate(${cell/2-C*k},${cell/2-C*k+6}) scale(${k})">${screen(item.st)}</g>
+      <text x="${cell/2}" y="${cell-10}" text-anchor="middle" font-size="14" fill="${COL.dimWhite}">${item.title}</text></g>`;
+  });
+  out += `</svg>`;
+  document.getElementById('root').innerHTML = out;
+} else {
+  document.getElementById('root').innerHTML =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 466 466">${screen(mainState)}</svg>`;
+}
+</script>
+</body>
+</html>
