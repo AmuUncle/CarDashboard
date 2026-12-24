@@ -46,3 +46,10 @@ void fig_bt_adv_start(void);
 void fig_bt_adv_restart_async(void);
 
 int fig_bt_gap_event(struct ble_gap_event *event, void *arg);
+
+/// 断链 / 解绑：清空手机推送的巡航与导航快照，并主动退出当前前景的对应应用。
+void fig__bt_drop_link_apps(void);
+
+/// "#VER,<tag>"：记录手机 App 的编译时间版本号（供 ble 控制台与日志核对协议版本）。
+void fig__bt_set_app_ver(const char *s);
+const char *fig_bt_app_ver(void);

@@ -572,12 +572,23 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
         ESP_LOGI(TAG, "cruise frame %s", text);
 #endif
 
-    if (len == 1 && text[0] == 'P') return;             // heartbeat: last_rx was updated on enqueue
+    if (len == 1 && data[0] == 'P') return;             // heartbeat: last_rx was updated on enqueue
+
+    if (len == 1 && data[0] == 'C') {                   // PLAN-025: phone cleared the screen / ended navigation
+        fig__guidance_reset();
+        fig__app_request_close("navigate");             // manual end sends only "C", never "A,0"
+        return;
+    }
 
     if (len == 7 && memcmp(text, "#UNPAIR", 7) == 0) {
         fig_bt_unpair_other();
-        fig__cruise_reset();                             // PLAN-015: pairing change drops the stale cruise snapshot
-        fig__guidance_reset();                           // PLAN-025: and the stale navigation guidance too
+        fig__bt_drop_link_apps();                        // 清快照并退出前景巡航/导航
+        return;
+    }
+
+    // 手机 App 链路就绪后主动上报编译时间版本号，便于核对固件/App 协议是否匹配。
+    if (strncmp(text, "#VER,", 5) == 0) {
+        fig__bt_set_app_ver(text + 5);
         return;
     }
 

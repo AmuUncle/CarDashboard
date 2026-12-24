@@ -522,61 +522,33 @@ static void nm_rings(const fig_xf_t *f, float a, const fig_guidance_t *g, const 
     if (over) nm_ring_full(f, a, NM_OVER_R, 5.0f, red);
 }
 
-// ---------- 圆环插值状态（由 .step 推进，.draw 只读取） ----------
+// ---------- 圆环状态（按导航包更新，.draw 只读取） ----------
+// 圆环画在静止层 .draw；若逐帧插值，fig_gfx_arc 的终点角每帧改变帧哈希，
+// 会让 OS 的 retained 小框路径永远不命中、每帧退化为 45 ms 整屏重绘。故只在收到新包时更新。
 
 static uint32_t s_anim_ver;
-static double  s_last_packet;
-static float   s_cadence = 1.0f;
-static double  s_ring_start; static float s_ring_from, s_ring_to, s_ring_dur;
-static double  s_trip_start; static float s_trip_from, s_trip_to, s_trip_dur;
 static float   s_ring_shown, s_trip_shown = -1.0f;
-static char    s_ring_dir[4];
 static bool    s_ring_active;
 
 void nav_minimal_reset(void)
 {
-    s_anim_ver = 0; s_last_packet = 0; s_cadence = 1.0f;
-    s_ring_start = 0; s_ring_from = s_ring_to = s_ring_dur = 0;
-    s_trip_start = 0; s_trip_from = s_trip_to = s_trip_dur = 0;
-    s_ring_shown = 0; s_trip_shown = -1.0f; s_ring_dir[0] = 0; s_ring_active = false;
+    s_anim_ver = 0;
+    s_ring_shown = 0; s_trip_shown = -1.0f; s_ring_active = false;
 }
 
-/// 每帧推进一次：按导航包节奏插值倒计时环与全程环，绝不阻塞。
+/// 每帧检查一次导航包版本：仅在有新包时更新圆环目标值，绝不阻塞。
 static void nm_anim_update(void)
 {
     const fig_guidance_t *g = fig_guidance_now();
     if (!g || !fig_guidance_ready()) return;
-    double now = fig_now();
     uint32_t v = fig_guidance_version();
     bool isS = !strcmp(g->dir, "S");
     bool ringActive = !isS && g->dist <= NM_FAR_M;
-    float rtarget = ringActive ? (float)(NM_FAR_M - g->dist) / NM_FAR_M : 0.0f;
-
-    if (v != s_anim_ver) {
-        s_anim_ver = v;
-        float gap = (float)(now - s_last_packet);
-        if (s_last_packet > 0 && gap >= 0.15f && gap <= 3.0f) s_cadence = nm_clamp(gap, 0.2f, 2.0f);
-        s_last_packet = now;
-
-        bool reset = !ringActive || strcmp(g->dir, s_ring_dir) != 0 || s_ring_shown > rtarget + 0.04f;
-        snprintf(s_ring_dir, sizeof s_ring_dir, "%s", g->dir);
-        if (reset) { s_ring_from = s_ring_to = rtarget; s_ring_dur = 0.0f; }
-        else { s_ring_from = s_ring_shown; s_ring_to = rtarget; s_ring_start = now; s_ring_dur = s_cadence; }
-
-        float tf = fig_guidance_trip_frac();
-        if (tf < 0) { s_trip_shown = -1.0f; }
-        else if (s_trip_shown < 0) { s_trip_from = s_trip_to = tf; s_trip_dur = 0.0f; s_trip_shown = tf; }
-        else {
-            // 进度来自手机侧高德 routeLength / routeRemainDistance，直接跟随权威值插值
-            if (tf != s_trip_to) { s_trip_from = s_trip_shown; s_trip_to = tf; s_trip_start = now; s_trip_dur = s_cadence; }
-        }
-    }
     s_ring_active = ringActive;
-    s_ring_shown = s_ring_dur <= 0 ? s_ring_to
-                 : nm_clamp(s_ring_from + (s_ring_to - s_ring_from) * (float)((now - s_ring_start) / s_ring_dur), 0.0f, 1.0f);
-    if (s_trip_shown >= 0)
-        s_trip_shown = s_trip_dur <= 0 ? s_trip_to
-                       : nm_clamp(s_trip_from + (s_trip_to - s_trip_from) * (float)((now - s_trip_start) / s_trip_dur), 0.0f, 1.0f);
+    if (v == s_anim_ver) return;
+    s_anim_ver = v;
+    s_ring_shown = ringActive ? (float)(NM_FAR_M - g->dist) / NM_FAR_M : 0.0f;
+    s_trip_shown = fig_guidance_trip_frac();   // 手机侧高德 routeLength 直接给出的权威进度
 }
 
 void nav_minimal_step(float dt)

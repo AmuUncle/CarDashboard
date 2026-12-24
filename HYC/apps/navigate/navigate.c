@@ -14,8 +14,8 @@
 //   - 静止层 .draw：圆环、转向箭头、车道、提示横幅、GPS 标记，只在收到新帧或状态翻转时变化；
 //   - 动态层 .draw_moving：约每秒变化一次的车速块、距离、道路名、行程行，各自带独立脏矩形
 //     （.moving_boxes），画面静止时只刷新这几个小方框，避免整屏 SPI 传输；
-//   - 动画 .step：OS 每帧在绘制前调用一次，依据 fig_now() 与 fig_guidance_version() 推进圆环/
-//     进度插值，绝不阻塞，且两次绘制读到同一组数值（fig_gfx.h：帧哈希不变则不重绘、不发送）。
+//   - 圆环 .step：OS 每帧在绘制前调用一次，仅依据 fig_guidance_version() 在新包到达时更新圆环/
+//     进度值，绝不阻塞；静止层不逐帧插值，避免帧哈希每帧变化而击不中 retained 小框路径。
 //
 // 无地图、无 PSRAM 常驻图形缓冲、无动态内存分配、无独立任务。
 #include "navigate.h"
@@ -603,22 +603,18 @@ static void draw_hints(const fig_xf_t *f, float a, const fig_guidance_t *g, floa
 
 // ---------- 静止层：圆环、箭头、车道、横幅 ----------
 
-// 下面这些变量由 nav_anim_update（见下方 .step 一节）每帧推进，draw_still 只读取结果，
-// 保证 .draw 与 .draw_moving 两次绘制看到完全一致的动画数值。
+// 下面这些变量由 nav_anim_update（见下方 .step 一节）按导航包更新，draw_still 只读取结果，
+// 保证 .draw 与 .draw_moving 两次绘制看到完全一致的数值。圆环在静止层，逐帧插值会让帧哈希
+// 每帧必变、击不中 OS 的 retained 小框路径，因此只在收到新包时更新。
 static uint32_t s_anim_ver;                 // 上次已处理的 fig_guidance_version()
-static double  s_last_packet;               // 上次收到导航包的 fig_now() 时刻（用于估算发包节奏）
-static float   s_cadence = 1.0f;            // 相邻导航包的平均间隔（秒），限幅 0.2…2（MotoNav TurnRingMotion）
-static double  s_ring_start; static float s_ring_from, s_ring_to, s_ring_dur;
-static double  s_trip_start; static float s_trip_from, s_trip_to, s_trip_dur;
-static float   s_ring_shown, s_trip_shown = -1.0f;   // 当前实际显示的进度（trip: -1 表示不画全程环）
-static char    s_ring_dir[4];
+static float   s_ring_shown, s_trip_shown = -1.0f;   // 当前显示的进度（trip: -1 表示不画全程环）
 static bool    s_ring_active;
 static bool    s_text_held;              // 本页曾触发文字光栅化扩容，离栈时需要归还其 PSRAM
 
-/// 重置现有 MotoNav 版的圆环插值状态；切换样式或打开页面时调用。
+/// 重置现有 MotoNav 版的圆环状态；切换样式或打开页面时调用。
 static void nav_motonav_reset(void)
 {
-    s_anim_ver = 0; s_last_packet = 0; s_ring_shown = 0; s_trip_shown = -1.0f; s_ring_dir[0] = 0;
+    s_anim_ver = 0; s_ring_shown = 0; s_trip_shown = -1.0f;
 }
 
 /// 绘制静止层：把主题角色映射到参考配色，再按状态组装圆环、主箭头、车道与提示。
@@ -787,45 +783,23 @@ static int main_moving_boxes(int b[][4], int max)
     return nb;
 }
 
-// ---------- 动画：每帧推进圆环/进度插值（无任务、无延时） ----------
+// ---------- 圆环：按导航包更新（无任务、无延时） ----------
 
-/// 根据 fig_guidance_version() 检测新导航包，估算发包节奏并把圆环目标值平滑插值到当前值。
+/// 根据 fig_guidance_version() 检测新导航包，直接更新倒计时环与全程环。
 /// 倒计时环目标 = (NAV_FAR_M - dist) / NAV_FAR_M：离转向越近，环越接近画满。
 static void nav_anim_update(void)
 {
     const fig_guidance_t *g = fig_guidance_now();
     if (!g || !fig_guidance_ready()) return;
-    double now = fig_now();
     uint32_t v = fig_guidance_version();
 
     bool isS = !strcmp(g->dir, "S");
     bool ringActive = !isS && g->dist <= NAV_FAR_M;
-    float rtarget = ringActive ? (float)(NAV_FAR_M - g->dist) / NAV_FAR_M : 0.0f;
-
-    if (v != s_anim_ver) {
-        s_anim_ver = v;
-        float gap = (float)(now - s_last_packet);
-        if (s_last_packet > 0 && gap >= 0.15f && gap <= 3.0f) s_cadence = clampf_(gap, 0.2f, 2.0f);  // 用实际包间隔作为动画时长
-        s_last_packet = now;
-
-        // 重新接近：非倒计时态、转向方向变化、或距离回退（说明进入下一个路口）时直接跳到目标值，不倒放
-        bool reset = !ringActive || strcmp(g->dir, s_ring_dir) != 0 || s_ring_shown > rtarget + 0.04f;
-        snprintf(s_ring_dir, sizeof s_ring_dir, "%s", g->dir);
-        if (reset) { s_ring_from = s_ring_to = rtarget; s_ring_dur = 0.0f; }
-        else { s_ring_from = s_ring_shown; s_ring_to = rtarget; s_ring_start = now; s_ring_dur = s_cadence; }
-
-        float tf = fig_guidance_trip_frac();
-        if (tf < 0) { s_trip_shown = -1.0f; }                                       // 行程不足/无数据：不画全程环
-        else if (s_trip_shown < 0) { s_trip_from = s_trip_to = tf; s_trip_dur = 0.0f; s_trip_shown = tf; }
-        else if (tf != s_trip_to) { s_trip_from = s_trip_shown; s_trip_to = tf; s_trip_start = now; s_trip_dur = s_cadence; }
-    }
     s_ring_active = ringActive;
-    // 线性插值：把上一次显示值平滑推向本次目标值，避免每个 BLE 包造成环突然跳动
-    s_ring_shown = s_ring_dur <= 0 ? s_ring_to
-                 : clampf_(s_ring_from + (s_ring_to - s_ring_from) * (float)((now - s_ring_start) / s_ring_dur), 0.0f, 1.0f);
-    if (s_trip_shown >= 0)
-        s_trip_shown = s_trip_dur <= 0 ? s_trip_to
-                       : clampf_(s_trip_from + (s_trip_to - s_trip_from) * (float)((now - s_trip_start) / s_trip_dur), 0.0f, 1.0f);
+    if (v == s_anim_ver) return;
+    s_anim_ver = v;
+    s_ring_shown = ringActive ? (float)(NAV_FAR_M - g->dist) / NAV_FAR_M : 0.0f;
+    s_trip_shown = fig_guidance_trip_frac();     // -1：行程不足/无数据，不画全程环
 }
 
 /// OS 每帧在绘制前调用：仅在会话有效且未断流时推进动画状态。

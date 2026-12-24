@@ -165,6 +165,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var tripPosition: (lat: Double,lng: Double)?
     private var lastTrip = ""
     private var lastNA = ""
+    private var cachedRouteLength = -1 // 高德 routeLength 缓存：naviRoute 瞬时为 nil 时仍能发全 #NA 第 5 段
     private var lastSpeedMsg = ""
     private var rerouting = false
     private var myLat = Double.nan, myLng = Double.nan
@@ -580,7 +581,8 @@ final class NaviBridge: NSObject, ObservableObject {
         curDir = ""; curAngle = nil; angleKey = ""; lastRouteKey = ""
         baseDist = 0; speedMps = 0
         shownDir = ""; shownDist = -1; lastSent = ""
-        lastRoadText = ""; lastBottomText = ""; lastTrip = ""; lastSpeedMsg = ""; rerouting = false
+        lastRoadText = ""; lastBottomText = ""; lastTrip = ""; lastNA = ""; cachedRouteLength = -1
+        lastSpeedMsg = ""; rerouting = false
         lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeocodeToken &+= 1
         lastCruiseRoadMsg = ""; lastCruiseWarnMsg = ""; lastCruiseJLMsg = ""   // PLAN-034
         lightBase = -1; lastLightMsg = ""
@@ -1562,6 +1564,7 @@ extension NaviBridge {
         curDir = dir
         // 路线变化（新规划、偏航重算）时把整条路线连同红绿灯发给小地图
         if let r = manager.naviRoute {
+            cachedRouteLength = r.routeLength
             let rk = "\(manager.naviRouteID):\(r.routeUID):\(r.routeLength)"
             if rk != lastRouteKey {
                 let coords = r.routeCoordinates.map { (lat: Double($0.latitude), lng: Double($0.longitude)) }
@@ -1575,7 +1578,7 @@ extension NaviBridge {
             updateRouteFacilities(r, key: rk, remain: n.routeRemainDistance)
         }
         uiRemainM = n.routeRemainDistance; uiRemainS = n.routeRemainTime
-        let totalM = manager.naviRoute?.routeLength ?? -1
+        let totalM = manager.naviRoute?.routeLength ?? cachedRouteLength
         baseDist = n.segmentRemainDistance
         baseAt = Date()
         pushNav(dir, n.segmentRemainDistance, real: true)

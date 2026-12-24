@@ -11,6 +11,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -21,6 +22,7 @@
 #include "fig_dialog.h"
 #include "fig_icons.h"
 #include "fig_text.h"
+#include "figos.h"                           // fig__cruise_reset / fig__guidance_reset / fig__app_request_close
 #include "logring.h"
 
 #include "nimble/nimble_port.h"
@@ -51,6 +53,8 @@ static uint32_t s_auth_at_ms;
 static int s_auth_notifies;
 static volatile bool s_pair_alert_open;
 static int s_pair_alert_ctx;
+static volatile bool s_drop_link_apps;     // 断链回调只置标志，实际清数据与退页面放到帧循环
+static char s_app_ver[64];                 // 手机 App 上报的编译时间版本号（#VER）
 
 volatile bool fig_bt_connected;
 volatile bool fig_bt_authenticated;
@@ -96,6 +100,17 @@ static void host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
+// 断链 / 解绑：清掉手机推送的巡航与导航快照，并主动退出当前前景的对应应用。
+// fig__app_request_close 只有一个待处理槽位，且只关前景应用，因此按前景选一个即可。
+void fig__bt_drop_link_apps(void)
+{
+    fig__cruise_reset();
+    fig__guidance_reset();
+    const fig_app_t *fg = fig_app_foreground();
+    if (fg && (!strcmp(fg->id, "cruise") || !strcmp(fg->id, "navigate")))
+        fig__app_request_close(fg->id);
+}
+
 int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
@@ -137,6 +152,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_set_tx_subscribe(false);
         logring_ble_disable();            // PLAN-024: stop the remote log stream on disconnect
         clear_pairing_state();
+        s_drop_link_apps = true;          // 帧循环里清巡航/导航快照并主动退出对应页面
         fig_bt_adv_restart_async();       // async: never HCI commands from the callback stack
         return 0;
     case BLE_GAP_EVENT_ENC_CHANGE: {
@@ -254,11 +270,26 @@ static void make_name(void)
     }
 }
 
+void fig__bt_set_app_ver(const char *s)
+{
+    if (!s) return;
+    size_t n = 0;
+    for (; *s && n < sizeof s_app_ver - 1; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c < 0x20 || c > 0x7e) break;                 // 只保留可打印 ASCII
+        s_app_ver[n++] = (char)c;
+    }
+    s_app_ver[n] = 0;
+    ESP_LOGI(TAG, "app build: %s", s_app_ver);
+}
+
+const char *fig_bt_app_ver(void) { return s_app_ver; }
+
 void fig_bt_diag(void)
 {
-    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d bonds=%d last_rx_ms=%" PRIu32 "\n",
+    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d bonds=%d last_rx_ms=%" PRIu32 " app_ver=%s\n",
            fig_bt_name(), (int)fig_bt_connected, (int)fig_bt_authenticated,
-           (int)fig_bt_tx_subscribed(), bond_count(), fig_bt_last_rx());
+           (int)fig_bt_tx_subscribed(), bond_count(), fig_bt_last_rx(), s_app_ver);
 }
 
 static void cmd_ble(const char *a, const char *b)
@@ -329,6 +360,11 @@ void fig_bt_pump(void)
 void fig_bt_tick(void)
 {
     uint32_t now = now_ms();
+
+    if (s_drop_link_apps) {
+        s_drop_link_apps = false;
+        fig__bt_drop_link_apps();
+    }
 
     if (fig_bt_connected && !fig_bt_authenticated && s_auth_start_ms &&
         now - s_auth_start_ms > FIG_BT_AUTH_TIMEOUT_MS) {

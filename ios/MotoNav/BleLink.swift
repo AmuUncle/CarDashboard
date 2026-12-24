@@ -679,6 +679,16 @@ final class BleLink: NSObject, ObservableObject {
         }
     }
 
+    /// 编译时间版本号：每次 Xcode Build 都会变化，连上圆屏时以 #VER 主动上报，
+    /// 用来确认手机装的是不是含最新 BLE 协议的版本（避免旧 App 发 4 段 #NA 之类的误判）。
+    static let appBuildTag: String = {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "x"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "x"
+        let date = String(describing: __DATE__).filter { $0 != " " }
+        let time = String(describing: __TIME__).filter { $0 != ":" }
+        return "v\(ver).\(build)-\(date)-\(time)"
+    }()
+
     /// 连上后：设置类消息放最前，再补发其他状态和文字图片
     private func onLinkReady() {
         guard !isReady, txNotifyReady else { return }
@@ -693,6 +703,7 @@ final class BleLink: NSObject, ObservableObject {
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset();mapMeter.reset();lastWasCommand=false
         Settings.shared.deviceDisconnected()
+        send("#VER,\(Self.appBuildTag)")   // 握手：队列清空后第一个发出，让固件记录本次 App 的编译版本
         for k in stateOrder where k != "#b" && k != "#n" { if let v = lastState[k] { enqueue(k, Data(v.utf8)) } }
         for (slot, img) in lastImg { enqueueImage(slot: slot, w: img.w, h: img.h, data: img.data) }
         pump()
