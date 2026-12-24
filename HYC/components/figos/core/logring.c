@@ -35,6 +35,8 @@ static uint32_t skipped;
 static bool s_ble_log_on;
 static uint32_t s_ble_cursor;
 static uint32_t s_ble_last_ms;
+static int s_ble_pumping;                     // nonzero while fig_bt_notify() is on the stack
+extern bool fig_input_log;                    // sys/os.c: `inputlog on|off` detailed @I input diagnostics
 #endif
 
 // the last lines, in RTC memory (kept by a panic or a watchdog reset)
@@ -199,13 +201,24 @@ static int hook(const char *fmt, va_list ap)
     va_list c;
     va_copy(c, ap);
     int r = orig(fmt, ap);
+    // PLAN-024: never feed the BLE send path's own logs back into the remote log stream.
+    // fig_bt_notify() -> ble_gatts_notify_custom() emits NimBLE's notify trace, synchronously or
+    // shortly after on the host task; recording it makes every "#LG," packet generate the lines
+    // for its own next packet (~29 pkt/s forever), swamping BLE and stalling the frame loop.
+    // The context gate covers the send stack; the two transport-only traces are also dropped so an
+    // asynchronous host-task print cannot restart the loop. The serial console still prints them.
+    if (__atomic_load_n(&s_ble_pumping, __ATOMIC_ACQUIRE)) { va_end(c); return r; }
     // formatting needs stack: a task with less than 2 KB left is skipped (counted), never overflowed
     StackType_t *base = pxTaskGetStackStart(NULL);
     char here;
     bool room = base && (size_t)(&here - (char *)base) > 2048;
     if (room && ring && !atomic_flag_test_and_set(&busy)) {
         int n = vsnprintf(scratch, 480, fmt, c);
-        if (n > 0) logring_add(scratch, n < 480 ? (size_t)n : 479);
+        if (n > 0) {
+            bool trace = strstr(scratch, "NimBLE: GATT procedure initiated: notify") ||
+                         strstr(scratch, "NimBLE: att_handle=");
+            if (!trace) logring_add(scratch, n < 480 ? (size_t)n : 479);
+        }
         atomic_flag_clear(&busy);
     } else skipped++;
     va_end(c);
@@ -294,6 +307,7 @@ void logring_ble_enable(void)
 {
     if (!ring) return;
     s_ble_log_on = true;
+    fig_input_log = true;                 // the iOS remote-log switch turns on detailed @I input diagnostics too
     s_ble_last_ms = 0;
     // Prime the cursor with the last ~200 lines (same back-walk as cmd_logs).
     uint32_t oldest = head > LOGRING_SIZE ? head - LOGRING_SIZE : 0;
@@ -307,6 +321,29 @@ void logring_ble_enable(void)
 void logring_ble_disable(void)
 {
     s_ble_log_on = false;
+    fig_input_log = false;                // remote log off (or BLE disconnect) turns inputlog back off
+}
+
+void logring_diag(const char *fmt, ...)
+{
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if (n >= (int)sizeof line - 1) n = (int)sizeof line - 2;
+    if (line[n - 1] != '\n') { line[n++] = '\n'; line[n] = 0; }
+    fputs(line, stdout);
+#ifndef HOST
+    // Only while remote logging is on, and never from the BLE send path: our own @I/@K lines cannot restart the
+    // "#LG," -> notify-trace -> "#LG," loop that s_ble_pumping and the trace filter already block.
+    if (s_ble_log_on && ring && !__atomic_load_n(&s_ble_pumping, __ATOMIC_ACQUIRE) &&
+        !atomic_flag_test_and_set(&busy)) {
+        logring_add(line, (size_t)n);
+        atomic_flag_clear(&busy);
+    }
+#endif
 }
 
 void logring_ble_pump(void)
@@ -350,7 +387,10 @@ void logring_ble_pump(void)
     memcpy(pkt + 4, buf, (size_t)n);
     pkt[4 + n] = 0;
     // Never advance the cursor on a failed notify: the next frame retries.
-    if (fig_bt_notify((const uint8_t *)pkt, (uint16_t)(4 + n)) != 0) return;
+    __atomic_store_n(&s_ble_pumping, 1, __ATOMIC_RELEASE);
+    int rc = fig_bt_notify((const uint8_t *)pkt, (uint16_t)(4 + n));
+    __atomic_store_n(&s_ble_pumping, 0, __ATOMIC_RELEASE);
+    if (rc != 0) return;
     s_ble_cursor = next;
     s_ble_last_ms = now;
 }

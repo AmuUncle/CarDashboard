@@ -1,13 +1,78 @@
-# Navigate's tour covers what HOST can reach without BLE: the HUD opened from the launcher shows its placeholder
-# (no live maneuver), and the top button leaves it back to the face. The arrow, distance, road and trip line are
-# driven by real MotoNav frames (a bare "<dir>,<dist>[,<angle>]", "#NA,..." and "#CN,...") in the acceptance run,
-# not by a serial simulation command.
+# Navigate's tour drives every part of the MotoNav arrow page through the `guidance` console feed — the same
+# snapshot the BLE frames fill (the simulator has no Bluetooth link, so this mirrors `imu inject` / `mic inject`).
+# It visits: the placeholder, the far preview, the mid white turn with its countdown ring, the near orange stage, a
+# u-turn, the lane line, the whole-route trip ring, the speed block with an overspeed camera sign, each hint banner
+# (rerouting / faster route / weak GPS), the arrive target and the data-interrupted red ring. Ring/tick motion is
+# advanced in .step; every shot below is a still frame once its feed settles. `guidance inject` opens the HUD.
 wait 0.5
 open navigate
 wait 1.0
 expect screen navigate
 shot 01-placeholder
-# The top button leaves the HUD (the phone still owns the nav session).
+
+# far (over 500 m): a white shaft with a grey preview arm, the countdown ring not yet started
+console guidance inject L 800 -90
+wait 1.0
+expect screen navigate
+shot 02-far-preview
+
+# mid (inside 500 m): the white turning arrow with its countdown ring, the road name and the trip under it
+console guidance inject R 300 90
+console guidance road 中关村大街
+console guidance trip 8200 900 5
+wait 1.3
+shot 03-mid-right
+
+# near (inside 100 m): the arrow and the countdown ring turn orange
+console guidance inject R 60 90
+wait 1.3
+shot 04-near-orange
+
+# a u-turn glyph
+console guidance inject U 120
+wait 1.3
+shot 05-uturn
+
+# the lane line over the maneuver: three lanes, the middle recommended left, the last not recommended
+console guidance inject R 180 90
+console guidance lanes 11121F
+wait 1.3
+shot 06-lanes
+
+# straight on (no countdown ring): the whole-route trip ring with its position dot
+console guidance inject S 400
+console guidance trip 5200 720 4
+wait 1.4
+shot 07-trip-ring
+
+# the speed block with an overspeed camera sign (72 km/h in a 60 ahead): the ring band and digits turn red
+console guidance speed 72 60 250
+wait 0.8
+shot 08-overspeed-cam
+
+# the hint banners
+console guidance hint reroute
+wait 0.6
+shot 09-rerouting
+console guidance hint faster 8
+wait 0.6
+shot 10-faster-route
+console guidance hint gps
+wait 0.6
+shot 11-gps-weak
+console guidance hint off
+console guidance speed -1
+
+# arrive: the destination target, the lanes gone
+console guidance inject A 20
+wait 1.0
+shot 12-arrive
+
+# data interrupted: no nav frame for over 6 s → the red ring and NO DATA over the last frame
+wait 7.0
+shot 13-no-data
+
+# the top button leaves the HUD (the phone still owns the nav session)
 button top press
 wait 0.8
-shot 02-left
+shot 14-left

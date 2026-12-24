@@ -172,9 +172,9 @@ typedef struct {
     uint8_t half;
 } gslot_t;
 
-#define GSLOTS 2048                   // a power of two; rebuilt (as a flip) past 3/4 full
+#define GSLOTS 1024                   // a power of two; rebuilt (as a flip) past 3/4 full
 #define GPROBE 32
-#define ARENA_HALF (192 * 1024)
+#define ARENA_HALF (96 * 1024)        // one half's bytes; the second half is built only at the first flip
 
 static gslot_t *gtab, *gtab2;         // the table, and a spare for rebuilding it
 static uint8_t *arena[2];
@@ -183,13 +183,14 @@ static int newer, gcount;
 static text_stats_t st_counts;
 volatile int64_t text_raster_us; volatile int text_raster_n;   // rasterising glyphs (gfx logs slow frames with it)
 
+// Only the active half (arena[0] + gtab) is allocated up front. arena[1] + gtab2 are built on the first flip, so a
+// screen whose glyph working set fits one half never pays for the other. flip() allocates them and, if that fails
+// (OOM), recycles the single half in place — so the second half is a fast path, never a hard requirement.
 static void glyphs_init(void)
 {
     gtab = heap_caps_calloc(GSLOTS, sizeof(gslot_t), PSRAM);
-    gtab2 = heap_caps_calloc(GSLOTS, sizeof(gslot_t), PSRAM);
     arena[0] = heap_caps_malloc(ARENA_HALF, PSRAM);
-    arena[1] = heap_caps_malloc(ARENA_HALF, PSRAM);
-    if (!gtab || !gtab2 || !arena[0] || !arena[1]) ESP_LOGE(TAG, "no memory for the glyph cache");
+    if (!gtab || !arena[0]) ESP_LOGE(TAG, "no memory for the glyph cache");
 }
 
 static inline uint32_t mix(uint64_t k)
@@ -209,8 +210,16 @@ static gslot_t *slot_for(gslot_t *tab, uint64_t key)
 }
 
 /// Drop the older half: rebuild the table with the newer half's glyphs only, and start filling the older half.
+/// Builds the second half (arena[1] + gtab2) on first use; if it can't (OOM) it recycles this half in place —
+/// every glyph drops and arena[newer] refills — which is correct, just re-rasterises, and allocates nothing.
 static void flip(void)
 {
+    if (!gtab2) gtab2 = heap_caps_calloc(GSLOTS, sizeof(gslot_t), PSRAM);
+    if (!arena[1]) arena[1] = heap_caps_malloc(ARENA_HALF, PSRAM);
+    if (!gtab2 || !arena[1]) {                       // no second half yet and can't build one: recycle in place
+        memset(gtab, 0, GSLOTS * sizeof(gslot_t));
+        gcount = 0; arena_used = 0; st_counts.glyph_flips++; return;
+    }
     memset(gtab2, 0, GSLOTS * sizeof(gslot_t));
     int n = 0;
     for (int i = 0; i < GSLOTS; i++) {
@@ -244,7 +253,7 @@ static const gslot_t *glyph(int fid, int gi, int q, int phase)
 {
     static gslot_t none;
     font_t *f = font_of(fid);
-    if (!f || !gtab || !arena[0] || !arena[1]) return &none;
+    if (!f || !gtab || !arena[0]) return &none;      // arena[1]/gtab2 arrive at the first flip, so only the active half is required
     uint64_t key = 1ULL << 63 | (uint64_t)fid << 32 | (uint64_t)q << 20 | (uint64_t)phase << 16 | (uint32_t)gi;
     gslot_t *s = slot_for(gtab, key);
     if (s && s->key == key) {
@@ -287,7 +296,7 @@ static const gslot_t *glyph(int fid, int gi, int q, int phase)
 #endif
     }
     if (!s->key) gcount++;
-    int half = bm ? (bm >= arena[1] && bm < arena[1] + ARENA_HALF) : newer;   // the half its bitmap is in
+    int half = bm && arena[1] && bm >= arena[1] && bm < arena[1] + ARENA_HALF ? 1 : newer;   // the half its bitmap is in
     *s = (gslot_t){ key, bm, (int16_t)w, (int16_t)h, (int16_t)x0, (int16_t)y0, (uint8_t)half };
     return s;
 }
@@ -914,6 +923,44 @@ void text_flush(void)
     for (int i = 0; players && i < LAYERS; i++) layer_free_in(&players[i], &player_bytes);
 #endif
 }
+
+// Return the whole rasteriser's PSRAM (~580 KB: the glyph arenas and tables, the stb scratch, the font contexts,
+// the layer pools and the row buffers). The public fig_text_release (fig_text.h): a heavy-text app hands it back when
+// it leaves the stack; ready goes false so the next text call runs init() and rebuilds every buffer (each was set
+// NULL here, so init's calloc never overwrites a live pointer — that would leak). Safe by the consumers audited
+// above: font_of NULL-guards every metric/glyph path, layer_make returns NULL with an empty pool, and layer_scaled_px
+// bails on !row_buf, so nothing dereferences a freed buffer before init() runs. Call it on the frame loop between
+// draws (never mid-draw): a fig_text_layer pointer a caller held across the release goes stale, as after a flip.
+void text_release(void)
+{
+    if (!ready) return;
+    for (int i = 0; layers && i < LAYERS; i++) layer_free(&layers[i]);
+    layer_bytes = 0;
+#if GFX_SCALED
+    for (int i = 0; players && i < LAYERS; i++) layer_free_in(&players[i], &player_bytes);
+    player_bytes = 0;
+    if (players) { heap_caps_free(players); players = NULL; }
+#endif
+    gslot_t *tabs[2] = { gtab, gtab2 };             // a partial glyphs_init (OOM) can leave either NULL
+    for (int i = 0; i < 2; i++) {
+        if (!tabs[i]) continue;                   // the tables' live bm pointers index the arena: clear the
+        for (int s = 0; s < GSLOTS; s++) tabs[i][s].bm = NULL;   // slots before freeing the arena they point into
+    }
+    for (int i = 0; i < 2; i++) { if (arena[i]) heap_caps_free(arena[i]); arena[i] = NULL; }
+    if (gtab) { heap_caps_free(gtab); gtab = NULL; }
+    if (gtab2) { heap_caps_free(gtab2); gtab2 = NULL; }
+    if (scratch) { heap_caps_free(scratch); scratch = NULL; }
+    if (fonts) { heap_caps_free(fonts); fonts = NULL; }
+    if (gamma_lut) { heap_caps_free(gamma_lut); gamma_lut = NULL; }
+    if (layers) { heap_caps_free(layers); layers = NULL; }
+    if (row_buf) { heap_caps_free(row_buf); row_buf = NULL; }
+    if (col_x0) { heap_caps_free(col_x0); col_x0 = NULL; }
+    if (col_fx) { heap_caps_free(col_fx); col_fx = NULL; }
+    scratch_used = 0; arena_used = 0; gcount = 0; newer = 0;
+    ready = false;                              // the next text call runs init() and rebuilds every buffer
+}
+
+void fig_text_release(void) { text_release(); }
 
 // ----- the old gfx_text calls, on Google Sans Flex -----
 //

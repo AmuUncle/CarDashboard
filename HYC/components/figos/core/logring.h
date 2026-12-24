@@ -37,3 +37,6 @@ uint32_t logring_skipped(void);
 void logring_ble_enable(void);
 void logring_ble_disable(void);
 void logring_ble_pump(void);
+/// Diagnostic line (inputlog / @K): always prints to the serial console; also recorded in the ring (and so sent
+/// over BLE as "#LG,") only while the remote log stream is enabled. Never called from the BLE send path.
+void logring_diag(const char *fmt, ...);

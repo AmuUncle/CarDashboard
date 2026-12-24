@@ -6,6 +6,7 @@
 // accumulated across #NA frames (MotoNav CommandReceiver progDone, "a remaining that shrinks was driven").
 #include "fig_guidance.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,15 @@
 #include "fig_cruise.h"                              // demo: the HUD reads the next road name from cruise's #CN
 #include "fig_clock.h"                               // arrival: the wall clock + remaining seconds
 #include "fig_os.h"
+
+#ifndef HOST
+#include "fig_bt.h"                                  // fig_bt_last_rx: the link heartbeat the phone's P frames feed
+#else
+// HOST has no bt/ sources: the same stub fig_cruise.c uses. Returning 0 ("no link") leaves stale as a pure
+// data-age test, so the scenarios' `wait`-based NO DATA shot still plays on the simulator.
+uint32_t fig_bt_last_rx(void);
+uint32_t fig_bt_last_rx(void) { return 0; }
+#endif
 
 static fig_guidance_t s_now;
 static bool s_have;
@@ -163,7 +173,16 @@ uint32_t fig_guidance_version(void) { return s_version; }
 bool fig_guidance_stale(void)
 {
     demo_tick();
-    return s_have && fig_now() - s_now.rx_at > FIG_GUIDANCE_STALE_S;
+    if (!s_have) return false;
+    double now = fig_now();
+    if (now - s_now.rx_at <= FIG_GUIDANCE_STALE_S) return false;
+    // MotoNav's red ring means the data feed stopped. A still car is not that: Amap pushes the maneuver frame
+    // when it changes, so a parked car can go over STALE_S with a healthy link, while the phone's `P` heartbeat
+    // (fig_bt_last_rx_ms, updated on every enqueue) keeps flowing. Stale only when nav data AND the link are both
+    // quiet; when the link drops for real the ring shows until frames resume or the session is reset.
+    uint32_t last_rx = fig_bt_last_rx();
+    double blerx = last_rx ? now - last_rx / 1000.0 : 1e9;
+    return blerx > FIG_GUIDANCE_STALE_S;
 }
 
 bool fig_guidance_active(void)

@@ -16,6 +16,7 @@
 #include "driver/spi_master.h"
 #include "settings.h"
 #include "console.h"
+#include "logring.h"
 #include "qspi_io.h"
 #include <string.h>
 #include <math.h>
@@ -355,6 +356,9 @@ void board_init(void)
     gpio_config_t g = { .pin_bit_mask = BIT64(PWR_GPIO) | BIT64(BOOT_GPIO), .mode = GPIO_MODE_INPUT };
     gpio_config(&g);
     gpio_set_pull_mode(BOOT_GPIO, GPIO_PULLUP_ONLY);
+    // PWR_GPIO is active-high and was left floating (no internal pull): power/audio transients could drive it high
+    // and look like a top-button press, flipping face <-> launcher with no finger on the board.
+    gpio_set_pull_mode(PWR_GPIO, GPIO_PULLDOWN_ONLY);
 
     wake_init();
     imu_init(bus);
@@ -564,15 +568,59 @@ bool board_touch(int *x, int *y)
     return true;
 }
 
+// `inputlog on` (os.c) or the iOS remote-log switch enables detailed @I input diagnostics. logring_diag()
+// prints to the console and only feeds the ring while remote logging is on, never from the BLE send path.
+extern bool fig_input_log;
+
+// Debounce a raw GPIO level on the frame loop: require 3 distinct sample times (at least 5 ms apart, so a frame's
+// repeated reads don't count twice) spanning >= 30 ms before accepting an edge. Unlike a pure time-since-candidate
+// check, a single slow frame (60-70 ms under load) cannot push a transient through by itself.
+static bool debounce_level(const char *name, bool raw, bool *stable, bool *cand, int *n, int64_t *since, int64_t *last_ms)
+{
+    int64_t now = esp_timer_get_time();
+    if (now - *last_ms < 5000) return *stable;
+    *last_ms = now;
+    if (raw == *cand) { if (*n < 127) (*n)++; }
+    else {
+        *cand = raw; *n = 1; *since = now;
+        if (fig_input_log) {
+            // Throttle to one line per 100 ms so a noisy pin cannot flood the console.
+            static int64_t last_print[2];
+            int slot = name[0] == 'P' ? 0 : 1;
+            if (now - last_print[slot] >= 100000) {
+                last_print[slot] = now;
+                logring_diag("@I %.3f gpio %s raw=%d n=%d stable=%d", now / 1e6, name, (int)raw, *n, (int)*stable);
+            }
+        }
+    }
+    if (*cand != *stable && *n >= 3 && now - *since >= 30000) {
+        *stable = *cand;
+        if (fig_input_log)
+            logring_diag("@I %.3f gpio %s stable=%d n=%d span=%.1fms", now / 1e6, name, (int)*stable, *n,
+                         (now - *since) / 1000.0);
+    }
+    return *stable;
+}
+
 bool board_top(void)
 {
     // held from switching the board on: not a press until it has been let go once (Muse SDK)
     static bool armed;
-    bool down = gpio_get_level(PWR_GPIO) == 1;
+    static bool stable, cand;
+    static int n;
+    static int64_t since, last_ms;
+    bool down = debounce_level("PWR", gpio_get_level(PWR_GPIO) == 1, &stable, &cand, &n, &since, &last_ms);
     if (!down) armed = true;
     return (armed && down) || btn_down[0] || inj_button(0);
 }
-bool board_bottom(void) { return gpio_get_level(BOOT_GPIO) == 0 || btn_down[1] || inj_button(1); }
+bool board_bottom(void)
+{
+    static bool stable, cand;
+    static int n;
+    static int64_t since, last_ms;
+    bool down = debounce_level("BOOT", gpio_get_level(BOOT_GPIO) == 0, &stable, &cand, &n, &since, &last_ms);
+    return down || btn_down[1] || inj_button(1);
+}
 
 bool board_accel(float *ax, float *ay, float *az)
 {

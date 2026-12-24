@@ -71,6 +71,10 @@ extern const fig_text_style_t FIG_TYPE_SPD80;
 fig_text_style_t fig_text_scaled(const fig_text_style_t *st, float k);
 /// Code at a role's size: Monaspace Neon in place of the role's font.
 fig_text_style_t fig_text_mono(const fig_text_style_t *st);
+/// Return the text rasteriser's PSRAM (the glyph arenas, the stb scratch, the font contexts: a few hundred KB).
+/// A heavy-text screen hands it back when it leaves so the memory is not held while it is unused; the next text
+/// call anywhere rebuilds it (one re-raster). Call it on the frame loop between draws, never mid-draw.
+void fig_text_release(void);
 
 /// The font's ascent and descent at this size (px, both positive).
 float fig_text_ascent(const fig_text_style_t *st);

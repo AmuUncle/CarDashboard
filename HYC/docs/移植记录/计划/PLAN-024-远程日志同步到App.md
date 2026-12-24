@@ -36,13 +36,14 @@
 3. **节流**：在 `fig_bt_pump()`（主 loop 帧循环）末尾调用 `logring_ble_pump()`，**每帧最多 1 包且间隔 ≥ 20 ms**（≤ 50 包/秒 ≈ 23 KB/s）；`fig_bt_notify()` 返回非 0 时不推进游标，下一帧重试。
 4. **生命周期**：断线、关闭、或 `logring_wipe()` 时停推并清状态；App 重连认证后若用户开关仍开，自动重发 `#LOG,1`。
 5. **并发**：`logring.c` 的写入由 `busy` 原子旗保护；`logring_ble_pump()` 持旗拷贝出栈缓冲后立刻放旗，再调用 BLE 发送，绝不在持旗期间进入协议栈。
+6. **输入诊断联动（2026-12-24）**：`logring_ble_enable()` 同时置 `fig_input_log = true`（等价于 `inputlog on`），`logring_ble_disable()`（含 BLE 断线、`#LOG,0`）置回 false；`@K` 与 `@I` 诊断行改走 `logring_diag()`，常开串口输出，仅在远程日志开启时同时写入 ring 经 `#LG,` 推给 App。`logring_diag()` 受 `s_ble_pumping` 闸门与 notify trace 过滤保护，且行内不含 BLE 发送栈日志，不会重启自激闭环。
 
 ## 3. 固件改动清单
 
 | 文件 | 改动 |
 |---|---|
-| `components/figos/core/logring.h` | 声明 `logring_ble_enable()` / `logring_ble_disable()` / `logring_ble_pump()` |
-| `components/figos/core/logring.c` | 新增静态游标状态与三个函数（`#ifndef HOST` 下实现，HOST 空实现）；`logring_wipe()` 顺带停推 |
+| `components/figos/core/logring.h` | 声明 `logring_ble_enable()` / `logring_ble_disable()` / `logring_ble_pump()` / `logring_diag()` |
+| `components/figos/core/logring.c` | 新增静态游标状态与三个函数（`#ifndef HOST` 下实现，HOST 空实现）；`logring_wipe()` 顺带停推；`enable()/disable()` 联动 `fig_input_log`；`logring_diag()` 串口常开、remote log 开启时同步入环 |
 | `components/figos/bt/fig_bt_gatt.c` | `fig_bt_handle_message()` 解析 `#LOG,1` / `#LOG,0`，回 `LOG,n` ACK 并调用 enable/disable |
 | `components/figos/bt/fig_bt.c` | `fig_bt_pump()` 末尾调 `logring_ble_pump()`；`BLE_GAP_EVENT_DISCONNECT` 处调 `logring_ble_disable()` |
 

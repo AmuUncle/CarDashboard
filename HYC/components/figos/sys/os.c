@@ -3,6 +3,7 @@
 // every app's background work, the screens through nav, the dialogs and the TimeText over them. With the screen off the
 // loop sleeps (pm.h) until a button, a touch, an event for it or the next thing due.
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -118,6 +119,7 @@ uint32_t fig_app_seed(const fig_app_t *app) { return !app ? fig_system_seed() : 
 static uint32_t systemSeed = 0x8858F8;
 uint32_t fig_system_seed(void) { return systemSeed; }
 
+bool fig_input_log;                    // console `inputlog on|off`: detailed @I input diagnostics (board.c + os.c)
 static double t0;
 double fig_now(void) { return esp_timer_get_time() / 1e6 - t0; }
 static double now(void) { return esp_timer_get_time() / 1e6; }
@@ -221,6 +223,8 @@ static void lock(double tn)
 static volatile bool lockReq;
 void fig__lock_now(void) { lockReq = true; }
 
+static void input_trace(const char *fmt, ...);   // defined below, after the button state
+
 static void wake(double tn)
 {
     if (!locked) return;
@@ -245,6 +249,7 @@ static void wake(double tn)
     fig__face_wake();                  // the face's wake motion (when it shows)
     extern void fig__screen_timer_reset(double tn);
     fig__screen_timer_reset(tn);       // full brightness, the screen-off timer from now
+    input_trace("wake since=%.3f", since);
     ESP_LOGI(TAG, "woke");
 }
 
@@ -264,6 +269,34 @@ static void wake(double tn)
 
 static struct { bool was, held, taken, used, power; double t0; const fig_screen_t *s; const fig_app_t *app; int by; } top;
 static struct { bool was, held, used; int presses; double t0, up; } bot;   // presses: 1 after a first press's release
+
+// L2: minimum gap between system-level face <-> launcher flips. A phantom key release (or a bouncing BOOT click)
+// must not be able to flip the two surfaces back and forth; BLE/console/nav transitions are unaffected.
+#define SYS_FLIP_COOLDOWN 0.8
+static double lastSysFlip = -1e9;
+
+// L3: one low-rate serial line per key-driven system flip (or cooldown rejection) to identify the real trigger
+// on the next repro. logring_diag() prints to the console and only feeds the ring (BLE "#LG,") while remote logging is on.
+static void key_trace(const char *src, double held, double gap, bool allowed, const char *from, int depth)
+{
+    logring_diag("@K %.3f %s sysFlip held=%.3f gap=%.3f %s from=%s depth=%d", now(), src, held, gap,
+                 allowed ? "allow" : "COOLDOWN", from ? from : "-", depth);
+}
+// Detailed input-chain trace, enabled by `inputlog on` or the iOS remote-log switch (off by default: zero noise).
+static void input_trace(const char *fmt, ...)
+{
+    if (!fig_input_log) return;
+    va_list ap;
+    va_start(ap, fmt);
+    char line[480];
+    int n = snprintf(line, sizeof line, "@I %.3f ", now());
+    if (n > 0 && n < (int)sizeof line) vsnprintf(line + n, (size_t)(sizeof line - n), fmt, ap);
+    va_end(ap);
+    logring_diag("%s", line);
+}
+// Which handler consumed a top-button tap (before the system-level flip check).
+#define TOP_CONSUME(who) input_trace("top_press consumer=%s screen=%s depth=%d", who, \
+                                     fig_nav_top()->name ? fig_nav_top()->name : "-", fig_nav_depth())
 
 // ----- the screen lock (童锁): the display stays on, every touch and button is frozen, a lock badge shows at 12
 // o'clock; holding the bottom (BOOT) key clears it. Entered from the power menu's Lock button (power.c: a tap, so
@@ -316,21 +349,34 @@ static void top_press(void)
 {
     if (fig_nav_moving()) fig_nav_settle();                                  // mid-motion: where it was going decides
     const fig_screen_t *s = fig_nav_top();
-    if (fig_power_menu_up()) { fig_power_menu_close(); return; }
-    if (s == &FIG_SCREEN_QS) { fig_sfx(FIG_SFX_CLICK); fig_nav_back(); return; }
+    if (fig_power_menu_up()) { TOP_CONSUME("power_menu"); fig_power_menu_close(); return; }
+    if (s == &FIG_SCREEN_QS) { TOP_CONSUME("qs"); fig_sfx(FIG_SFX_CLICK); fig_nav_back(); return; }
     if (fig_dialog_any()) {
+        TOP_CONSUME("dialog");
         fig_sfx(FIG_SFX_CLICK);
         if (fig_alert_up()) fig_alert_put_away(); else fig_dialogs_close_now();
         return;
     }
-    if (fig_menu_up()) { fig_sfx(FIG_SFX_CLICK); fig_menu_close(); return; }   // an open menu sheet goes first
+    if (fig_menu_up()) { TOP_CONSUME("menu"); fig_sfx(FIG_SFX_CLICK); fig_menu_close(); return; } // an open menu sheet goes first
     // On a board whose one button is its knob (the CrowPanel), its press is home, as a Wear crown's: apps get its turn
     // (.rotary) and its hold (.on_hold), not its press. The system's own screens still take it (the launcher opens the
     // app in focus; the face's picker puts itself away).
     bool crown = fig_has(FIG_HW_KNOB);
-    if (s->top_press && !(crown && s->app)) { const fig_screen_t *was = s; if (was->top_press()) return; }
+    if (s->top_press && !(crown && s->app)) {
+        const fig_screen_t *was = s;
+        if (was->top_press()) { TOP_CONSUME("screen"); return; }
+    }
     const fig_app_t *app = s->app;
-    if (app && app->on_top_press && !crown) { const void *b = fig__blame_push(app); bool t = app->on_top_press(); fig__blame_pop(b); if (t) return; }
+    if (app && app->on_top_press && !crown) {
+        const void *b = fig__blame_push(app); bool t = app->on_top_press(); fig__blame_pop(b);
+        if (t) { TOP_CONSUME("app"); return; }
+    }
+    double nowT = now(), gap = nowT - lastSysFlip, held = nowT - top.t0;
+    const char *from = s->name ? s->name : "-";
+    int depth = fig_nav_depth();
+    if (gap < SYS_FLIP_COOLDOWN) { key_trace("top", held, gap, false, from, depth); return; } // L2: ignore a rapid phantom release
+    lastSysFlip = nowT;
+    key_trace("top", held, gap, true, from, depth);
     if (is_home(s)) { show_launcher(); return; }                                // the face, notifications, tiles
     if (s == &FIG_SCREEN_LAUNCHER) { show_face(); return; }
     show_face();                                                                 // an app's screen, a system setting
@@ -461,14 +507,24 @@ static void buttons(double tn)
     }
     // top
     bool on = board_top();
-    if (on && !top.was) { top.t0 = tn; top.held = top.taken = top.power = false; top.used = locked; if (locked) wake(tn); }
-    if (on && !top.used && !top.held && tn - top.t0 >= TOP_HOLD) { top.held = true; top.taken = top_hold_to_app(FIG_HOLD_DOWN); }
+    if (on && !top.was) {
+        top.t0 = tn; top.held = top.taken = top.power = false; top.used = locked;
+        input_trace("top down used=%d locked=%d screen=%s", (int)top.used, (int)locked,
+                    fig_nav_top()->name ? fig_nav_top()->name : "-");
+        if (locked) wake(tn);
+    }
+    if (on && !top.used && !top.held && tn - top.t0 >= TOP_HOLD) {
+        top.held = true; top.taken = top_hold_to_app(FIG_HOLD_DOWN);
+        input_trace("top hold taken=%d screen=%s", (int)top.taken,
+                    fig_nav_top()->name ? fig_nav_top()->name : "-");
+    }
     // a knob's long press (its board has no reachable bottom button: the CrowPanel's BOOT is on its back): the power
     // menu, when the app in front didn't take the hold
     if (on && top.held && !top.taken && !top.power && fig_has(FIG_HW_KNOB) && tn - top.t0 >= KNOB_POWER_HOLD) {
         top.power = true; fig_sfx(FIG_SFX_CLICK); fig_power_menu();
     }
     if (!on && top.was && !top.used) {
+        input_trace("top up held=%d held_s=%.3f", (int)top.held, tn - top.t0);
         if (top.held) { if (top.taken) top_hold_to_app(FIG_HOLD_UP); }
         else top_press();
     }
@@ -479,19 +535,31 @@ static void buttons(double tn)
     if (on && !bot.was) {
         recovery_press(esp_timer_get_time() / 1e6);    // five presses in the first 10 s after boot: safe mode (recovery.h)
         bot.t0 = tn; bot.held = false; bot.used = locked;
+        input_trace("bot down used=%d locked=%d presses=%d", (int)bot.used, (int)locked, bot.presses);
         if (locked) { wake(tn); bot.presses = 0; }
         else if (bot.presses == 1 && tn - bot.up <= DOUBLE_WINDOW) {           // the second press: the screen off now
             bot.presses = 0; bot.used = true;
+            input_trace("bot double -> lock");
             lock(tn);
         } else bot.presses = 0;
     }
     if (on && !bot.used && !bot.held && tn - bot.t0 >= BOTTOM_HOLD) {
         bot.held = true; bot.presses = 0;
+        input_trace("bot hold -> power_menu");
         fig_sfx(FIG_SFX_CLICK);
         fig_power_menu();
     }
     if (!on && bot.was && !bot.used && !bot.held) { bot.presses = 1; bot.up = tn; }   // one press: a second may still come
-    if (!on && bot.presses == 1 && tn - bot.up > DOUBLE_WINDOW) { bot.presses = 0; show_launcher(); }   // it didn't
+    if (!on && bot.presses == 1 && tn - bot.up > DOUBLE_WINDOW) {              // it didn't
+        bot.presses = 0;
+        double gap = tn - lastSysFlip, held = bot.up - bot.t0;
+        const char *from = fig_nav_top()->name ? fig_nav_top()->name : "-";
+        int depth = fig_nav_depth();
+        input_trace("bot up held_s=%.3f gap=%.3f", held, gap);
+        if (gap >= SYS_FLIP_COOLDOWN) {
+            lastSysFlip = tn; key_trace("bot", held, gap, true, from, depth); show_launcher();
+        } else key_trace("bot", held, gap, false, from, depth);
+    }
     if (!on && bot.was) bot.used = false;
     bot.was = on;
 }
@@ -590,6 +658,13 @@ static void cmd_tour(const char *a, const char *b) { devReq = 3; printf("@OK tou
 static void cmd_lock(const char *a, const char *b) { devReq = 6; printf("@OK lock\n"); }
 // trace on|off: every touch sample, its owner and the progress, as "@T" lines (nav.h)
 static void cmd_trace(const char *a, const char *b) { nav_trace = a && !strcmp(a, "on"); printf("@OK trace %s\n", nav_trace ? "on" : "off"); }
+// inputlog on|off: detailed "@I" GPIO debounce / button / consumer / wake lines (serial only, never BLE)
+static void cmd_inputlog(const char *a, const char *b)
+{
+    (void)b;
+    fig_input_log = a && !strcmp(a, "on");
+    printf("@OK inputlog %s\n", fig_input_log ? "on" : "off");
+}
 // notify APP TITLE|TEXT (a test notification from that app; spaces as '_' since the console splits on them)
 static char devNote[96];
 static void cmd_notify(const char *a, const char *b)
@@ -1204,6 +1279,7 @@ void fig_run(void)
     fig_console_add("tour", cmd_tour);
     fig_console_add("lock", cmd_lock);
     fig_console_add("trace", cmd_trace);
+    fig_console_add("inputlog", cmd_inputlog);
     fig_console_add("notify", cmd_notify);
     fig_console_add("face", cmd_face);
 #if !defined(HOST) && !defined(FIG_BOARD_CROWPANEL)
