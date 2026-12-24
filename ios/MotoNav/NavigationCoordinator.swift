@@ -115,6 +115,15 @@ final class NavigationCoordinator {
         NaviBridge.shared.navigating || RideBridge.shared.navigating || WebMotorSession.shared.running
     }
 
+    /// 圆屏语音「关闭导航」收到 "T,NE"：结束当前任一引擎的导航（驾车 / 官方骑行 / 独立导航）。
+    /// 固件不自行退页面，而是等 App 结束导航后回发的 "C" 才真正关闭导航页。
+    func stopNavigationByDevice() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        if NaviBridge.shared.navigating { NaviBridge.shared.stop() }
+        else if RideBridge.shared.navigating { RideBridge.shared.stop() }
+        else if WebMotorSession.shared.running { WebMotorSession.shared.stop() }
+    }
+
     /// 只有驾车引擎是当前所有者时才返回实例；否则返回 nil，
     /// 保证迟到回调或地图销毁操作不会重建已被销毁的旧单例。
     func driveManagerIfActive() -> AMapNaviDriveManager? {

@@ -87,6 +87,7 @@ struct MotoNavApp: App {
                 case "A": break                                       // 按住接电话：iOS 不允许 App 接电话
                 case "CE": NaviBridge.shared.cruiseEndedByDevice()    // PLAN-069：板端长按主动退出巡航，App 同步收尾
                 case "CS": NaviBridge.shared.cruiseStartByDevice()    // T-135：板端语音「开启巡航」请求 App 启动；成功由 startCruise 回 #z,1 让板子进巡航
+                case "NE": NavigationCoordinator.shared.stopNavigationByDevice()  // 板端语音「关闭导航」请求 App 结束；App 收尾后回发 C 让板子退导航页
                 default: break
                 }
             }

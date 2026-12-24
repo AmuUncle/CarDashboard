@@ -36,6 +36,7 @@
 #include "fig_widgets.h"
 #include "figos.h"
 #include "fig_cruise.h"
+#include "fig_bt.h"
 #include "fig_perm.h"
 #include "settings.h"
 
@@ -50,7 +51,8 @@ typedef enum {
     VP_ID_CRUISE_ON = 1, VP_ID_CRUISE_OFF = 2, VP_ID_DIAL_NEXT = 3,
     VP_ID_TIMER = 4, VP_ID_POMODORO = 5, VP_ID_WEATHER = 6,
     VP_ID_MEMORY = 7, VP_ID_STANDBY = 8,
-    VP_WORD_COUNT = 9,
+    VP_ID_NAV_OFF = 9,
+    VP_WORD_COUNT = 10,
 } vp_id_t;
 
 typedef struct { int id; const char *display; const char *pinyin; uint32_t color; } vp_word_t;
@@ -66,6 +68,7 @@ static const vp_word_t WORDS[VP_WORD_COUNT] = {
     [VP_ID_WEATHER]   = { VP_ID_WEATHER,   "打开天气", "da kai tian qi;tian qi",                            0x60A5FA },
     [VP_ID_MEMORY]    = { VP_ID_MEMORY,    "显示内存", "xian shi nei cun",                                  0x4ADE80 },
     [VP_ID_STANDBY]   = { VP_ID_STANDBY,   "回到待机", "hui dao dai ji",                                    0x94A3B8 },
+    [VP_ID_NAV_OFF]   = { VP_ID_NAV_OFF,   "关闭导航", "guan bi dao hang;guan dao hang;ting zhi dao hang",  0xF472B6 },
 };
 
 // ===== SR engine state =====
@@ -340,6 +343,8 @@ static void apply_business(int id)
         case VP_ID_WEATHER:   fig__app_request_open("weather"); break;
         case VP_ID_MEMORY:    break;   // capsule only; $MEM/$STAT stay the diagnostics
         case VP_ID_STANDBY:   fig__lock_now(); break;
+        // 只通知手机结束导航，固件不自行退页面；等 App 真正结束后回发 "C" 才清快照并关导航页。
+        case VP_ID_NAV_OFF:   fig_bt_notify((const uint8_t *)"T,NE", 4); break;
         default: return;
     }
     s_act_cnt++;

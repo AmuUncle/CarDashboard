@@ -11,7 +11,7 @@
 //   动作行：两行居中——第一行中文动作词（白），第二行「进入 道路名」（灰）
 //   底部三栏：定位图标 + 剩余距离 / 时钟图标 + 剩余分钟 / 红绿灯图标 + 红灯数（由 NM_SHOW_STATS 控制）
 //   最底部：横向行程进度线（未走完绿色 / 已走完浅蓝灰 / 浅色边框 + 蓝色三角当前位置标记）
-//   外缘：底轨、倒计时环、全程环、超速红带、断流红环（全部沿用现有语义）
+//   外缘：底轨、倒计时环、超速红带、断流红环（全程行程进度已由底部进度条承担）
 //
 // 数据源仍只有 fig_guidance 与 fig_cruise 两块 RAM 快照；无地图、无 PSRAM 图形缓冲、无动态内存分配、无任务或阻塞。
 // 配色是本页独立色板，不读 fig_theme()、不改 OS 主题；逐行以 figos-lint: allow 显式豁免 AGENTS.md 规则 1。
@@ -32,7 +32,7 @@ static const fig_color_t NM_CAPSULE = NM_HEX(0x141214);   // figos-lint: allow (
 static const fig_color_t NM_TRACK   = NM_HEX(0x2c2e2c);   // figos-lint: allow (外圈底轨)
 static const fig_color_t NM_OUTLINE = NM_HEX(0xa4a2a4);   // figos-lint: allow (细灰轨 / GPS 徽标外圈)
 static const fig_color_t NM_AMBER   = NM_HEX(0xfcba3c);   // figos-lint: allow (近距提醒 / 倒计时环 / 横幅)
-static const fig_color_t NM_GREEN   = NM_HEX(0x9cd694);   // figos-lint: allow (全程环 / 到达 / 绿灯)
+static const fig_color_t NM_GREEN   = NM_HEX(0x9cd694);   // figos-lint: allow (到达 / 绿灯)
 static const fig_color_t NM_RED     = NM_HEX(0xf4222c);   // figos-lint: allow (限速牌 / 超速 / 断流 / 红灯)
 static const fig_color_t NM_LANE_BG = NM_HEX(0x0c5efc);   // figos-lint: allow (车道信息蓝色底带，参照高德蓝底白箭头)
 static const fig_color_t NM_LANE_DIM = NM_HEX(0x0c2a84);  // figos-lint: allow (非推荐车道深蓝箭头)
@@ -43,7 +43,7 @@ static const fig_color_t NM_PROG_MARK  = NM_HEX(0x2462cc); // figos-lint: allow 
 
 // ----- 版式常量（466 参考像素） -----
 #define NM_CX         233.0f    // 屏幕中心（= FIG_REF_C）
-#define NM_RING_R     222.0f    // 底轨 / 倒计时环 / 全程环的中心半径
+#define NM_RING_R     222.0f    // 底轨 / 倒计时环的中心半径
 #define NM_OVER_R     230.5f    // 超速红带半径（228…233）
 #define NM_RED_R      227.0f    // 断流红环半径（222…232）
 #define NM_FAR_M      500       // 大于此距离：远距预览，不启动倒计时环
@@ -72,7 +72,7 @@ static const fig_color_t NM_PROG_MARK  = NM_HEX(0x2462cc); // figos-lint: allow 
 #define NM_DIV1       (NM_CX - NM_STATS_GAP / 2.0f)   // 三栏之间的两条竖分隔线
 #define NM_DIV2       (NM_CX + NM_STATS_GAP / 2.0f)
 #define NM_BANNER_Y   120.0f    // 细胶囊横幅的垂直中心
-#define NM_GPS_X      360.0f    // 右上肩弱 GPS 徽标圆心
+#define NM_GPS_X      340.0f    // 右上肩弱 GPS 徽标圆心（原 360，左移 20 px）
 #define NM_GPS_Y      66.0f
 #define NM_PROG_Y     400.0f    // 底部横向行程进度线的 y
 #define NM_PROG_W     160.0f    // 进度线总宽（原 240，缩减 80 px）
@@ -495,27 +495,17 @@ static void nm_value_unit(const fig_xf_t *f, float a, float cx, float cy,
 }
 #endif  // NM_SHOW_STATS
 
-/// 外圈四态：底轨 + 倒计时环 / 全程环 + 超速红带 + 断流红环。
+/// 外圈：倒计时环（含底轨）或细灰底轨，超速时最外侧再叠红色警示带。
+/// 全程行程进度由底部横向进度条承担，外圈不再画全程环。
 static void nm_rings(const fig_xf_t *f, float a, const fig_guidance_t *g, const fig_cruise_now_t *n,
-                     float ringShown, float tripShown, bool ringActive,
-                     fig_color_t yellow, fig_color_t orange, fig_color_t green,
-                     fig_color_t track, fig_color_t outline, fig_color_t white,
-                     fig_color_t ink, fig_color_t red)
+                     float ringShown, bool ringActive,
+                     fig_color_t amber, fig_color_t track, fig_color_t outline, fig_color_t red)
 {
     bool near = !strcmp(g->dir, "S") ? false : g->dist <= NM_NEAR_M;
     bool over = n && n->has_cam && n->cam_limit > 0 && n->speed > n->cam_limit;
     if (ringActive) {
         nm_ring_full(f, a, NM_RING_R, 6.0f, track);
-        nm_arc(f, a, ringShown, NM_RING_R, near ? 9.0f : 6.0f, near ? orange : yellow);
-    } else if (tripShown >= 0.0f) {
-        nm_ring_full(f, a, NM_RING_R, 3.5f, green);
-        if (tripShown > 0.002f) nm_arc(f, a, tripShown, NM_RING_R, 3.5f, outline);
-        if (tripShown > 0.002f && tripShown < 0.998f) {         // 当前位置双色圆点
-            float ang = tripShown * 2.0f * FIG_PI;
-            float x = NM_CX + NM_RING_R * sinf(ang), y = NM_CX - NM_RING_R * cosf(ang);
-            fig_circle(f, x, y, 4.5f, ink, a);
-            fig_circle(f, x, y, 3.0f, white, a);
-        }
+        nm_arc(f, a, ringShown, NM_RING_R, near ? 9.0f : 6.0f, amber);
     } else {
         nm_ring_full(f, a, NM_RING_R, 2.5f, outline);           // 细灰底轨
     }
@@ -586,8 +576,8 @@ void nav_minimal_draw(const fig_xf_t *f, float a)
     bool near = !isS && g->dist <= NM_NEAR_M;
     bool lanes = g->lane_n > 0;
 
-    nm_rings(f, a, g, n, s_ring_shown, s_trip_shown, s_ring_active,
-             NM_AMBER, NM_AMBER, NM_GREEN, NM_TRACK, NM_OUTLINE, white, ink, NM_RED);
+    nm_rings(f, a, g, n, s_ring_shown, s_ring_active,
+             NM_AMBER, NM_TRACK, NM_OUTLINE, NM_RED);
 #if NM_SHOW_LIMIT
     nm_limit_sign(f, a, n, white, NM_RED, grey, ink);
 #endif

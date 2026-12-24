@@ -52,6 +52,8 @@ typedef struct {
 | `#NA,<remainM>,<remainS>,<lights>[,<totalM>]` | iOS **新增** | `fig__guidance_set_trip`；totalM 为高德 `routeLength`，全程进度由 `(totalM-remainM)/totalM` 直接算，设备端不累加 |
 | `#CN,<road>` | iOS **导航时补发**（现为巡航/模拟器发） | 走现有 `fig__cruise_set_road`，navigate 复用 |
 | `#VER,<tag>` | iOS `BleLink.onLinkReady()` **新增** | `fig__bt_set_app_ver` 记录并打印 App 编译时间版本号，`ble` 控制台输出 `app_ver=`，用于核对两端协议版本 |
+| `C` | iOS 手动/语音结束导航后发 | `fig__guidance_reset()` + `fig__app_request_close("navigate")`；固件只认 App 的通知才真正关导航页 |
+| `T,NE`（板端→手机） | 固件语音「关闭导航」**新增** | `MotoNavApp.swift` 转 `NavigationCoordinator.stopNavigationByDevice()` 结束当前导航引擎；固件不自行退页面，等 App 回发 `C` |
 
 iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 - `updateTexts(...)`：路名文本变化时除 `TextImage.send` 位图外，**追加** `BleLink.shared.send("#CN," + road)`（road 已有：A→"前方为目的地"，S→"沿 X 直行"，否则"进入 Y"）。
@@ -98,3 +100,4 @@ iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 - 2026-12-23：模块改名 `fig_nav`→`fig_guidance`（避免与 figOS 屏幕导航栈冲突）。A 阶段 HUD 收敛为**极简 4 件**（去掉倒计时环/电子眼/速度/跑马灯）；自动进出由 `fig__app_request_open/close("navigate")` 实现（不再列为待办）；iOS `#NA` 改在 `updateTexts` 与 `#CN` 同处补发。p2~p7 代码已全部落地，待用户编译/实机验收。
 - 2026-12-24：`#NA` 扩展第 5 段 `totalM`（高德 `AMapNaviRoute.routeLength`），固件删除 `prog_done/prog_last_rm/prog_last_at` 本地累加与 HUD 只进不退钳制，进度直接由 `(total_m - remain_m) / total_m` 算出；旧 4 段 `#NA` 仍兼容但无进度。
 - 2026-12-24：iOS `BleLink` 增加编译时间版本号 `appBuildTag`，蓝牙链路就绪后首包发 `#VER,<tag>`；固件解析并记入 `s_app_ver`，`ESP_LOGI` 与 `ble` 控制台可查。另：结束导航裸 `C` 帧、断链/解绑主动退出巡航与导航页；圆环取消逐帧插值以恢复 retained 小框重绘。
+- 2026-12-24：语音新增「关闭导航」→ 固件只发 `T,NE` 请求手机结束导航，不自行退页面；iOS `NavigationCoordinator.stopNavigationByDevice()` 结束当前引擎并回发 `C`，固件收到 `C` 才真正清快照并关闭导航页。
