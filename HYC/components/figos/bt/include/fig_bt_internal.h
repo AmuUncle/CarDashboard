@@ -53,3 +53,10 @@ void fig__bt_drop_link_apps(void);
 /// "#VER,<tag>"：记录手机 App 的编译时间版本号（供 ble 控制台与日志核对协议版本）。
 void fig__bt_set_app_ver(const char *s);
 const char *fig_bt_app_ver(void);
+
+/// PLAN-026: ANCS GATT Client (callbacks on NimBLE host task, parsing on the frame loop).
+void fig_bt_ancs_start(uint16_t conn);
+void fig_bt_ancs_reset(void);
+void fig_bt_ancs_notify_rx(const struct ble_gap_event *event);
+void fig_bt_ancs_pump(void);
+void fig_bt_ancs_diag(void);

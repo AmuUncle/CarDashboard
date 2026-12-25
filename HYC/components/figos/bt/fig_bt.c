@@ -150,6 +150,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_authenticated = false;
         fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         fig_bt_set_tx_subscribe(false);
+        fig_bt_ancs_reset();              // PLAN-026: drop ANCS subscriptions, queue and reassembly
         logring_ble_disable();            // PLAN-024: stop the remote log stream on disconnect
         clear_pairing_state();
         s_drop_link_apps = true;          // 帧循环里清巡航/导航快照并主动退出对应页面
@@ -165,6 +166,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
             s_auth_at_ms = now_ms();
             s_auth_notifies = 0;
             ESP_LOGI(TAG, "authenticated handle=%u", event->enc_change.conn_handle);
+            fig_bt_ancs_start(event->enc_change.conn_handle);   // PLAN-026: discover ANCS on the authenticated link
         } else {
             // MotoNav's BLESecurity 2-arg callback only forwards status==0 to the business
             // onAuthenticationComplete(). A failed re-key on an already authenticated link
@@ -232,6 +234,9 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_MTU:
         ESP_LOGI(TAG, "MTU=%d", event->mtu.value);
         return 0;
+    case BLE_GAP_EVENT_NOTIFY_RX:
+        fig_bt_ancs_notify_rx(event);     // PLAN-026: NS/DS packets -> frame-loop queue
+        return 0;
     default:
         return 0;
     }
@@ -297,6 +302,11 @@ static void cmd_ble(const char *a, const char *b)
     (void)a; (void)b;
     fig_bt_diag();
 }
+static void cmd_ancs(const char *a, const char *b)
+{
+    (void)a; (void)b;
+    fig_bt_ancs_diag();
+}
 
 void fig_bt_init(void)
 {
@@ -327,6 +337,7 @@ void fig_bt_init(void)
 
     s_started = true;
     fig_console_add("ble", cmd_ble);
+    fig_console_add("ancs", cmd_ancs);
     nimble_port_freertos_init(host_task);
     ESP_LOGI(TAG, "NimBLE host task started");
 }
@@ -354,6 +365,7 @@ uint32_t fig_bt_last_rx(void)
 void fig_bt_pump(void)
 {
     fig_bt_rx_pump();
+    fig_bt_ancs_pump();                   // PLAN-026: parse queued NS/DS frames, call fig_notify()
     logring_ble_pump();                   // PLAN-024: at most one throttled "#LG," packet per frame
 }
 

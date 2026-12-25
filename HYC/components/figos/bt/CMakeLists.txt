@@ -3,7 +3,8 @@
 set(FIG_BT_SRCS
     "bt/fig_bt.c"
     "bt/fig_bt_gatt.c"
-    "bt/fig_bt_adv.c")
+    "bt/fig_bt_adv.c"
+    "bt/fig_bt_ancs.c")
 
 set(FIG_BT_INCLUDE_DIRS
     "bt/include")
