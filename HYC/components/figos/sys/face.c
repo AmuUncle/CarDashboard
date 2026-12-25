@@ -33,10 +33,6 @@
 #include "face_classic.h"
 #include "classic_brand_rgb888.h"
 #include "fig_image.h"
-/* robot_face.h defines face_t; this file already has its own face_t for the face picker. */
-#define face_t robot_face_t
-#include "robot_face.h"
-#undef face_t
 #include "fig_dial_art.h"
 
 extern const fig_screen_t FIG_SCREEN_FACE;
@@ -222,7 +218,7 @@ static const face_t FACES[NFACES] = {
     { "mn7", "极简", 0, { {0} } },
     { "mn8", "渐变", 0, { {0} }, false, true },
     { "mn9", "招财犬", 0, { {0} }, false, true },   // PLAN-021: 已删除（picker 不列、不可选、语音不可切；保留枚举/银行条目以稳 F_MN10..13 索引）
-    { "mn10", "机器人", 0, { {0} } },
+    { "mn10", "机器人", 0, { {0} }, false, true },   // 已移出为独立 app（apps/robot）；保留占位以稳 F_MN11..14 索引
     { "mn11", "光环", 0, { {0} } },
     { "mn12", "夏日", 0, { {0} } },
     { "mn13", "驾驶", 0, { {0} } },
@@ -1292,127 +1288,6 @@ static void mn_placeholder(const fig_xf_t *f, float a, const char *name)
     fig_text_c(&FIG_TYPE_LABEL_SMALL, "PLAN-016", f, C, C + 48, fig_hex(0x777777), a);
 }
 
-// Robot Face: the MIT library renders a 128x64 1bpp SSD1306 page buffer. HYC has no 1bpp blit, so the dial expands
-// horizontal runs to 3x RGB888 rectangles. The state machine matches MotoNav: neutral 10-60 s, one of 22 shuffled
-// emotions for 8 s, then neutral again.
-static robot_face_t s_robot;
-static bool s_robot_ready, s_robot_inserting;
-static uint32_t s_robot_rng = 0x13579bdfu;
-static uint8_t s_robot_order[FACE_EMO_COUNT - 1], s_robot_pos;
-static double s_robot_next;
-static uint8_t *s_rcov;      // PLAN-022 stage 2: the live robot face's per-source-pixel coverage (FACE_W*FACE_H, PSRAM)
-
-// PLAN-022 stage 2: the robot dial's two PSRAM scratch buffers (the supersampling grid lives in the
-// robot_face module, the coverage array here) are only needed while the robot shows. Free both when
-// switching away, like fig__classic_release, so an optional dial never keeps memory resident.
-static void fig__robot_release(void)
-{
-    if (s_rcov) { heap_caps_free(s_rcov); s_rcov = NULL; }
-    face_cov_release();
-}
-
-static uint32_t mn_rand(void)
-{
-    s_robot_rng = s_robot_rng * 1664525u + 1013904223u;
-    return s_robot_rng;
-}
-static void mn_robot_shuffle(void)
-{
-    for (int i = 0; i < FACE_EMO_COUNT - 1; i++) s_robot_order[i] = (uint8_t)(i + 1);
-    for (int i = FACE_EMO_COUNT - 2; i > 0; i--) {
-        int j = (int)(mn_rand() % (uint32_t)(i + 1));
-        uint8_t t = s_robot_order[i]; s_robot_order[i] = s_robot_order[j]; s_robot_order[j] = t;
-    }
-    s_robot_pos = 0;
-}
-static void mn_robot_init(void)
-{
-    if (s_robot_ready) return;
-    face_init(&s_robot, mn_rand());
-    face_set_emotion(&s_robot, FACE_EMO_NEUTRAL);
-    mn_robot_shuffle();
-    s_robot_next = fig_now() + 10 + (mn_rand() % 50001) / 1000.0;
-    s_robot_ready = true;
-}
-void fig__mn_robot_step(float dt)
-{
-    if (curFace != F_MN10) return;
-    mn_robot_init();
-    face_tick(&s_robot, dt);
-    double now = fig_now();
-    if (now < s_robot_next) return;
-    if (s_robot_inserting) {
-        face_set_emotion(&s_robot, FACE_EMO_NEUTRAL);
-        s_robot_inserting = false;
-        s_robot_next = now + 10 + (mn_rand() % 50001) / 1000.0;
-    } else {
-        if (s_robot_pos >= FACE_EMO_COUNT - 1) mn_robot_shuffle();
-        face_set_emotion(&s_robot, (face_emotion_t)s_robot_order[s_robot_pos++]);
-        s_robot_inserting = true;
-        s_robot_next = now + 8;
-    }
-}
-static void mn_robot_draw(const fig_xf_t *f, float a)
-{
-    mn_robot_init();
-    mn_bg(f, a, fig_hex(0x020202));
-    const float x0 = 41.0f, y0 = 137.0f;
-    const int SC = 3;
-    fig_color_t white = fig_hex(0xffffff);   // 表情（脸部像素）白色，背景仍黑
-
-    // PLAN-022 stage 2: the analytic fills render into a 4× supersampled grid and a box downsample
-    // gives each source pixel true coverage (0..16). Each run of equal coverage is one opaque-enough
-    // rect, cells drawn once over a freshly cleared background — so interiors (coverage 16, alpha a)
-    // are solid white and only the silhouette ramps. No translucency stacking, so no grey haze or
-    // ghost (the earlier blur/capsule attempts failed exactly there). Falls back to the hard nearest
-    // fill when PSRAM is short and the grid or coverage buffer cannot be allocated.
-    if (!s_rcov) s_rcov = heap_caps_malloc(FACE_W * FACE_H, MALLOC_CAP_SPIRAM);
-    if (s_rcov && face_render_cov(&s_robot, s_rcov)) {
-        for (int row = 0; row < FACE_H; row++) {
-            const uint8_t *cr = s_rcov + row * FACE_W;
-            int py0 = (int)lroundf(FIG_Y(f, y0 + row * SC));
-            int py1 = (int)lroundf(FIG_Y(f, y0 + (row + 1) * SC));
-            int h = py1 - py0;
-            if (h <= 0) continue;
-            int x = 0;
-            while (x < FACE_W) {
-                int c = cr[x];
-                if (!c) { x++; continue; }
-                int start = x;
-                while (x < FACE_W && cr[x] == c) x++;
-                int px0 = (int)lroundf(FIG_X(f, x0 + start * SC));
-                int px1 = (int)lroundf(FIG_X(f, x0 + x * SC));
-                int w = px1 - px0;
-                if (w <= 0) continue;
-                fig_gfx_fill_rect(px0, py0, w, h, white, a * (float)c / (float)FACE_COV_FULL);
-            }
-        }
-        return;
-    }
-
-    // fallback: hard nearest, one opaque rect per run of set pixels (no PSRAM for the coverage grid)
-    uint8_t fb[FACE_FB_SIZE];
-    face_render(&s_robot, fb);
-    for (int row = 0; row < FACE_H; row++) {
-        const uint8_t *page = fb + (row >> 3) * FACE_W;
-        int py0 = (int)lroundf(FIG_Y(f, y0 + row * SC));
-        int py1 = (int)lroundf(FIG_Y(f, y0 + (row + 1) * SC));
-        int h = py1 - py0;
-        if (h <= 0) continue;
-        int x = 0;
-        while (x < FACE_W) {
-            if (!(page[x] & (1u << (row & 7)))) { x++; continue; }
-            int start = x;
-            while (x < FACE_W && (page[x] & (1u << (row & 7)))) x++;
-            int px0 = (int)lroundf(FIG_X(f, x0 + start * SC));
-            int px1 = (int)lroundf(FIG_X(f, x0 + x * SC));
-            int w = px1 - px0;
-            if (w <= 0) continue;
-            fig_gfx_fill_rect(px0, py0, w, h, white, a);
-        }
-    }
-}
-
 static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
 {
     switch (fi) {
@@ -1427,7 +1302,6 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
     case F_MN4: mn_pocket(f, a, 0); break;   // MN_POCKET[0] = Roman
     case F_MN5: mn_pocket(f, a, 1); break;   // MN_POCKET[1] = Arabic
     case F_MN7: mn_minimal(f, a); break;
-    case F_MN10: mn_robot_draw(f, a); break;
     case F_MN11: fig__dial_art_draw(FIG_DIAL_ART_HALO, f, a); break;
     case F_MN12: fig__dial_art_draw(FIG_DIAL_ART_SUMMER, f, a); break;
     case F_MN13: fig__dial_art_draw(FIG_DIAL_ART_DRIVER, f, a); break;
@@ -1678,7 +1552,6 @@ void fig__face_step(float dt, bool visible)
     time_t t = time(NULL);
     int minute = (int)(t / 60);
     double now = fig_now();
-    if (visible && M.mode == 0 && curFace == F_MN10) fig__mn_robot_step(dt);
     bool tick = now - M.secT >= 5;
     if (tick) M.secT = now;
     if (minute != M.lastMin) { M.lastMin = minute; dirtyAll = true; }
@@ -1777,7 +1650,6 @@ void fig__face_leave(void)
     fig__dial_art_thumbs_release();   // the picker's baked art thumbnails are only needed while it's open
     if (!face_is_art(curFace)) fig__dial_art_release();   // PLAN-021: a thumb bake may have left an art dial loaded; free it if we settled back on a vector face
     if (curFace != F_MN0 && curFace != F_MN14) fig__classic_release();          // PLAN-022: a picker preview of classic may have baked its base; free it if we didn't settle on classic
-if (curFace != F_MN10) fig__robot_release();        // PLAN-022: a picker preview of the robot may have allocated its AA buffers; free them if we didn't settle on the robot
 }
 
 /// The picker from anywhere (Settings › Face, the power menu's Change face): home, then the picker. When an app is the
@@ -1813,7 +1685,6 @@ static void set_face(int fi)
     if (fi < 0 || fi >= NFACES || FACES[fi].hidden || fi == curFace) return;
     if (!face_is_art(fi)) fig__dial_art_release();   // PLAN-021: keep an art dial's loaded blobs when selecting it (reuse the thumbnail's load); free them only when switching to a vector/app face
     if (fi != F_MN0 && fi != F_MN14) fig__classic_release();          // PLAN-022: the classic face's baked base is only needed while classic shows; free it when switching away
-    if (fi != F_MN10) fig__robot_release();                           // PLAN-022: the robot face's supersampling/coverage buffers are only needed while it shows; free them when switching away
     curFace = fi;
     settings_set("face", FACES[fi].code);
     M.roll[0].cur[0] = M.roll[1].cur[0] = 0;          // the new face's time, without a roll

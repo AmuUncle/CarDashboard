@@ -50,13 +50,10 @@ idf_component_register(SRCS ${FIGOS_BOARD_SRCS} "core/gfx.c" "core/image.c" "cor
                             "core/secret.c" "sys/perm.c" "sys/recovery.c" "sys/recovery_ui.c" "sys/store_api.c" "sys/fig_err.c" "core/part.c" "core/recstore.c" "core/store.c" "core/logring.c" "core/cdinfo.c"
                             "sys/voice.c"
                             "third_party/monocypher/monocypher.c"
-                            "dial/robot_face/src/robot_face.c" "dial/robot_face/src/robot_face_draw.c" "dial/robot_face/src/robot_face_emoji.c"
-                            "dial/robot_face/src/robot_face_model.c" "dial/robot_face/src/robot_face_noise.c"
-                            "dial/robot_face/src/robot_face_overlays.c" "dial/robot_face/src/robot_face_presets.c"
                             "sys/wasm_apps.c"
                             ${FIG_BT_SRCS}
                        INCLUDE_DIRS "include" ${FIG_BT_INCLUDE_DIRS}
-                       PRIV_INCLUDE_DIRS "core" "ui" "sys" "third_party/monocypher" "dial/robot_face/include" "dial/robot_face/src" "."
+                       PRIV_INCLUDE_DIRS "core" "ui" "sys" "third_party/monocypher" "."
                        REQUIRES esp_lcd esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag nvs_flash esp_timer bt
                                 espressif__esp_lcd_co5300 espressif__esp_codec_dev waveshare__esp32_s3_touch_amoled_1_75c espressif__esp_lcd_gc9a01 espressif__led_strip esp_driver_spi esp_driver_pcnt esp_driver_rmt esp_driver_ledc esp_mm esp_hw_support esp_pm esp_partition spi_flash espcoredump esp_app_format wamr ${FIG_VOICE_REQ}
                        EMBED_FILES ${FIGOS_FONT_FILES} "assets/test/dictation.pcm"

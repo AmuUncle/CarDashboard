@@ -1,0 +1,9 @@
+# Robot: neutral face, a tap to show the next emotion, and the automatic expression cycle
+open robot
+wait 1
+shot 1-neutral
+tap 233 233
+wait 0.6
+shot 2-tapped
+wait 9
+shot 3-cycle

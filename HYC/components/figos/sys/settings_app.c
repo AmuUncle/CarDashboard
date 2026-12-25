@@ -200,12 +200,22 @@ static bool settings_drag(int p, int axis, float dx, float dy, float v) { return
 const fig_screen_t FIG_SCREEN_SETTINGS = { .name = "settings", .time = true, .enter = settings_enter, .step = settings_step,
                                          .draw = settings_draw, .press = settings_press, .tap = settings_tap, .drag = settings_drag };
 
-// ----- Display: Brightness (the M pill as a row: it drags in place) and Screen off after (radio rows) -----
+// ----- Display: Brightness (the M pill as a row: it drags in place), Screen off after and Screensaver after (radio rows) -----
 
 static const int OFF_AFTER[] = { 10, 15, 30, 60, 300 };
 #define NOFF (int)(sizeof OFF_AFTER / sizeof OFF_AFTER[0])
 #define ROW_PILL 2                    // the pill's row
 #define ROW_OFF 4                     // the first radio
+static const int SAVER_AFTER[] = { 60, 300, 600, 1800, 3600, 0 };   // 1/5/10/30 分钟、1 小时、永不
+#define NSAVER (int)(sizeof SAVER_AFTER / sizeof SAVER_AFTER[0])
+#define ROW_SAVER_HEAD (ROW_OFF + NOFF)
+#define ROW_SAVER (ROW_SAVER_HEAD + 1)
+static void saver_after_name(char *out, size_t n, int sec)
+{
+    if (sec <= 0) snprintf(out, n, "永不");
+    else if (sec >= 3600) snprintf(out, n, "%d 小时", sec / 3600);
+    else snprintf(out, n, "%d 分钟", sec / 60);
+}
 static rows_t *Dp;
 #define Dsp (*Dp)
 static void bright_format(float v, char *out, int n) { snprintf(out, n, "%d", (int)roundf(v * BRIGHT_STOPS)); }
@@ -228,13 +238,21 @@ static void display_fill(void)
                                      .trailing = on ? FIG_TRAIL_RADIO_ON : FIG_TRAIL_RADIO_OFF,
                                      .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
     }
+    Dsp.kind[ROW_SAVER_HEAD] = 1; Dsp.b[ROW_SAVER_HEAD].label = "屏保时间";
+    for (int k = 0; k < NSAVER; k++) {
+        bool on = fig_robot_saver_after() == SAVER_AFTER[k];
+        saver_after_name(Dsp.sub[ROW_SAVER + k], sizeof Dsp.sub[ROW_SAVER + k], SAVER_AFTER[k]);
+        Dsp.b[ROW_SAVER + k] = (fig_button_t){ .icon = -1, .label = Dsp.sub[ROW_SAVER + k], .kind = on ? FIG_BTN_TONAL : FIG_BTN_CONTAINER,
+                                     .trailing = on ? FIG_TRAIL_RADIO_ON : FIG_TRAIL_RADIO_OFF,
+                                     .label_style = &FIG_TYPE_CN_LABEL_MEDIUM };
+    }
 }
 static void display_enter(void)
 {
     if (!Dp) Dp = heap_caps_calloc(1, sizeof(rows_t), MALLOC_CAP_SPIRAM);
     pills_alloc();
     if (!Dp || !Pl) return;
-    display_fill(); rows_layout(&Dsp, ROW_OFF + NOFF);
+    display_fill(); rows_layout(&Dsp, ROW_SAVER + NSAVER);
     Pl->rowV = brightness / (float)BRIGHT_STOPS;
     Pl->row = (fig_pill_t){ .axis = FIG_PILL_H, .size = FIG_PILL_M, .value = &Pl->rowV, .stops = BRIGHT_AT, .n = BRIGHT_STOPS,
                             .icon = FIG_ICON_LIGHT_MODE, .format = bright_format, .changed = bright_changed, .no_fold = true, .nub = 112 };
@@ -256,6 +274,11 @@ static void display_tap(float x, float y)
 {
     if (Pl && Pl->rowShown && fig_pill_tap(&Pl->row, x, y)) return;
     int i = fig_list_hit(&Dsp.L, x, y);
+    if (i >= ROW_SAVER && i < ROW_SAVER + NSAVER) {
+        fig_sfx(FIG_SFX_CLICK);
+        fig_robot_saver_after_set(SAVER_AFTER[i - ROW_SAVER]);
+        return;
+    }
     if (i < ROW_OFF || i >= ROW_OFF + NOFF) return;
     fig_sfx(FIG_SFX_CLICK);
     fig_screen_off_after_set(OFF_AFTER[i - ROW_OFF]);

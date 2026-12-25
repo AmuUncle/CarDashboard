@@ -1,0 +1,3 @@
+# What figos check finds in Robot that is accepted for now: check | screen | label  # why
+idle | robot | *  # 机器人表情是自播动画(中性 10-60 s、插播 8 s,屏保模式同样自播);板端仍受自动息屏与一键常亮约束
+no stalls | robot | *  # 表情切换瞬间整张 384x192 点阵变化,单次帧估计 106.7 ms;常态动画 29.7 fps(1% 慢帧)

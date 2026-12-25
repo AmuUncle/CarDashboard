@@ -417,8 +417,10 @@ static bool top_hold_to_app(int ev)
 
 #define DIM_S 3.0
 #define KEEP_ON_CAP_S 600.0
+#define ROBOT_SAVER_DEF_S 300         // 默认表盘静置 5 分钟:自动打开机器人表情屏保(设置页可改/永不)
 static double idleFrom, lastInput;    // when the idle time started (input, or a keep-on ending); the last input
 static int offAfter = -1;             // seconds; 0: never
+static int saverAfter = -1;           // 屏保静置秒数; 0: never (设置 "scr.saver")
 static bool dimmed, capSaid;
 
 int fig_screen_off_after(void)
@@ -448,6 +450,23 @@ void fig_screen_off_after_set(int sec)
     idleFrom = now();                                       // a new length counts from now
 }
 
+int fig_robot_saver_after(void)
+{
+    if (saverAfter < 0) {
+        char v[8] = "";
+        saverAfter = settings_get("scr.saver", v, sizeof v) ? atoi(v) : ROBOT_SAVER_DEF_S;
+        if (saverAfter < 0 || saverAfter > 3600) saverAfter = ROBOT_SAVER_DEF_S;
+    }
+    return saverAfter;
+}
+void fig_robot_saver_after_set(int sec)
+{
+    char v[8];
+    saverAfter = sec;
+    snprintf(v, sizeof v, "%d", sec);
+    settings_set("scr.saver", v);
+}
+
 bool fig__screen_dimmed(void) { return dimmed; }
 static void dim(bool on)
 {
@@ -458,6 +477,11 @@ static void dim(bool on)
 }
 
 void fig__screen_timer_reset(double tn) { idleFrom = lastInput = tn; capSaid = false; dim(false); }
+
+// 机器人屏保的握手:os.c 只发请求,由 robot app 决定播哪款表情,结束后回调重置 5 分钟静置计时。
+static bool saverPending;
+bool fig__screensaver_take(void) { bool p = saverPending; saverPending = false; return p; }
+void fig__screensaver_done(void) { saverPending = false; fig__screen_timer_reset(now()); }
 
 // 下拉菜单的一键常亮:不写设置、不持久化,每次开机默认关闭;打开后不论 USB 还是电池都不自动息屏或调暗。
 static bool alwaysAwake;
@@ -646,6 +670,15 @@ static void cmd_open(const char *a, const char *b)
     for (int i = 0; a && i < napps; i++)
         if (!strcmp(apps[i]->id, a) && apps[i]->on_open) { devApp = apps[i]; devReq = 1; printf("@OK open %s\n", a); return; }
     printf("@ERR open: no app %s\n", a ? a : "");
+}
+
+// saver: 立即以屏保模式打开机器人 app(免等 5 分钟静置),供串口/模拟器验证
+static void cmd_saver(const char *a, const char *b)
+{
+    (void)a; (void)b;
+    saverPending = true;
+    fig__app_request_open("robot");
+    printf("@OK saver\n");
 }
 
 void fig__app_request_open(const char *id)
@@ -892,6 +925,16 @@ static void frame(float dt, double tn)
     { extern void fig__touch_finger(bool on); fig__touch_finger(on && !taken); }   // (a pager's light: rotary.c)
     was_on_led = on;
     screen_timer(tn, on || board_top() || board_bottom() || detents || screenLock);   // a lock keeps the display lit
+    // 机器人表情屏保:停留在时钟表盘且配置时间无输入,自动打开机器人 app(随机表情 8 秒后自行返回)
+    int saverSec = fig_robot_saver_after();
+    if (saverSec > 0 && !locked && !screenLock && !saverPending && !fig_dialog_any() && !fig_tour_on() &&
+        fig_nav_depth() == 1 && is_home(fig_nav_top()) && tn - lastInput >= saverSec) {
+        for (int i = 0; i < napps; i++) if (!strcmp(apps[i]->id, "robot")) {
+            saverPending = true;
+            fig__app_request_open("robot");
+            break;
+        }
+    }
     dev_requests(tn);
     if (lockButtonsReq || lockReq) {
         bool buttonsOnly = lockButtonsReq;
@@ -1292,6 +1335,7 @@ void fig_run(void)
     { extern void hwinfo_init(void); hwinfo_init(); }   // flash, i2c, rtc, flashbench (design/os/foundation.md)
     fig_console_add("info", cmd_info);
     fig_console_add("open", cmd_open);
+    fig_console_add("saver", cmd_saver);
     fig_console_add("home", cmd_home);
     fig_console_add("tour", cmd_tour);
     fig_console_add("lock", cmd_lock);

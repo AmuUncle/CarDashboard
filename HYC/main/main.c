@@ -15,6 +15,7 @@
 #include "playground.h"
 #include "lamp.h"
 #include "orbit.h"
+#include "robot.h"
 
 void app_main(void)
 {
@@ -29,6 +30,7 @@ void app_main(void)
     fig_app_register(&NAVIGATE_APP);     // the turn-by-turn HUD the phone opens on a live maneuver (PLAN-025)
     fig_app_register(&TILTMAZE_APP);
     fig_app_register(&PLAYGROUND_APP);
+    fig_app_register(&ROBOT_APP);        // the robot_face dial moved out of the face picker into its own app
     hyc_diag_init();
     fig_run();
 }

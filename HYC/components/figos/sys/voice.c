@@ -330,7 +330,7 @@ static void apply_business(int id)
         case VP_ID_DIAL_NEXT: {
             char b[24] = "";
             if (settings_get("face", b, sizeof b)) {
-                static const char *order[] = { "mn0", "mn14", "mn4", "mn5", "mn7", "mn10", "mn11", "mn12", "mn13", "md", "bd", "co", "cd" };  // PLAN-021: mn9 removed; PLAN-022: mn14 (简约立体白) added
+                static const char *order[] = { "mn0", "mn14", "mn4", "mn5", "mn7", "mn11", "mn12", "mn13", "md", "bd", "co", "cd" };  // PLAN-021: mn9 removed; PLAN-022: mn14 added; mn10 moved to apps/robot
                 int n = (int)(sizeof order / sizeof order[0]);
                 int k = 0;
                 for (int i = 0; i < n; i++) if (!strcmp(b, order[i])) { k = i; break; }

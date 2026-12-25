@@ -16,6 +16,10 @@ void fig_brightness_preview(int v);
 /// locks (10, 15, 30, 60, 300; 15 by default, as Wear; 0: never, the harness's scenarios unless they set "scr.off").
 int fig_screen_off_after(void);
 void fig_screen_off_after_set(int s);
+/// The robot screensaver timer (Settings › Display › Screensaver after): seconds of idle on the watch face before
+/// the robot app opens (60, 300, 600, 1800, 3600; 300 by default; 0: never).
+int fig_robot_saver_after(void);
+void fig_robot_saver_after_set(int s);
 /// Quick settings' one-tap keep-on (RAM only, off at every boot): suppresses auto off and dimming on USB or battery.
 bool fig__always_awake(void);
 void fig__always_awake_set(bool on);
