@@ -31,6 +31,23 @@ static rec_t *recs;                  // FIG_NOTES_MAX, PSRAM; recs[0] the newest
 static int nrecs, unread;
 static uint32_t nextId = 1, version;
 
+// Copy at most cap-1 bytes without splitting a UTF-8 sequence (snprintf would cut a Hanzi in half).
+static void utf8_copy(char *dst, size_t cap, const char *src)
+{
+    if (cap == 0) return;
+    if (!src) { dst[0] = 0; return; }
+    size_t len = strlen(src), n = 0;
+    while (n < len && n < cap - 1) {
+        unsigned char c = (unsigned char)src[n];
+        size_t seq = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 :
+                     (c & 0xF8) == 0xF0 ? 4 : 1;
+        if (n + seq > len || n + seq > cap - 1) break;
+        memcpy(dst + n, src + n, seq);
+        n += seq;
+    }
+    dst[n] = 0;
+}
+
 static void keep(const fig_app_t *app, const char *title, const char *text, void (*tap)(void *), void *ctx, const void *data, int n)
 {
     if (!recs) recs = heap_caps_calloc(FIG_NOTES_MAX, sizeof(rec_t), MALLOC_CAP_SPIRAM);
@@ -40,8 +57,8 @@ static void keep(const fig_app_t *app, const char *title, const char *text, void
     rec_t *r = &recs[0];
     memset(r, 0, sizeof *r);
     r->n.app = app; r->n.id = nextId++; r->n.t = fig_now(); r->n.wall = time(NULL);
-    snprintf(r->n.title, sizeof r->n.title, "%s", title ? title : "");
-    snprintf(r->n.text, sizeof r->n.text, "%s", text ? text : "");
+    utf8_copy(r->n.title, sizeof r->n.title, title);
+    utf8_copy(r->n.text, sizeof r->n.text, text);
     r->tap = tap; r->ctx = ctx;
     if (data && n > 0) { r->hasData = true; memcpy(r->data, data, n > 32 ? 32 : n); }
     nrecs++; unread++; version++;
@@ -111,8 +128,8 @@ void fig_notify_with(const fig_app_t *app, const char *title, const char *text, 
 {
     keep(app, title, text, on_tap, NULL, data, n);
     N.app = app; N.id = nextId - 1;
-    snprintf(N.title, sizeof N.title, "%s", title ? title : "");
-    snprintf(N.text, sizeof N.text, "%s", text ? text : "");
+    utf8_copy(N.title, sizeof N.title, title);
+    utf8_copy(N.text, sizeof N.text, text);
     if (!N.on) fig_spring_init(&N.y, 0, FIG_SPRING_WEAR_EXPRESSIVE_DEFAULT_SPATIAL, 0.001f);
     fig_spring_to(&N.y, 1);
     N.on = true; N.t = 0; N.dy = 0;

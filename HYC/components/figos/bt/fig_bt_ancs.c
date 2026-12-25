@@ -1,6 +1,19 @@
-// PLAN-026: Apple Notification Center Service (ANCS) GATT Client over the existing authenticated NUS link.
-// The device is GATT Server (NUS) and GATT Client (ANCS) on the same connection; iOS is the Notification Provider.
-// NimBLE callbacks only enqueue raw notification bytes; parsing and fig_notify() run on the frame loop.
+// PLAN-026 / PLAN-027: Apple Notification Center Service (ANCS) GATT Client over the existing
+// authenticated NUS link. The device is GATT Server (NUS) and GATT Client (ANCS) on the same
+// connection; iOS is the Notification Provider.
+//
+// Compatibility red line (PLAN-027): advertising fields, NUS GATT server, pairing parameters
+// (BLE_HS_IO_DISPLAY_ONLY + sm_mitm=1 + active security_initiate) and sdkconfig are untouched,
+// so the existing iOS App BLE flow keeps working byte-for-byte.
+//
+// Threading model:
+//   - All ble_gattc_* calls run on the NimBLE host task only (serial GATT state machine +
+//     Control Point request queue, scheduled via a NimBLE NPL event/callout).
+//   - GAP/NimBLE callbacks only enqueue raw notification bytes into an internal-DRAM ring;
+//     DS reassembly, attribute parsing and fig_notify() run on the frame loop (fig_bt_pump).
+//   - GATT operations are strictly serialized: one procedure at a time, subscribe Data Source
+//     first then Notification Source (NS subscription makes iOS replay existing notifications),
+//     and one Control Point request in flight with a timeout.
 #include "fig_bt_internal.h"
 #include "figos.h"                            // fig_notify
 
@@ -11,6 +24,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "nimble/nimble_port.h"
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
@@ -38,23 +52,40 @@ enum {
     ANCS_EVT_REMOVED  = 2,
 };
 enum {
-    ANCS_FLAG_SILENT    = 1 << 0,
-    ANCS_FLAG_IMPORTANT = 1 << 1,
-    ANCS_FLAG_PREEXIST  = 1 << 2,
+    ANCS_FLAG_SILENT     = 1 << 0,
+    ANCS_FLAG_IMPORTANT  = 1 << 1,
+    ANCS_FLAG_PREEXIST   = 1 << 2,
+    ANCS_FLAG_POS_ACTION = 1 << 3,
+    ANCS_FLAG_NEG_ACTION = 1 << 4,
 };
 enum {
-    ANCS_CMD_GET_ATTRS = 0,
+    ANCS_CMD_GET_NOTIF_ATTRS = 0,
+    ANCS_CMD_GET_APP_ATTRS   = 1,
 };
 enum {
-    ANCS_ATTR_APP_ID = 0,
-    ANCS_ATTR_TITLE  = 1,
-    ANCS_ATTR_MSG    = 3,
+    ANCS_ATTR_APP_ID     = 0,
+    ANCS_ATTR_TITLE      = 1,  // needs 2-byte max length
+    ANCS_ATTR_SUBTITLE   = 2,  // needs 2-byte max length
+    ANCS_ATTR_MESSAGE    = 3,  // needs 2-byte max length
+    ANCS_ATTR_MSG_SIZE   = 4,
+    ANCS_ATTR_DATE       = 5,
+    ANCS_ATTR_POS_ACTION = 6,
+    ANCS_ATTR_NEG_ACTION = 7,
+};
+enum {
+    ANCS_APP_ATTR_DISPLAY_NAME = 0,
 };
 
-#define ANCS_Q_SLOTS 8
-#define ANCS_Q_MAX   256
-#define ANCS_DS_MAX  768
-#define ANCS_DS_IDLE_S 0.20
+#define ANCS_Q_SLOTS       6
+#define ANCS_Q_MAX         512                 // ATT_PREFERRED_MTU=517 -> DS payload can exceed 256
+#define ANCS_DS_MAX        1024                // PSRAM reassembly buffer
+#define ANCS_REQ_SLOTS     8                   // Control Point request queue
+#define ANCS_APP_CACHE     16                  // cached app display names (PSRAM)
+#define ANCS_UID_SEEN      64                  // de-duplicate reported UIDs
+#define ANCS_RETRY_MS      5000
+#define ANCS_MAX_RETRIES   12                  // 60 s total, then stop until reconnect
+#define ANCS_CP_TIMEOUT_MS 5000
+#define ANCS_DS_IDLE_S     0.30
 
 typedef struct {
     uint16_t handle;
@@ -62,154 +93,127 @@ typedef struct {
     uint8_t data[ANCS_Q_MAX];
 } ancs_pkt_t;
 
-static ancs_pkt_t s_q[ANCS_Q_SLOTS];      // ~2 KiB internal DRAM, under a portMux (like fig_bt_rxq)
+typedef enum {
+    ST_IDLE = 0,
+    ST_DISC_SVC,
+    ST_DISC_CHRS,
+    ST_DISC_DSC_DS,
+    ST_SUB_DS,
+    ST_DISC_DSC_NS,
+    ST_SUB_NS,
+    ST_READY,
+    ST_RETRY_WAIT,
+} ancs_state_t;
+
+typedef enum {
+    REQ_NONE = 0,
+    REQ_NOTIF_ATTRS,
+    REQ_APP_ATTRS,
+} ancs_req_type_t;
+
+typedef struct {
+    uint8_t type;
+    uint8_t flags;
+    uint8_t cat;
+    uint32_t uid;
+    char app_id[48];
+} ancs_req_t;
+
+typedef struct {
+    char id[40];
+    char name[32];
+} ancs_app_entry_t;
+
+// Raw NS/DS packets: internal DRAM, written by the NimBLE host task, drained on the frame loop.
+static ancs_pkt_t s_q[ANCS_Q_SLOTS];
 static volatile int s_q_head, s_q_tail;
 static portMUX_TYPE s_q_mux = portMUX_INITIALIZER_UNLOCKED;
 
+// Serial GATT state machine: exclusively touched from the NimBLE host task.
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
-static uint16_t s_ns, s_ds, s_cp, s_svc_end;
+static uint16_t s_ns, s_ds, s_cp, s_ns_cccd, s_ds_cccd;
+static uint16_t s_svc_start, s_svc_end, s_cur_dsc_val;
+static uint16_t s_def_handles[16];
+static int s_chr_count;
 static int s_subscribed;
-static bool s_available, s_discovering;
+static bool s_available;
+static int s_retries;
+static ancs_state_t s_state = ST_IDLE;
 static uint32_t s_events, s_last_uid, s_ds_packets, s_notifies;
+static struct ble_npl_callout s_retry_co;
+static struct ble_npl_event s_cp_ev;
+static bool s_npl_ready;
 
-// Data Source reassembly (PSRAM, allocated on demand)
+// Control Point queue: host task owns dequeue/write; frame loop enqueues under s_cp_mux.
+static ancs_req_t s_cp_q[ANCS_REQ_SLOTS];
+static volatile int s_cp_head, s_cp_tail;
+static ancs_req_t s_cp_active;
+static bool s_cp_pending;
+static bool s_cp_ev_queued;
+static uint32_t s_cp_sent_ms;
+static portMUX_TYPE s_cp_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// DS reassembly and pending notification: frame loop only (PSRAM buffer allocated on demand).
 static uint8_t *s_ds_buf;
 static int s_ds_len;
 static uint32_t s_ds_uid;
 static double s_ds_at;
-static uint8_t s_ds_seen;
-static char s_title[48], s_text[120], s_app[32];
+static uint32_t s_parse_uid;
+static int s_attr_got;
+static char s_app_query[48];                  // app_id of the in-flight GetAppAttributes request
+static uint32_t s_seen_uid[ANCS_UID_SEEN];
+static int s_seen_head;
+static ancs_app_entry_t *s_app_cache;         // PSRAM, kept across reconnections
 
-static void ds_flush(void);
+static struct {
+    bool ready;
+    uint32_t uid;
+    uint8_t flags, cat;
+    char app_id[48];
+    char title[48], subtitle[48], text[120];
+    uint16_t msg_size;
+} s_note;
+
+static void start_discovery(void);
+static void schedule_retry(void);
+static void process_cp(void);
+static void enqueue_cp(uint8_t type, uint32_t uid, uint8_t flags, uint8_t cat, const char *app_id);
+static void cp_signal(void);
+static void cp_finish(void);
+static void emit_note(void);
+static const char *app_cache_get(const char *id);
+static void app_cache_put(const char *id, const char *name);
+static bool uid_seen_add(uint32_t uid);
+static int svc_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_svc *svc, void *arg);
 static int chr_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg);
 static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_val_handle,
                   const struct ble_gatt_dsc *dsc, void *arg);
 static int sub_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg);
+static int cp_write_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg);
+static void retry_cb(struct ble_npl_event *ev);
+static void cp_ev_cb(struct ble_npl_event *ev);
+static void ds_parse(void);
+static void ds_flush(void);
 
-static int svc_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_svc *svc, void *arg)
+static uint32_t now_ms(void)
 {
-    (void)arg;
-    if (!svc) {
-        // NimBLE calls the discovery callback once more with svc==NULL to end the procedure.
-        if (err->status != 0) ESP_LOGW(TAG, "ANCS service discovery ended status=%d", err->status);
-        return 0;
-    }
-    if (err->status != 0) {
-        ESP_LOGW(TAG, "ANCS service discovery status=%d", err->status);
-        s_discovering = false;
-        return 0;
-    }
-    s_svc_end = svc->end_handle;
-    s_available = true;
-    ESP_LOGI(TAG, "ANCS service found handles=%u..%u", svc->start_handle, svc->end_handle);
-    return ble_gattc_disc_all_chrs(conn, svc->start_handle, svc->end_handle, chr_cb, NULL);
+    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-static int chr_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg)
+static uint16_t le16(const uint8_t *p)
 {
-    (void)arg;
-    if (err->status != 0) {
-        s_discovering = false;
-        return err->status;
-    }
-    if (ble_uuid_cmp(&chr->uuid.u, &NS_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_NOTIFY)) {
-        s_ns = chr->val_handle;
-        return ble_gattc_disc_all_dscs(conn, chr->val_handle, s_svc_end, dsc_cb, NULL);
-    }
-    if (ble_uuid_cmp(&chr->uuid.u, &DS_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_NOTIFY)) {
-        s_ds = chr->val_handle;
-        return ble_gattc_disc_all_dscs(conn, chr->val_handle, s_svc_end, dsc_cb, NULL);
-    }
-    if (ble_uuid_cmp(&chr->uuid.u, &CP_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_WRITE)) {
-        s_cp = chr->val_handle;
-    }
-    ESP_LOGI(TAG, "ANCS chars NS=%u DS=%u CP=%u", s_ns, s_ds, s_cp);
-    return 0;
+    return (uint16_t)(p[0] | (p[1] << 8));
 }
 
-static int cp_write_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+static uint32_t le32(const uint8_t *p)
 {
-    (void)conn; (void)attr; (void)arg;
-    ESP_LOGI(TAG, "CP write status=%d", err->status);
-    return 0;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_val_handle,
-                  const struct ble_gatt_dsc *dsc, void *arg)
+// Copy at most cap-1 bytes, never splitting a UTF-8 sequence; returns bytes written.
+static int utf8_copy(char *dst, size_t cap, const uint8_t *src, int len)
 {
-    (void)chr_val_handle; (void)arg;
-    if (err->status != 0) return err->status;
-    if (ble_uuid_cmp(&dsc->uuid.u, BLE_UUID16_DECLARE(BLE_GATT_DSC_CLT_CFG_UUID16)) == 0) {
-        static const uint8_t enable[2] = { 0x01, 0x00 };
-        return ble_gattc_write_flat(conn, dsc->handle, enable, sizeof enable, sub_cb, NULL);
-    }
-    return 0;
-}
-
-static int sub_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
-{
-    (void)conn; (void)attr; (void)arg;
-    if (err->status == 0) {
-        s_subscribed++;
-        ESP_LOGI(TAG, "ANCS CCCD subscribed (%d/2)", s_subscribed);
-    } else {
-        ESP_LOGW(TAG, "ANCS CCCD subscribe failed status=%d", err->status);
-    }
-    return 0;
-}
-
-void fig_bt_ancs_start(uint16_t conn)
-{
-    if (conn == BLE_HS_CONN_HANDLE_NONE || s_discovering || s_subscribed >= 2) return;
-    s_conn = conn;
-    s_discovering = true;
-    s_ns = s_ds = s_cp = 0;
-    s_subscribed = 0;
-    int rc = ble_gattc_disc_svc_by_uuid(conn, &ANCS_UUID.u, svc_cb, NULL);
-    if (rc != 0) {
-        s_discovering = false;
-        ESP_LOGW(TAG, "ANCS discover start rc=%d", rc);
-    }
-}
-
-void fig_bt_ancs_reset(void)
-{
-    portENTER_CRITICAL(&s_q_mux);
-    s_q_head = s_q_tail = 0;
-    portEXIT_CRITICAL(&s_q_mux);
-    s_conn = BLE_HS_CONN_HANDLE_NONE;
-    s_ns = s_ds = s_cp = s_svc_end = 0;
-    s_subscribed = 0;
-    s_available = s_discovering = false;
-    s_ds_len = 0; s_ds_seen = 0;
-    s_title[0] = s_text[0] = s_app[0] = 0;
-    if (s_ds_buf) { heap_caps_free(s_ds_buf); s_ds_buf = NULL; }
-}
-
-void fig_bt_ancs_notify_rx(const struct ble_gap_event *event)
-{
-    if (event->notify_rx.conn_handle != s_conn || !event->notify_rx.om) return;
-    uint16_t h = event->notify_rx.attr_handle;
-    if (h != s_ns && h != s_ds) return;
-    uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
-    if (!len || len > ANCS_Q_MAX) return;
-    ancs_pkt_t p;
-    p.handle = h; p.len = len;
-    uint16_t copied = 0;
-    if (ble_hs_mbuf_to_flat(event->notify_rx.om, p.data, len, &copied) != 0 || !copied) return;
-    p.len = copied;
-    ESP_LOGI(TAG, "rx %s len=%u", h == s_ns ? "NS" : "DS", copied);
-    portENTER_CRITICAL(&s_q_mux);
-    int next = (s_q_head + 1) % ANCS_Q_SLOTS;
-    if (next == s_q_tail) s_q_tail = (s_q_tail + 1) % ANCS_Q_SLOTS;   // drop oldest
-    s_q[s_q_head] = p;
-    s_q_head = next;
-    portEXIT_CRITICAL(&s_q_mux);
-}
-
-// Copy at most cap-1 bytes, never splitting a UTF-8 sequence.
-static void utf8_copy(char *dst, size_t cap, const uint8_t *src, int len)
-{
+    if (cap == 0) return 0;
     if (len > (int)cap - 1) len = (int)cap - 1;
     int n = 0;
     while (n < len) {
@@ -221,6 +225,7 @@ static void utf8_copy(char *dst, size_t cap, const uint8_t *src, int len)
         n += seq;
     }
     dst[n] = 0;
+    return n;
 }
 
 static const char *category_name(uint8_t cat)
@@ -241,6 +246,7 @@ static const char *category_name(uint8_t cat)
     }
 }
 
+// Fallback mapping when the app display name has not been fetched yet.
 static const char *app_name(const char *id)
 {
     if (!id || !*id) return NULL;
@@ -252,56 +258,536 @@ static const char *app_name(const char *id)
     return NULL;
 }
 
-static void request_attrs(uint32_t uid)
+static const char *app_cache_get(const char *id)
 {
-    if (!s_cp || s_conn == BLE_HS_CONN_HANDLE_NONE) return;
-    // GetNotificationAttributes: cmd(1) + UID(4) + AppIdentifier(0) + Title(1, max 40)
-    // A/B: minimal attribute set first; iOS silently rejects the whole response if any attribute is invalid.
-    uint8_t cmd[9] = {
-        ANCS_CMD_GET_ATTRS,
-        (uint8_t)uid, (uint8_t)(uid >> 8), (uint8_t)(uid >> 16), (uint8_t)(uid >> 24),
-        ANCS_ATTR_APP_ID,
-        ANCS_ATTR_TITLE,  40, 0,
-    };
-    int rc = ble_gattc_write_flat(s_conn, s_cp, cmd, sizeof cmd, cp_write_cb, NULL);
-    ESP_LOGI(TAG, "CP GetNotificationAttributes uid=%lu handle=%u rc=%d", (unsigned long)uid, s_cp, rc);
+    if (!s_app_cache || !id || !*id) return NULL;
+    for (int i = 0; i < ANCS_APP_CACHE; i++) {
+        if (s_app_cache[i].id[0] && !strcmp(s_app_cache[i].id, id)) return s_app_cache[i].name;
+    }
+    return NULL;
+}
+
+static void app_cache_put(const char *id, const char *name)
+{
+    if (!id || !*id || !name || !*name) return;
+    if (!s_app_cache) {
+        s_app_cache = heap_caps_calloc(ANCS_APP_CACHE, sizeof(*s_app_cache), MALLOC_CAP_SPIRAM);
+        if (!s_app_cache) return;
+    }
+    for (int i = 0; i < ANCS_APP_CACHE; i++) {
+        if (s_app_cache[i].id[0] && !strcmp(s_app_cache[i].id, id)) {
+            utf8_copy(s_app_cache[i].name, sizeof s_app_cache[i].name, (const uint8_t *)name, strlen(name));
+            return;
+        }
+    }
+    int slot = 0;
+    for (int i = 0; i < ANCS_APP_CACHE; i++) {
+        if (!s_app_cache[i].id[0]) { slot = i; break; }
+        if (i == ANCS_APP_CACHE - 1) slot = i;    // overwrite the last entry when full
+    }
+    utf8_copy(s_app_cache[slot].id, sizeof s_app_cache[slot].id, (const uint8_t *)id, strlen(id));
+    utf8_copy(s_app_cache[slot].name, sizeof s_app_cache[slot].name, (const uint8_t *)name, strlen(name));
+}
+
+static bool uid_seen_add(uint32_t uid)
+{
+    for (int i = 0; i < ANCS_UID_SEEN; i++) {
+        if (s_seen_uid[i] == uid) return true;
+    }
+    s_seen_uid[s_seen_head] = uid;
+    s_seen_head = (s_seen_head + 1) % ANCS_UID_SEEN;
+    return false;
+}
+
+// ----- NimBLE host task: serial discovery / subscription state machine -----
+
+static void ancs_npl_init(void)
+{
+    if (s_npl_ready) return;
+    ble_npl_callout_init(&s_retry_co, nimble_port_get_dflt_eventq(), retry_cb, NULL);
+    ble_npl_event_init(&s_cp_ev, cp_ev_cb, NULL);
+    s_npl_ready = true;
+}
+
+static void schedule_retry(void)
+{
+    ble_npl_callout_stop(&s_retry_co);
+    s_state = ST_RETRY_WAIT;
+    if (s_retries >= ANCS_MAX_RETRIES) {
+        ESP_LOGW(TAG, "ANCS discovery stopped after %d retries (enable Share System Notifications)", s_retries);
+        return;
+    }
+    ble_npl_callout_reset(&s_retry_co, ble_npl_time_ms_to_ticks32(ANCS_RETRY_MS));
+}
+
+static void retry_cb(struct ble_npl_event *ev)
+{
+    (void)ev;
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE || s_state != ST_RETRY_WAIT) return;
+    s_retries++;
+    start_discovery();
+}
+
+static void start_discovery(void)
+{
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE) return;
+    s_state = ST_DISC_SVC;
+    s_ns = s_ds = s_cp = s_ns_cccd = s_ds_cccd = 0;
+    s_svc_start = s_svc_end = s_cur_dsc_val = 0;
+    s_chr_count = 0;
+    s_subscribed = 0;
+    int rc = ble_gattc_disc_svc_by_uuid(s_conn, &ANCS_UUID.u, svc_cb, NULL);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "ANCS discover start rc=%d", rc);
+        schedule_retry();
+    }
+}
+
+static int svc_cb(uint16_t conn, const struct ble_gatt_error *err,
+                  const struct ble_gatt_svc *svc, void *arg)
+{
+    (void)arg;
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE || conn != s_conn) return 0;
+    if (err->status == 0 && svc) {
+        s_svc_start = svc->start_handle;
+        s_svc_end = svc->end_handle;
+        s_available = true;
+        ESP_LOGI(TAG, "ANCS service found handles=%u..%u", s_svc_start, s_svc_end);
+        return 0;
+    }
+    // NimBLE calls back once more with svc==NULL / BLE_HS_EDONE to end the procedure.
+    if (err->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "ANCS service discovery status=%d", err->status);
+        schedule_retry();
+        return 0;
+    }
+    if (!s_svc_start) {
+        ESP_LOGW(TAG, "ANCS service not found (enable Share System Notifications), retry in %d ms", ANCS_RETRY_MS);
+        schedule_retry();
+        return 0;
+    }
+    s_state = ST_DISC_CHRS;
+    int rc = ble_gattc_disc_all_chrs(conn, s_svc_start, s_svc_end, chr_cb, NULL);
+    if (rc != 0) { ESP_LOGW(TAG, "ANCS char discovery rc=%d", rc); schedule_retry(); }
+    return 0;
+}
+
+static uint16_t chr_end_handle(uint16_t val_handle)
+{
+    uint16_t end = s_svc_end;
+    for (int i = 0; i < s_chr_count; i++) {
+        if (s_def_handles[i] > val_handle && s_def_handles[i] - 1 < end) end = s_def_handles[i] - 1;
+    }
+    return end;
+}
+
+static void discover_descriptors(uint16_t val_handle)
+{
+    s_cur_dsc_val = val_handle;
+    s_state = (val_handle == s_ds) ? ST_DISC_DSC_DS : ST_DISC_DSC_NS;
+    int rc = ble_gattc_disc_all_dscs(s_conn, val_handle, chr_end_handle(val_handle), dsc_cb, NULL);
+    if (rc != 0) { ESP_LOGW(TAG, "ANCS dsc discovery rc=%d", rc); schedule_retry(); }
+}
+
+static int chr_cb(uint16_t conn, const struct ble_gatt_error *err,
+                  const struct ble_gatt_chr *chr, void *arg)
+{
+    (void)arg;
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE || conn != s_conn) return 0;
+    if (err->status == 0 && chr) {
+        if (s_chr_count < (int)(sizeof s_def_handles / sizeof s_def_handles[0])) {
+            s_def_handles[s_chr_count++] = chr->def_handle;
+        }
+        if (ble_uuid_cmp(&chr->uuid.u, &NS_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_NOTIFY))
+            s_ns = chr->val_handle;
+        else if (ble_uuid_cmp(&chr->uuid.u, &DS_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_NOTIFY))
+            s_ds = chr->val_handle;
+        else if (ble_uuid_cmp(&chr->uuid.u, &CP_UUID.u) == 0 && (chr->properties & BLE_GATT_CHR_PROP_WRITE))
+            s_cp = chr->val_handle;
+        return 0;
+    }
+    if (err->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "ANCS char discovery failed status=%d", err->status);
+        schedule_retry();
+        return 0;
+    }
+    ESP_LOGI(TAG, "ANCS chars NS=%u DS=%u CP=%u", s_ns, s_ds, s_cp);
+    if (!s_ns || !s_ds || !s_cp) { schedule_retry(); return 0; }
+    // Data Source must be subscribed before Notification Source (NS subscription replays history).
+    discover_descriptors(s_ds);
+    return 0;
+}
+
+static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_val_handle,
+                  const struct ble_gatt_dsc *dsc, void *arg)
+{
+    (void)arg;
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE || conn != s_conn) return 0;
+    if (err->status == 0 && dsc) {
+        if (ble_uuid_cmp(&dsc->uuid.u, BLE_UUID16_DECLARE(BLE_GATT_DSC_CLT_CFG_UUID16)) == 0) {
+            if (chr_val_handle == s_ds) s_ds_cccd = dsc->handle;
+            else if (chr_val_handle == s_ns) s_ns_cccd = dsc->handle;
+        }
+        return 0;
+    }
+    if (err->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "ANCS dsc discovery failed status=%d", err->status);
+        schedule_retry();
+        return 0;
+    }
+    if (s_cur_dsc_val == s_ds) {
+        if (!s_ds_cccd) { schedule_retry(); return 0; }
+        discover_descriptors(s_ns);
+    } else {
+        if (!s_ns_cccd) { schedule_retry(); return 0; }
+        static const uint8_t enable[2] = { 0x01, 0x00 };
+        s_state = ST_SUB_DS;
+        int rc = ble_gattc_write_flat(conn, s_ds_cccd, enable, sizeof enable, sub_cb, (void *)1);
+        if (rc != 0) { ESP_LOGW(TAG, "ANCS DS CCCD write rc=%d", rc); schedule_retry(); }
+    }
+    return 0;
+}
+
+static int sub_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)conn; (void)attr;
+    if (s_conn == BLE_HS_CONN_HANDLE_NONE) return 0;
+    if (err->status != 0) {
+        ESP_LOGW(TAG, "ANCS CCCD subscribe failed status=%d", err->status);
+        schedule_retry();
+        return 0;
+    }
+    s_subscribed++;
+    if (arg == (void *)1) {
+        static const uint8_t enable[2] = { 0x01, 0x00 };
+        s_state = ST_SUB_NS;
+        int rc = ble_gattc_write_flat(conn, s_ns_cccd, enable, sizeof enable, sub_cb, NULL);
+        if (rc != 0) { ESP_LOGW(TAG, "ANCS NS CCCD write rc=%d", rc); schedule_retry(); }
+    } else {
+        s_state = ST_READY;
+        s_retries = 0;
+        ESP_LOGI(TAG, "ANCS ready (DS+NS subscribed)");
+        process_cp();
+    }
+    return 0;
+}
+
+// ----- NimBLE host task: Control Point request queue -----
+
+static void enqueue_cp(uint8_t type, uint32_t uid, uint8_t flags, uint8_t cat, const char *app_id)
+{
+    portENTER_CRITICAL(&s_cp_mux);
+    int next = (s_cp_head + 1) % ANCS_REQ_SLOTS;
+    if (next == s_cp_tail) s_cp_tail = (s_cp_tail + 1) % ANCS_REQ_SLOTS;   // drop oldest
+    ancs_req_t *r = &s_cp_q[s_cp_head];
+    memset(r, 0, sizeof *r);
+    r->type = type;
+    r->uid = uid;
+    r->flags = flags;
+    r->cat = cat;
+    if (app_id) utf8_copy(r->app_id, sizeof r->app_id, (const uint8_t *)app_id, strlen(app_id));
+    s_cp_head = next;
+    portEXIT_CRITICAL(&s_cp_mux);
+    cp_signal();
+}
+
+// Wake the NimBLE host task to drain the CP queue; guard against double-enqueueing the same event.
+static void cp_signal(void)
+{
+    if (!s_npl_ready || s_state != ST_READY) return;
+    portENTER_CRITICAL(&s_cp_mux);
+    if (s_cp_ev_queued) { portEXIT_CRITICAL(&s_cp_mux); return; }
+    s_cp_ev_queued = true;
+    portEXIT_CRITICAL(&s_cp_mux);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_cp_ev);
+}
+
+static void cp_ev_cb(struct ble_npl_event *ev)
+{
+    (void)ev;
+    portENTER_CRITICAL(&s_cp_mux);
+    s_cp_ev_queued = false;
+    portEXIT_CRITICAL(&s_cp_mux);
+    process_cp();
+}
+
+// Called when the current CP request has completed (DS parsed, timed out, or write failed).
+static void cp_finish(void)
+{
+    portENTER_CRITICAL(&s_cp_mux);
+    s_cp_active.type = REQ_NONE;
+    portEXIT_CRITICAL(&s_cp_mux);
+    cp_signal();
+}
+
+static int cp_write_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)conn; (void)attr; (void)arg;
+    portENTER_CRITICAL(&s_cp_mux);
+    s_cp_pending = false;
+    bool failed = (err->status != 0);
+    portEXIT_CRITICAL(&s_cp_mux);
+    if (failed) {
+        ESP_LOGW(TAG, "ANCS CP write status=%d", err->status);
+        cp_finish();
+    }
+    return 0;
+}
+
+static void process_cp(void)
+{
+    if (s_state != ST_READY || !s_cp || s_conn == BLE_HS_CONN_HANDLE_NONE) return;
+    ancs_req_t req;
+    portENTER_CRITICAL(&s_cp_mux);
+    if (s_cp_pending || s_cp_active.type || s_cp_tail == s_cp_head) {
+        portEXIT_CRITICAL(&s_cp_mux);
+        return;
+    }
+    req = s_cp_q[s_cp_tail];
+    s_cp_tail = (s_cp_tail + 1) % ANCS_REQ_SLOTS;
+    portEXIT_CRITICAL(&s_cp_mux);
+
+    uint8_t cmd[64];
+    int len = 0;
+    if (req.type == REQ_NOTIF_ATTRS) {
+        // GetNotificationAttributes: cmd(1) + UID(4 LE) + attribute IDs (Title/Subtitle/Message
+        // carry a 2-byte max length). Action labels are requested only when iOS advertised them,
+        // otherwise iOS silently rejects the whole response.
+        cmd[len++] = ANCS_CMD_GET_NOTIF_ATTRS;
+        cmd[len++] = (uint8_t)req.uid;
+        cmd[len++] = (uint8_t)(req.uid >> 8);
+        cmd[len++] = (uint8_t)(req.uid >> 16);
+        cmd[len++] = (uint8_t)(req.uid >> 24);
+        cmd[len++] = ANCS_ATTR_APP_ID;
+        cmd[len++] = ANCS_ATTR_TITLE;    cmd[len++] = 64;  cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_SUBTITLE; cmd[len++] = 64;  cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_MESSAGE;  cmd[len++] = 128; cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_MSG_SIZE;
+        cmd[len++] = ANCS_ATTR_DATE;
+        if (req.flags & ANCS_FLAG_POS_ACTION) cmd[len++] = ANCS_ATTR_POS_ACTION;
+        if (req.flags & ANCS_FLAG_NEG_ACTION) cmd[len++] = ANCS_ATTR_NEG_ACTION;
+    } else if (req.type == REQ_APP_ATTRS) {
+        // GetAppAttributes: cmd(1) + AppIdentifier(NUL-terminated) + DisplayName(0)
+        cmd[len++] = ANCS_CMD_GET_APP_ATTRS;
+        int n = utf8_copy((char *)cmd + len, sizeof cmd - len - 2,
+                          (const uint8_t *)req.app_id, strlen(req.app_id));
+        len += n + 1;                              // include terminating NUL
+        cmd[len++] = ANCS_APP_ATTR_DISPLAY_NAME;
+    } else {
+        return;
+    }
+
+    int rc = ble_gattc_write_flat(s_conn, s_cp, cmd, len, cp_write_cb, NULL);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "ANCS CP write rc=%d", rc);
+        return;                                    // request dropped; next NS will drive the queue
+    }
+    portENTER_CRITICAL(&s_cp_mux);
+    s_cp_active = req;
+    s_cp_pending = true;
+    s_cp_sent_ms = now_ms();
+    portEXIT_CRITICAL(&s_cp_mux);
+}
+
+// ----- Frame loop: DS reassembly, attribute parsing, notification emission -----
+
+static void emit_note(void)
+{
+    if (!s_note.ready) return;
+    s_note.ready = false;
+    if (uid_seen_add(s_note.uid)) return;          // already reported for this connection
+
+    const char *src = app_cache_get(s_note.app_id);
+    if (!src) src = app_name(s_note.app_id);
+    char title[48];
+    if (src && *src) utf8_copy(title, sizeof title, (const uint8_t *)src, strlen(src));
+    else if (s_note.title[0]) utf8_copy(title, sizeof title, (const uint8_t *)s_note.title, strlen(s_note.title));
+    else utf8_copy(title, sizeof title, (const uint8_t *)category_name(s_note.cat), strlen(category_name(s_note.cat)));
+
+    // Card title = App display name, card text = "Title：Message" (UTF-8 safe, no split Hanzi).
+    char body[120];
+    int n = 0;
+    if (s_note.title[0] && s_note.text[0] && strcmp(s_note.title, s_note.text)) {
+        n += utf8_copy(body + n, sizeof body - n, (const uint8_t *)s_note.title, strlen(s_note.title));
+        if (body[n - 1] != 0 && sizeof body - n > 4) {
+            memcpy(body + n, "：", 3); n += 3; body[n] = 0;
+        }
+    }
+    if (s_note.text[0]) {
+        n += utf8_copy(body + n, sizeof body - n, (const uint8_t *)s_note.text, strlen(s_note.text));
+    } else if (!body[0] && s_note.title[0]) {
+        n = utf8_copy(body, sizeof body, (const uint8_t *)s_note.title, strlen(s_note.title));
+    }
+    if (s_note.msg_size > strlen(s_note.text) && s_note.text[0] && n < (int)sizeof body - 4) {
+        memcpy(body + n, "…", 3); n += 3; body[n] = 0;
+    }
+    s_notifies++;
+    ESP_LOGI(TAG, "notify uid=%lu title='%s'", (unsigned long)s_note.uid, title);
+    fig_notify(NULL, title, body, NULL, NULL);
 }
 
 static void ds_flush(void)
 {
-    if (s_ds_len > 0 && (s_title[0] || s_text[0] || s_app[0])) {
-        const char *src = app_name(s_app);
-        if (!src) src = s_title[0] ? s_title : category_name(s_ds_seen);
-        char title[48];
-        snprintf(title, sizeof title, "%s", src);
-        s_notifies++;
-        ESP_LOGI(TAG, "notify title='%s' text='%s'", title, s_text[0] ? s_text : s_title);
-        fig_notify(NULL, title, s_text[0] ? s_text : s_title, NULL, NULL);
-    }
-    s_ds_len = 0; s_ds_seen = 0;
-    s_title[0] = s_text[0] = s_app[0] = 0;
+    // Partial responses are discarded instead of emitting half a UTF-8 string.
+    s_ds_len = 0;
+    cp_finish();
 }
 
-// Parse complete [AttrID(1) + Len(2 LE) + Value] records; keep any partial tail for the next chunk.
-static void ds_parse(uint32_t uid)
+static void ds_parse(void)
 {
-    if (!s_ds_buf) return;
-    int off = 0;
-    while (off + 3 <= s_ds_len) {
-        uint8_t id = s_ds_buf[off];
-        int len = s_ds_buf[off + 1] | (s_ds_buf[off + 2] << 8);
-        if (off + 3 + len > s_ds_len) break;             // incomplete attribute: wait for next chunk
-        const uint8_t *v = s_ds_buf + off + 3;
-        if (id == ANCS_ATTR_APP_ID) utf8_copy(s_app, sizeof s_app, v, len);
-        else if (id == ANCS_ATTR_TITLE) utf8_copy(s_title, sizeof s_title, v, len);
-        else if (id == ANCS_ATTR_MSG) utf8_copy(s_text, sizeof s_text, v, len);
-        off += 3 + len;
+    if (!s_ds_buf || s_ds_len < 5) return;
+    uint8_t *p = s_ds_buf;
+    uint8_t rtype;
+    uint32_t ruid;
+    uint8_t rflags, rcat;
+    portENTER_CRITICAL(&s_cp_mux);
+    rtype = s_cp_active.type;
+    ruid = s_cp_active.uid;
+    rflags = s_cp_active.flags;
+    rcat = s_cp_active.cat;
+    portEXIT_CRITICAL(&s_cp_mux);
+
+    if (rtype == REQ_NOTIF_ATTRS) {
+        if (p[0] != ANCS_CMD_GET_NOTIF_ATTRS || le32(p + 1) != ruid) { s_ds_len = 0; cp_finish(); return; }
+        if (s_parse_uid != ruid) { s_parse_uid = ruid; s_attr_got = 0; }
+        int expected = 6 + ((rflags & ANCS_FLAG_POS_ACTION) ? 1 : 0) +
+                           ((rflags & ANCS_FLAG_NEG_ACTION) ? 1 : 0);
+        int off = 5;
+        while (off + 3 <= s_ds_len) {
+            uint8_t id = p[off];
+            int len = le16(p + off + 1);
+            if (off + 3 + len > s_ds_len) break;      // incomplete attribute: wait for next chunk
+            const uint8_t *v = p + off + 3;
+            switch (id) {
+            case ANCS_ATTR_APP_ID:   utf8_copy(s_note.app_id, sizeof s_note.app_id, v, len); break;
+            case ANCS_ATTR_TITLE:    utf8_copy(s_note.title, sizeof s_note.title, v, len); break;
+            case ANCS_ATTR_SUBTITLE: utf8_copy(s_note.subtitle, sizeof s_note.subtitle, v, len); break;
+            case ANCS_ATTR_MESSAGE:  utf8_copy(s_note.text, sizeof s_note.text, v, len); break;
+            case ANCS_ATTR_MSG_SIZE: {
+                uint16_t ms = 0;
+                for (int i = 0; i < len && i < 6; i++) {
+                    if (v[i] >= '0' && v[i] <= '9') ms = (uint16_t)(ms * 10 + (v[i] - '0'));
+                }
+                s_note.msg_size = ms;
+                break;
+            }
+            default: break;                           // Date / action labels: read-only, not displayed
+            }
+            s_attr_got++;
+            off += 3 + len;
+        }
+        if (off) {
+            s_ds_len -= off;
+            if (s_ds_len) memmove(p, p + off, s_ds_len);
+        }
+        if (s_attr_got >= expected) {
+            s_ds_len = 0;
+            s_note.ready = true;
+            s_note.uid = ruid;
+            s_note.flags = rflags;
+            s_note.cat = rcat;
+            // Emit immediately (never block a notification on an App name lookup); on the first
+            // message from an unknown app, queue a GetAppAttributes request to warm the cache
+            // so subsequent messages from that app show its localized Chinese display name.
+            emit_note();
+            if (s_note.app_id[0] && !app_cache_get(s_note.app_id)) {
+                utf8_copy(s_app_query, sizeof s_app_query,
+                          (const uint8_t *)s_note.app_id, strlen(s_note.app_id));
+                enqueue_cp(REQ_APP_ATTRS, 0, 0, 0, s_note.app_id);
+            }
+            cp_finish();
+        }
+    } else if (rtype == REQ_APP_ATTRS) {
+        if (p[0] != ANCS_CMD_GET_APP_ATTRS) { s_ds_len = 0; cp_finish(); return; }
+        int term = -1;
+        for (int i = 1; i < s_ds_len; i++) {
+            if (p[i] == 0) { term = i; break; }
+        }
+        if (term < 0) return;                         // wait for next chunk
+        int off = term + 1;
+        if (off + 3 > s_ds_len) return;
+        int len = le16(p + off + 1);
+        if (off + 3 + len > s_ds_len) return;
+        char name[32];
+        utf8_copy(name, sizeof name, p + off + 3, len);
+        app_cache_put(s_app_query, name);
+        s_ds_len = 0;
+        cp_finish();
     }
-    if (off) {
-        s_ds_len -= off;
-        if (s_ds_len) memmove(s_ds_buf, s_ds_buf + off, s_ds_len);
+}
+
+void fig_bt_ancs_start(uint16_t conn)
+{
+    if (conn == BLE_HS_CONN_HANDLE_NONE) return;
+    ancs_npl_init();
+    if (s_conn == conn && s_state == ST_READY) return;
+    if (s_conn != conn) {
+        portENTER_CRITICAL(&s_cp_mux);
+        s_cp_head = s_cp_tail = 0;
+        s_cp_active.type = REQ_NONE;
+        s_cp_pending = false;
+        s_cp_ev_queued = false;
+        portEXIT_CRITICAL(&s_cp_mux);
     }
-    if (uid == s_ds_uid && s_ds_len == 0 && (s_title[0] || s_text[0] || s_app[0])) ds_flush();
+    portENTER_CRITICAL(&s_q_mux);
+    s_q_head = s_q_tail = 0;
+    portEXIT_CRITICAL(&s_q_mux);
+    s_ds_len = 0;
+    s_app_query[0] = 0;
+    memset(&s_note, 0, sizeof s_note);
+    s_conn = conn;
+    s_retries = 0;
+    s_available = false;
+    ble_npl_callout_stop(&s_retry_co);
+    start_discovery();
+}
+
+void fig_bt_ancs_reset(void)
+{
+    if (s_npl_ready) ble_npl_callout_stop(&s_retry_co);
+    portENTER_CRITICAL(&s_cp_mux);
+    s_cp_head = s_cp_tail = 0;
+    s_cp_active.type = REQ_NONE;
+    s_cp_pending = false;
+    s_cp_ev_queued = false;
+    portEXIT_CRITICAL(&s_cp_mux);
+    portENTER_CRITICAL(&s_q_mux);
+    s_q_head = s_q_tail = 0;
+    portEXIT_CRITICAL(&s_q_mux);
+    s_conn = BLE_HS_CONN_HANDLE_NONE;
+    s_ns = s_ds = s_cp = s_ns_cccd = s_ds_cccd = 0;
+    s_svc_start = s_svc_end = s_cur_dsc_val = 0;
+    s_chr_count = 0;
+    s_subscribed = 0;
+    s_available = false;
+    s_retries = 0;
+    s_state = ST_IDLE;
+    s_ds_len = 0;
+    s_app_query[0] = 0;
+    memset(&s_note, 0, sizeof s_note);
+    memset(s_seen_uid, 0, sizeof s_seen_uid);
+    if (s_ds_buf) { heap_caps_free(s_ds_buf); s_ds_buf = NULL; }
+    // s_app_cache is intentionally kept across reconnections.
+}
+
+void fig_bt_ancs_notify_rx(const struct ble_gap_event *event)
+{
+    if (event->notify_rx.conn_handle != s_conn || !event->notify_rx.om) return;
+    uint16_t h = event->notify_rx.attr_handle;
+    if (h != s_ns && h != s_ds) return;
+    uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
+    if (!len || len > ANCS_Q_MAX) return;
+    ancs_pkt_t p;
+    p.handle = h; p.len = len;
+    uint16_t copied = 0;
+    if (ble_hs_mbuf_to_flat(event->notify_rx.om, p.data, len, &copied) != 0 || !copied) return;
+    p.len = copied;
+    portENTER_CRITICAL(&s_q_mux);
+    int next = (s_q_head + 1) % ANCS_Q_SLOTS;
+    if (next == s_q_tail) s_q_tail = (s_q_tail + 1) % ANCS_Q_SLOTS;   // drop oldest
+    s_q[s_q_head] = p;
+    s_q_head = next;
+    portEXIT_CRITICAL(&s_q_mux);
 }
 
 void fig_bt_ancs_pump(void)
@@ -323,40 +809,54 @@ void fig_bt_ancs_pump(void)
 
         if (p.handle == s_ns && p.len >= 8) {
             uint8_t evt = p.data[0], flags = p.data[1], cat = p.data[2];
-            uint32_t uid = (uint32_t)p.data[4] | ((uint32_t)p.data[5] << 8) |
-                           ((uint32_t)p.data[6] << 16) | ((uint32_t)p.data[7] << 24);
+            uint32_t uid = le32(p.data + 4);
             s_events++; s_last_uid = uid;
-            ESP_LOGI(TAG, "NS evt=%u flags=0x%02x cat=%u uid=%lu", evt, flags, cat, (unsigned long)uid);
             if (evt == ANCS_EVT_ADDED && !(flags & ANCS_FLAG_PREEXIST) && !(flags & ANCS_FLAG_SILENT)) {
-                s_ds_seen = cat;
-                request_attrs(uid);
+                memset(&s_note, 0, sizeof s_note);
+                enqueue_cp(REQ_NOTIF_ATTRS, uid, flags, cat, NULL);
             }
-        } else if (p.handle == s_ds && p.len >= 5 && p.data[0] == ANCS_CMD_GET_ATTRS) {
-            uint32_t uid = (uint32_t)p.data[1] | ((uint32_t)p.data[2] << 8) |
-                           ((uint32_t)p.data[3] << 16) | ((uint32_t)p.data[4] << 24);
+        } else if (p.handle == s_ds && p.len >= 1 &&
+                   (p.data[0] == ANCS_CMD_GET_NOTIF_ATTRS || p.data[0] == ANCS_CMD_GET_APP_ATTRS)) {
             if (!s_ds_buf) s_ds_buf = heap_caps_malloc(ANCS_DS_MAX, MALLOC_CAP_SPIRAM);
             if (!s_ds_buf) continue;
-            if (uid != s_ds_uid || s_ds_len == 0) {
-                ds_flush();
-                s_ds_uid = uid;
+            if (p.data[0] == ANCS_CMD_GET_NOTIF_ATTRS && p.len >= 5) {
+                uint32_t uid = le32(p.data + 1);
+                if (uid != s_ds_uid || s_ds_len == 0) { s_ds_len = 0; s_ds_uid = uid; }
             }
-            int n = p.len - 5;
+            int n = p.len;
             if (s_ds_len + n > ANCS_DS_MAX) n = ANCS_DS_MAX - s_ds_len;
             if (n > 0) {
                 s_ds_packets++;
-                ESP_LOGI(TAG, "DS uid=%lu n=%d total=%d", (unsigned long)uid, n, s_ds_len + n);
-                memcpy(s_ds_buf + s_ds_len, p.data + 5, n);
+                memcpy(s_ds_buf + s_ds_len, p.data, n);
                 s_ds_len += n;
                 s_ds_at = now;
-                ds_parse(uid);
+                ds_parse();
             }
+        }
+    }
+    // CP timeout: unblock the queue if the iPhone never answered; still emit a fully parsed note
+    // that was only waiting for an App display name.
+    if (s_state == ST_READY) {
+        bool timed_out = false;
+        portENTER_CRITICAL(&s_cp_mux);
+        if (s_cp_active.type && !s_cp_pending && (now_ms() - s_cp_sent_ms > ANCS_CP_TIMEOUT_MS)) {
+            s_cp_active.type = REQ_NONE;
+            timed_out = true;
+        }
+        portEXIT_CRITICAL(&s_cp_mux);
+        if (timed_out) {
+            s_ds_len = 0;
+            s_note.ready = false;
+            cp_finish();
         }
     }
 }
 
 void fig_bt_ancs_diag(void)
 {
-    printf("ancs enabled=1 available=%d subscribed=%d events=%lu ds_packets=%lu notifies=%lu last_uid=%lu\n",
-           (int)s_available, s_subscribed, (unsigned long)s_events, (unsigned long)s_ds_packets,
-           (unsigned long)s_notifies, (unsigned long)s_last_uid);
+    printf("ancs enabled=1 state=%d available=%d subscribed=%d events=%lu ds_packets=%lu "
+           "notifies=%lu last_uid=%u retries=%d\n",
+           (int)s_state, (int)s_available, s_subscribed, (unsigned long)s_events,
+           (unsigned long)s_ds_packets, (unsigned long)s_notifies,
+           (unsigned)s_last_uid, s_retries);
 }

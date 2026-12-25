@@ -131,8 +131,8 @@ static uint32_t notesVer = (uint32_t)-1;
 
 static float card_height(const fig_note_t *n)
 {
-    const fig_text_layer_t *ti = fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, n->title, CARD_TW, 2, FIG_TEXT_LEFT);
-    const fig_text_layer_t *tx = n->text[0] ? fig_text_layer(&FIG_TYPE_BODY_MEDIUM, n->text, CARD_TW, 2, FIG_TEXT_LEFT) : NULL;
+    const fig_text_layer_t *ti = fig_text_layer(&FIG_TYPE_CN_TITLE_MEDIUM, n->title, CARD_TW, 2, FIG_TEXT_LEFT);
+    const fig_text_layer_t *tx = n->text[0] ? fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, n->text, CARD_TW, 2, FIG_TEXT_LEFT) : NULL;
     return 24 + 36 + 8 + (ti ? ti->box_h : 34) + (tx ? 4 + tx->box_h : 0) + 24;
 }
 
@@ -171,9 +171,9 @@ static void note_item(fig_list_t *L, int i, const fig_xf_t *f0, float a, float w
     if (an) fig_layer(an, f, CARD_IN + 46, 24 + 18 - an->box_h / 2, th->onSurface, a);
     // the title and the text
     float y = 24 + 36 + 8;
-    const fig_text_layer_t *ti = fig_text_layer(&FIG_TYPE_TITLE_MEDIUM, n->title, CARD_TW, 2, FIG_TEXT_LEFT);
+    const fig_text_layer_t *ti = fig_text_layer(&FIG_TYPE_CN_TITLE_MEDIUM, n->title, CARD_TW, 2, FIG_TEXT_LEFT);
     if (ti) { fig_layer(ti, f, CARD_IN, y, th->onSurface, a); y += ti->box_h + 4; }
-    if (n->text[0]) fig_layer(fig_text_layer(&FIG_TYPE_BODY_MEDIUM, n->text, CARD_TW, 2, FIG_TEXT_LEFT), f, CARD_IN, y, th->onSurfaceVariant, a);
+    if (n->text[0]) fig_layer(fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, n->text, CARD_TW, 2, FIG_TEXT_LEFT), f, CARD_IN, y, th->onSurfaceVariant, a);
 }
 
 /// Lays the list out again from the kept notifications. keep: the card at the anchor stays where it is (a new one
