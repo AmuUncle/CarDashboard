@@ -655,6 +655,12 @@ void gfx_bake_end(void)
     hz = bake_hz; hz_dirty = bake_hz_dirty;
     clip_reset(); shape__clip_apply();
 }
+void gfx_snap_release(void)
+{
+    if (lsnap_on || bake_on || probing) return;
+    if (lsnap_x) { heap_caps_free(lsnap_x); lsnap_x = NULL; }
+    if (lsnap) { heap_caps_free(lsnap); lsnap = NULL; }
+}
 void gfx_snap_blit(float k, float tx, float ty, float a, float dcx, float dcy, float dr)
 {
     if (probing) { float v[7] = { k, tx, ty, a, dcx, dcy, dr }; gfx_hash_f(200, v, 7); hz_dirty = true; return; }

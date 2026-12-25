@@ -10,6 +10,10 @@ typedef struct {
     size_t glyph_arena_used;
     int layer_hits, layer_misses, layers;
     size_t layer_bytes;
+    // PSRAM breakdown (fixed buffers + the flip-only second half, excluding runtime layer bitmaps):
+    size_t fixed_bytes;      // fonts, scratch, gamma LUT, layer pool, row/column buffers
+    size_t arena_bytes;      // ARENA_HALF × (arena[1] ? 2 : 1)
+    size_t gtab_bytes;       // GSLOTS × sizeof(gslot_t) × (gtab2 ? 2 : 1)
 } text_stats_t;
 void text_stats(text_stats_t *out);
 /// Drops every cached glyph and layer.

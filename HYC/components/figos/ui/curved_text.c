@@ -48,6 +48,7 @@ typedef struct {
 static cglyph_t *slots;
 static uint32_t clock_;
 static int hits, misses, kept;
+static size_t bm_bytes;         // glyph bitmaps' PSRAM
 
 static void init(void)
 {
@@ -58,12 +59,16 @@ static void init(void)
 }
 
 void ct_stats(int *h, int *m, int *k) { if (h) *h = hits; if (m) *m = misses; if (k) *k = kept; }
+size_t ct_psram(void)
+{
+    return (fonts ? TF_COUNT * sizeof *fonts : 0) + (slots ? SLOTS * sizeof(cglyph_t) : 0) + bm_bytes;
+}
 
 void ct_flush(void)
 {
     if (!slots) return;
     for (int i = 0; i < SLOTS; i++) { CT_FREE(slots[i].bm); slots[i] = (cglyph_t){ 0 }; }
-    kept = 0;
+    kept = 0; bm_bytes = 0;
 }
 
 static uint32_t utf8(const char **s)
@@ -114,6 +119,7 @@ static void rasterise(cglyph_t *g, int f, int size4, uint32_t cp, int ab, int sx
     if (w <= 0 || h <= 0 || w > 400 || h > 400) { stbtt_FreeShape(fi, v); return; }
     g->bm = CT_ALLOC((size_t)w * h);
     if (!g->bm) { stbtt_FreeShape(fi, v); return; }
+    bm_bytes += (size_t)w * h;
     stbtt__bitmap gbm = { w, h, w, g->bm };
     extern volatile int64_t text_raster_us; extern volatile int text_raster_n;
     int64_t tr0 = esp_timer_get_time();
@@ -138,7 +144,7 @@ static cglyph_t *glyph(int f, int size4, uint32_t cp, int ab, int sx, int sy)
         else if (!victim || (victim->key && g->used < victim->used)) victim = g;
     }
     // not kept: into an empty slot of the eight, or over the one drawn longest ago
-    if (victim->key) { CT_FREE(victim->bm); kept--; }
+    if (victim->key) { CT_FREE(victim->bm); bm_bytes -= (size_t)victim->w * victim->h; kept--; }
     rasterise(victim, f, size4, cp, ab, sx, sy);
     victim->key = key; victim->used = clock_;
     misses++; kept++;

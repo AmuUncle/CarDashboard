@@ -623,6 +623,26 @@ static void cmd_info(const char *a, const char *b)
     fig__info_diag();
 }
 
+// textmem: 共享字模/文本光栅化器的 PSRAM 拆分,用于定位首次进入中文界面时的一次性跳变
+static void cmd_textmem(const char *a, const char *b)
+{
+    (void)a; (void)b;
+    text_stats_t ts;
+    text_stats(&ts);
+    int ch = 0, cm = 0, ck = 0;
+    ct_stats(&ch, &cm, &ck);
+    size_t ct = ct_psram();
+    size_t total = ts.fixed_bytes + ts.arena_bytes + ts.gtab_bytes + ts.layer_bytes + ct;
+    printf("@OK text total=%uK fixed=%uK arena=%uK(used=%u) gtab=%uK layers=%uK(n=%d) curved=%uK(k=%d) "
+           "glyphs=%d flips=%d hit/miss=%d/%d layer_hit/miss=%d/%d psram_free=%uK largest=%uK\n",
+           (unsigned)(total / 1024), (unsigned)(ts.fixed_bytes / 1024), (unsigned)(ts.arena_bytes / 1024),
+           (unsigned)ts.glyph_arena_used, (unsigned)(ts.gtab_bytes / 1024), (unsigned)(ts.layer_bytes / 1024),
+           ts.layers, (unsigned)(ct / 1024), ck, ts.glyphs, ts.glyph_flips, ts.glyph_hits, ts.glyph_misses,
+           ts.layer_hits, ts.layer_misses,
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024));
+}
+
 // The last frame-rate window, for `$DIAG`: loops/s (the loop's cadence), frames drawn/s (motion: 0 at rest), the mean
 // per-frame drawing time, and how stale the window is (the loop logs only while the screen is on).
 void fig__perf_diag(void)
@@ -1334,6 +1354,7 @@ void fig_run(void)
     boot_mem_probe("after nav_init (first frame up)");
     { extern void hwinfo_init(void); hwinfo_init(); }   // flash, i2c, rtc, flashbench (design/os/foundation.md)
     fig_console_add("info", cmd_info);
+    fig_console_add("textmem", cmd_textmem);
     fig_console_add("open", cmd_open);
     fig_console_add("saver", cmd_saver);
     fig_console_add("home", cmd_home);

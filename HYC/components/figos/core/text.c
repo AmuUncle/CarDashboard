@@ -911,6 +911,11 @@ void text_stats(text_stats_t *out)
     for (int i = 0; layers && i < LAYERS; i++) n += layers[i].used;
     out->layers = n;
     out->layer_bytes = layer_bytes;
+    out->fixed_bytes = ready ? (fonts ? TF_COUNT * sizeof(font_t) : 0) + (scratch ? SCRATCH_BYTES : 0) +
+                               (gamma_lut ? 256 : 0) + (layers ? LAYERS * sizeof(layer_t) : 0) +
+                               (row_buf ? FIG_W : 0) + (col_x0 ? FIG_W * sizeof(int16_t) : 0) + (col_fx ? FIG_W : 0) : 0;
+    out->arena_bytes = (arena[0] ? ARENA_HALF : 0) + (arena[1] ? ARENA_HALF : 0);
+    out->gtab_bytes = (gtab ? GSLOTS * sizeof(gslot_t) : 0) + (gtab2 ? GSLOTS * sizeof(gslot_t) : 0);
 }
 
 void text_flush(void)

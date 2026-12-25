@@ -87,8 +87,11 @@ static void enter(const fig_screen_t *s, fig_enter_t how)
     CALL(s, enter);
 }
 
+#define SNAP_GRACE_S 2.0            // 过渡结束后给下一次切页留的快照复用宽限
 static const fig_screen_t *snapS;
-static void finish(void) { T.k = T_NONE; T.interactive = false; snapS = NULL; }
+static int snapK = -1;              // 快照对应的过渡类型 (-1: 无)
+static double snapEndAt = -1;       // 上次过渡结束的 fig_now(); -1: 尚未结束
+static void finish(void) { T.k = T_NONE; T.interactive = false; snapS = NULL; snapK = -1; snapEndAt = fig_now(); }
 static void touch_drop(void);         // (gestures, below) a finger's gesture ends where it is: the stack is changing
 
 // ----- screens change only on the frame loop -----
@@ -873,7 +876,6 @@ static void draw_rows(const fig_screen_t *s, fig_xf_t f, float a, float y0, floa
 /// A screen under a disc that grows or slides over it (an app opening, a page pushed), drawn once as a picture and then
 /// copied each frame, scaled, dimmed and only outside the disc (gfx_snap_*): it doesn't change while it's under (a screen
 /// stepping still looks the same for 300 ms). Not under a dialog's transform, nor a probe: then drawn as before.
-static int snapK = -1;
 static void under_disc(const fig_screen_t *s, fig_xf_t f, float a, float cx, float cy, float r, float al)
 {
     bool plain = outer->k == 1 && outer->tx == 0 && outer->ty == 0 && outerA >= 0.996f && !gfx_probing();
@@ -1027,6 +1029,11 @@ static float time_of(const fig_screen_t *s)
 void nav_step(float dt)
 {
     step_transition(dt);
+    // 过渡结束且宽限已过:归还 gfx_snap_begin 的 ~636 KiB 快照,下次切页按需重建
+    if (T.k == T_NONE && snapEndAt >= 0 && fig_now() - snapEndAt >= SNAP_GRACE_S) {
+        snapEndAt = -1;
+        gfx_snap_release();
+    }
     // each visible screen steps
     // each visible screen steps, but one sliding away is frozen: what it shows doesn't change while it leaves (the
     // pushed-over screen, and the top one going back or being put away)

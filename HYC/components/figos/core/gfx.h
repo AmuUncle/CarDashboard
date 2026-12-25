@@ -109,6 +109,9 @@ void gfx_frame_clip_end_clean(void);
 bool gfx_snap_begin(void);
 void gfx_snap_end(void);
 void gfx_snap_blit(float k, float tx, float ty, float a, float dcx, float dcy, float dr);
+/// Returns the snapshot's PSRAM (~636 KiB on the 466 panel) once no transition is using it; the next
+/// gfx_snap_begin allocates it again. Call from the frame loop between draws, never during a transition.
+void gfx_snap_release(void);
 /// Baking a picture into a buffer the caller keeps (a face's static dial base, PLAN-021): the same frame redirect
 /// gfx_snap uses, but into the caller's own FIG_W × FIG_H × 3 RGB888 buffer instead of the shared snapshot. Draw with
 /// the normal fig_gfx_* / text calls between gfx_bake_begin (false: a probe, a null buffer, or a snap/bake running)
