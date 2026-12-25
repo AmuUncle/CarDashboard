@@ -481,7 +481,7 @@ static void IRAM_ATTR wake_isr(void *arg)
 }
 static struct { gpio_num_t pin; int active; } WAKE[] = { { PIN_KNOB_SW, 0 }, { PIN_BOOT, 0 }, { PIN_TP_INT, 0 }, { PIN_KNOB_A, 0 } };
 #define NWAKE (int)(sizeof WAKE / sizeof WAKE[0])
-static bool wakeReady;
+static bool wakeReady, wakeButtonsOnly;
 static void wake_init(void)
 {
     esp_err_t e = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
@@ -496,11 +496,13 @@ static void wake_init(void)
     wakeReady = true;
 }
 
+void board_wake_buttons_only(bool on) { wakeButtonsOnly = on; }
 int board_wake_arm(void)
 {
     int active = injecting() ? 1 : 0;
     if (!wakeReady) return active + 1;
     for (int i = 0; i < NWAKE; i++) {
+        if (wakeButtonsOnly && (WAKE[i].pin == PIN_TP_INT || WAKE[i].pin == PIN_KNOB_A)) continue;  // buttons only
         int lv = gpio_get_level(WAKE[i].pin);
         if (WAKE[i].pin == PIN_KNOB_A) WAKE[i].active = !lv;     // a turn: the A line leaving where it rests now
         else if (lv == WAKE[i].active) { active++; continue; }

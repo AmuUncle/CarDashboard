@@ -1753,11 +1753,12 @@ void fig__face_picker(void)
 {
     init();
     if (M.mode != 0) return;
-    int off[MAXOFFER], n = offered(off);
+    int off[MAXOFFER], n = offered(off), shown = shown_entry();
     M.mode = 1;
     mn_thumb_snap();
-    fig_spring_to(&M.zoom, 0);
-    fig_spring_snap(&M.pos, offeredIdx(shown_entry(), off, n));
+    // 所有表盘都不做缩放动画，直接落位到 0.6 倍缩略图轮播；缩略图始终命中 1:1 RGB565 快路径。
+    fig_spring_snap(&M.zoom, 0);
+    fig_spring_snap(&M.pos, offeredIdx(shown, off, n));
     fig_sfx(FIG_SFX_CLICK);
 }
 
@@ -1765,7 +1766,8 @@ void fig__face_leave(void)
 {
     if (!Mp || M.mode == 0) return;
     M.mode = 0;
-    fig_spring_to(&M.zoom, 1); fig_spring_to(&M.editK, 0);
+    fig_spring_snap(&M.zoom, 1);
+    fig_spring_to(&M.editK, 0);
     int off[MAXOFFER], n = offered(off);
     fig_spring_to(&M.pos, offeredIdx(curFace, off, n));
     if (faceLent) {                // put away without a choice: the app is the face again
@@ -1835,7 +1837,8 @@ void fig__face_edge_tap(void)
     set_face(off[i]);
     face_chosen();
     M.mode = 2;
-    fig_spring_to(&M.zoom, 1); fig_spring_to(&M.editK, 1);
+    fig_spring_snap(&M.zoom, 1);
+    fig_spring_to(&M.editK, 1);
     fig_spring_to(&M.pos, offeredIdx(curFace, off, n));
 }
 

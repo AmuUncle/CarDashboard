@@ -190,6 +190,7 @@ static void setup_on_core1(void *done)
 static bool locked;
 static double wokeAt = -1;            // a second full repaint 150 ms after waking (the panel's sleep-out settles)
 static bool swallowTouch;             // the touch that woke it is used up until the finger lifts
+static bool lockedButtonsOnly;        // active screen off: touch disabled, only the two physical buttons wake
 
 bool fig_locked(void) { return locked; }
 
@@ -200,7 +201,7 @@ static int64_t wakeEdge;              // the input edge that woke it (µs; pm_wo
 static int64_t edgeAt;                // the latest wait's edge or kick, kept across the 30 ms polls that may follow it
 static float wakePanelMs;             // that edge → the panel on
 
-static void lock(double tn)
+static void lock(double tn, bool buttonsOnly)
 {
     if (locked) return;
     // whatever a finger was doing is dropped (no tap fires on wake); apps stop what shouldn't go on unseen
@@ -210,24 +211,31 @@ static void lock(double tn)
     // no finger on the glass as it locks (the timer's lock, two presses): the next touch wakes it; one still down must
     // lift first
     locked = true; lockedAt = tn; touchClear = !touchOn;
+    lockedButtonsOnly = buttonsOnly;
+    touchOn = false; swallowTouch = false;
+    board_wake_buttons_only(buttonsOnly);
     for (int i = 0; i < napps; i++) bgLast[i] = (float)fig_now();
     board_screen(false);
     { extern void fig__leds_lock(bool l); fig__leds_lock(true); }
     fig__imu_screen(false);            // the motion sensor off, whoever started it
     pm_screen(false);                  // the CPU free to slow down and sleep (pm.h)
     pm_log('l', 0, 0);
-    ESP_LOGI(TAG, "locked");
+    ESP_LOGI(TAG, "%s", buttonsOnly ? "screen off (buttons only)" : "locked");
 }
 
 /// The screen off now (quick settings' Lock tile, on a board with no second button).
-static volatile bool lockReq;
+static volatile bool lockReq, lockButtonsReq;
 void fig__lock_now(void) { lockReq = true; }
+/// Active screen off (quick settings' Screen off tile): touch disabled, either physical button wakes it.
+void fig__screen_off_now(void) { lockButtonsReq = true; }
 
 static void input_trace(const char *fmt, ...);   // defined below, after the button state
 
 static void wake(double tn)
 {
     if (!locked) return;
+    board_wake_buttons_only(false);    // touch back on before the first frame
+    lockedButtonsOnly = false;
     pm_screen(true);                   // full speed first: the rest of the wake runs at 240 MHz
     double since = tn - lockedAt;
     if (since < 0.12) vTaskDelay(pdMS_TO_TICKS((int)((0.12 - since) * 1000) + 1));
@@ -451,6 +459,11 @@ static void dim(bool on)
 
 void fig__screen_timer_reset(double tn) { idleFrom = lastInput = tn; capSaid = false; dim(false); }
 
+// 下拉菜单的一键常亮:不写设置、不持久化,每次开机默认关闭;打开后不论 USB 还是电池都不自动息屏或调暗。
+static bool alwaysAwake;
+bool fig__always_awake(void) { return alwaysAwake; }
+void fig__always_awake_set(bool on) { alwaysAwake = on; fig__screen_timer_reset(now()); }
+
 static void screen_timer(double tn, bool input)
 {
     if (locked) return;
@@ -460,9 +473,9 @@ static void screen_timer(double tn, bool input)
     static bool usbPowered; static double usbAt;
     if (tn - usbAt >= 1.0) { bool u = false; board_battery(&u, NULL); usbPowered = u; usbAt = tn; }
     const fig_app_t *fg = fig_app_foreground();
-    // 巡航界面:导航要一直显示,不受供电方式和 10 分钟上限约束。
-    bool cruise = fg && fg->id && !strcmp(fg->id, "cruise");
-    bool exempt = after <= 0 || usbPowered || cruise || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking();   // (speaking: a spoken reply playing)
+    // 巡航/导航界面:导航要一直显示,不受供电方式和 10 分钟上限约束。
+    bool nav = fg && fg->id && (!strcmp(fg->id, "cruise") || !strcmp(fg->id, "navigate"));
+    bool exempt = after <= 0 || usbPowered || alwaysAwake || nav || fig_tour_on() || fig_mic_live() || audio_recording() || audio_speaking();   // (speaking: a spoken reply playing)
     bool keep = false;
     for (int i = 0; i < napps && fg; i++) if (apps[i] == fg && keepOn[i]) keep = true;
     if (keep && tn - lastInput >= KEEP_ON_CAP_S) {
@@ -471,7 +484,7 @@ static void screen_timer(double tn, bool input)
     }
     if (exempt || keep) { idleFrom = tn; dim(false); return; }
     double idle = tn - idleFrom;
-    if (idle >= after) { ESP_LOGI(TAG, "screen off after %d s", after); lock(tn); return; }
+    if (idle >= after) { ESP_LOGI(TAG, "screen off after %d s", after); lock(tn, false); return; }
     dim(idle >= after - DIM_S);
 }
 
@@ -540,7 +553,7 @@ static void buttons(double tn)
         else if (bot.presses == 1 && tn - bot.up <= DOUBLE_WINDOW) {           // the second press: the screen off now
             bot.presses = 0; bot.used = true;
             input_trace("bot double -> lock");
-            lock(tn);
+            lock(tn, false);
         } else bot.presses = 0;
     }
     if (on && !bot.used && !bot.held && tn - bot.t0 >= BOTTOM_HOLD) {
@@ -705,7 +718,7 @@ static void dev_requests(double tn)
     if (!r) return;
     devReq = 0;
     printf("@DBG devReq r=%d app=%s\n", r, devApp ? devApp->id : "(null)");
-    if (r == 6) { lock(tn); return; }
+    if (r == 6) { lock(tn, false); return; }
     if (r == 7) {
         const fig_app_t *fg = fig_app_foreground();
         if (devApp && fg == devApp) {
@@ -844,7 +857,7 @@ static void frame(float dt, double tn)
     if (os_prof) os_prof[0] = 0;
     { extern void fig__nav_deferred(void); fig__nav_deferred(); }   // screen changes other tasks asked for (nav.c: logged)
     int tpx = 0, tpy = 0;
-    bool on = board_touch(&tpx, &tpy);  // (locked: each time the loop runs, which is only when something woke it)
+    bool on = lockedButtonsOnly ? false : board_touch(&tpx, &tpy);  // (active screen off: touch disabled)
 #if GFX_SCALED
     // the panel's pixel to the 466 reference space every screen reads touches in (fig_gfx.h): its centre, mapped
     float px = gfx_ref(tpx + 0.5f) - 0.5f, py = gfx_ref(tpy + 0.5f) - 0.5f;
@@ -852,7 +865,7 @@ static void frame(float dt, double tn)
     int px = tpx, py = tpy;
 #endif
     touchOn = on;
-    if (locked) {                     // a touch turns it on and is used up (after a no-touch sample since locking)
+    if (locked && !lockedButtonsOnly) {  // a touch turns it on and is used up (after a no-touch sample since locking)
         if (!on) touchClear = true;
         else if (touchClear && !swallowTouch) { wake(tn); swallowTouch = true; }
     }
@@ -873,14 +886,18 @@ static void frame(float dt, double tn)
     buttons(tn);
     // the knob (fig_hw.h): a turn with the screen off turns it on and is used up; else to whoever takes it (rotary.c)
     int detents = board_knob_take();
-    if (detents && locked) { wake(tn); detents = 0; }
+    if (detents && locked && !lockedButtonsOnly) { wake(tn); detents = 0; }
     { extern void fig__rotary_input(int d); if (!locked) fig__rotary_input(detents); }
     if ((on && !was_on_led) || (board_top() && !top.was) || detents) { extern void fig__leds_input(void); fig__leds_input(); }
     { extern void fig__touch_finger(bool on); fig__touch_finger(on && !taken); }   // (a pager's light: rotary.c)
     was_on_led = on;
     screen_timer(tn, on || board_top() || board_bottom() || detents || screenLock);   // a lock keeps the display lit
     dev_requests(tn);
-    if (lockReq) { lockReq = false; lock(tn); }
+    if (lockButtonsReq || lockReq) {
+        bool buttonsOnly = lockButtonsReq;
+        lockButtonsReq = false; lockReq = false;
+        lock(tn, buttonsOnly);
+    }
     fig_power_step();
     phase = "services";
     { extern void fig__clock_step(void); fig__clock_step(); }   // the last known time (sys/clock.c)

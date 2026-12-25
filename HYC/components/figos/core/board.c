@@ -202,7 +202,7 @@ static void te_init(void)
 #include "esp_sleep.h"
 static const struct { gpio_num_t pin; int active; } WAKE[] = { { BOOT_GPIO, 0 }, { PWR_GPIO, 1 }, { BSP_LCD_TOUCH_INT, 0 } };
 #define NWAKE (int)(sizeof WAKE / sizeof WAKE[0])
-static bool wakeReady;
+static bool wakeReady, wakeButtonsOnly;
 extern void pm__input_isr(void);
 static void IRAM_ATTR wake_isr(void *arg)
 {
@@ -230,12 +230,14 @@ static void wake_init(void) {}
 #endif
 
 static bool injecting(void);
+void board_wake_buttons_only(bool on) { wakeButtonsOnly = on; }
 int board_wake_arm(void)
 {
     int active = injecting() ? 1 : 0;                            // console input being played: polled
 #if !TE_RAW_ISR
     if (!wakeReady) return active + 1;
     for (int i = 0; i < NWAKE; i++) {
+        if (wakeButtonsOnly && WAKE[i].pin == BSP_LCD_TOUCH_INT) continue;   // active screen off: touch disabled
         if (gpio_get_level(WAKE[i].pin) == WAKE[i].active) { active++; continue; }
         // (if it went active since the read, the level interrupt fires as soon as it's enabled: nothing is missed)
         gpio_wakeup_enable(WAKE[i].pin, WAKE[i].active ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL);

@@ -89,6 +89,8 @@ int board_battery_mv(void);
 /// now (held), plus one while console input is being played: then the caller polls.
 int board_wake_arm(void);
 void board_wake_disarm(void);
+/// Restrict the wake sources to the two physical buttons (touch and rotary excluded): active screen-off mode.
+void board_wake_buttons_only(bool on);
 
 esp_codec_dev_handle_t board_speaker(void);
 esp_codec_dev_handle_t board_mic(void);

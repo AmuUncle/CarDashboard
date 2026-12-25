@@ -16,6 +16,9 @@ void fig_brightness_preview(int v);
 /// locks (10, 15, 30, 60, 300; 15 by default, as Wear; 0: never, the harness's scenarios unless they set "scr.off").
 int fig_screen_off_after(void);
 void fig_screen_off_after_set(int s);
+/// Quick settings' one-tap keep-on (RAM only, off at every boot): suppresses auto off and dimming on USB or battery.
+bool fig__always_awake(void);
+void fig__always_awake_set(bool on);
 
 // the power menu (power.c) and the lock (os.c), for the OS's own code
 bool fig_power_menu_up(void);

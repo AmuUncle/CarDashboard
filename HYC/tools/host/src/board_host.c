@@ -138,6 +138,7 @@ int board_battery_mv(void) { return 3700 + host_battery * 5; }
 int board_wake_arm(void) { return 0; }
 void *board_i2c(void) { return NULL; }
 void board_wake_disarm(void) {}
+void board_wake_buttons_only(bool on) { (void)on; }
 
 // ----- the power service (core/pm.h) on the Mac: no locks, sleep or radio. The frame loop's wait with the screen off
 // polls on the fake clock every 30 ms at most (as the board's loop did before it slept), so a scenario's tap or
