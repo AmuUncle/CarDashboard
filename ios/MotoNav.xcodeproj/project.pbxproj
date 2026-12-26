@@ -91,6 +91,12 @@
 		59FEB2BEF9324E84D48609D9 /* GChartGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BC2CF80FD12F2945E17A76E /* GChartGeometry.swift */; };
 		0D391FA95D5E01F043EE245E /* GRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8129C6E01A8CA670F8788D /* GRecorder.swift */; };
 		9B6D19B8BC69488F80829232 /* MotorReroutePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B6D19B8BC69488F80829231; };
+		7E1A2B3C4D5E6F7081920001 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F7081920009 /* WidgetSnapshot.swift */; };
+		7E1A2B3C4D5E6F7081920002 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F708192000A /* WidgetSnapshotStore.swift */; };
+		7E1A2B3C4D5E6F7081920003 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F7081920009 /* WidgetSnapshot.swift */; };
+		7E1A2B3C4D5E6F7081920004 /* MotoNavWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F708192000D /* MotoNavWidgetBundle.swift */; };
+		7E1A2B3C4D5E6F7081920005 /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F708192000E /* WidgetViews.swift */; };
+		7E1A2B3C4D5E6F7081920006 /* MotoNavWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7E1A2B3C4D5E6F708192000C /* MotoNavWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -100,6 +106,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 9686039BE421EBADFCCEE5CA;
 			remoteInfo = MotoNavShare;
+		};
+		7E1A2B3C4D5E6F7081920007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AD48B13E3429C314FA1EFACF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7E1A2B3C4D5E6F7081920012;
+			remoteInfo = MotoNavWidget;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -111,6 +124,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				143D535F63BB6270D3237145 /* MotoNavShare.appex in Embed Foundation Extensions */,
+				7E1A2B3C4D5E6F7081920006 /* MotoNavWidget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -208,6 +222,14 @@
 		1BC2CF80FD12F2945E17A76E /* GChartGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GChartGeometry.swift; sourceTree = "<group>"; };
 		FA8129C6E01A8CA670F8788D /* GRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GRecorder.swift; sourceTree = "<group>"; };
 		9B6D19B8BC69488F80829231 /* MotorReroutePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotorReroutePolicy.swift; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F7081920009 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F708192000A /* WidgetSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotStore.swift; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F708192000B /* MotoNav.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MotoNav.entitlements; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F708192000C /* MotoNavWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MotoNavWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7E1A2B3C4D5E6F708192000D /* MotoNavWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotoNavWidgetBundle.swift; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F708192000E /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F708192000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7E1A2B3C4D5E6F7081920010 /* MotoNavWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MotoNavWidget.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +242,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		89B59EC70878F5859A3ED96B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E1A2B3C4D5E6F7081920013 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -242,6 +271,7 @@
 			children = (
 				B99DD224F5F136EEECD25C17 /* MotoNav */,
 				8BD058F6229D39C5D69613C2 /* MotoNavShare */,
+				7E1A2B3C4D5E6F7081920011 /* MotoNavWidget */,
 				C0B01CEB7A2FE870A0BCB28B /* Products */,
 				82183BA24C0C62F017B7C7E9 /* Pods */,
 				0B057D75C6A2715A2C4E7FFA /* Frameworks */,
@@ -352,6 +382,9 @@
 				DDA756375F325C135F891386 /* LyricsDisplaySync.swift */,
 				844A8F6DBE900D970FEE8BAB /* MapDefaults.swift */,
 				441E96468B65F311F4E1BB52 /* TunnelDimming.swift */,
+				7E1A2B3C4D5E6F7081920009 /* WidgetSnapshot.swift */,
+				7E1A2B3C4D5E6F708192000A /* WidgetSnapshotStore.swift */,
+				7E1A2B3C4D5E6F708192000B /* MotoNav.entitlements */,
 			);
 			path = MotoNav;
 			sourceTree = "<group>";
@@ -361,8 +394,20 @@
 			children = (
 				19E629763663B2222DB6D9A3 /* MotoNav.app */,
 				BE8BFC5322DB12B3BB7FC96D /* MotoNavShare.appex */,
+				7E1A2B3C4D5E6F708192000C /* MotoNavWidget.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		7E1A2B3C4D5E6F7081920011 /* MotoNavWidget */ = {
+			isa = PBXGroup;
+			children = (
+				7E1A2B3C4D5E6F708192000D /* MotoNavWidgetBundle.swift */,
+				7E1A2B3C4D5E6F708192000E /* WidgetViews.swift */,
+				7E1A2B3C4D5E6F708192000F /* Info.plist */,
+				7E1A2B3C4D5E6F7081920010 /* MotoNavWidget.entitlements */,
+			);
+			path = MotoNavWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -383,6 +428,7 @@
 			);
 			dependencies = (
 				C7059927300CD2654B7EBD62 /* PBXTargetDependency */,
+				7E1A2B3C4D5E6F7081920008 /* PBXTargetDependency */,
 			);
 			name = MotoNav;
 			productName = MotoNav;
@@ -406,6 +452,23 @@
 			productReference = BE8BFC5322DB12B3BB7FC96D /* MotoNavShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		7E1A2B3C4D5E6F7081920012 /* MotoNavWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7E1A2B3C4D5E6F7081920018 /* Build configuration list for PBXNativeTarget "MotoNavWidget" */;
+			buildPhases = (
+				7E1A2B3C4D5E6F7081920015 /* Sources */,
+				7E1A2B3C4D5E6F7081920013 /* Frameworks */,
+				7E1A2B3C4D5E6F7081920014 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MotoNavWidget;
+			productName = MotoNavWidget;
+			productReference = 7E1A2B3C4D5E6F708192000C /* MotoNavWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -420,6 +483,9 @@
 						CreatedOnToolsVersion = 15.0;
 					};
 					9686039BE421EBADFCCEE5CA = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					7E1A2B3C4D5E6F7081920012 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 				};
@@ -440,12 +506,20 @@
 			targets = (
 				48CDAE03088E501F74B74EFE /* MotoNav */,
 				9686039BE421EBADFCCEE5CA /* MotoNavShare */,
+				7E1A2B3C4D5E6F7081920012 /* MotoNavWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		02C720A86965EA45D63E9150 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E1A2B3C4D5E6F7081920014 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -514,6 +588,16 @@
 			buildActionMask = 2147483647;
 			files = (
 				DB621FCC696122DC6BCCCDCA /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E1A2B3C4D5E6F7081920015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7E1A2B3C4D5E6F7081920004 /* MotoNavWidgetBundle.swift in Sources */,
+				7E1A2B3C4D5E6F7081920005 /* WidgetViews.swift in Sources */,
+				7E1A2B3C4D5E6F7081920003 /* WidgetSnapshot.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -601,16 +685,23 @@
 				A36EBAC953FBBE2653758C38 /* LyricsDisplaySync.swift in Sources */,
 				14AA7B39753D27BFFB7221E6 /* MapDefaults.swift in Sources */,
 				815BAC12259681B67ABC9DCA /* TunnelDimming.swift in Sources */,
+				7E1A2B3C4D5E6F7081920001 /* WidgetSnapshot.swift in Sources */,
+				7E1A2B3C4D5E6F7081920002 /* WidgetSnapshotStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		C7059927300CD2654B7EBD62 /* PBXTargetDependency */ = {
+			C7059927300CD2654B7EBD62 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 9686039BE421EBADFCCEE5CA /* MotoNavShare */;
 			targetProxy = 57AE93E4E787D1522A9F251E /* PBXContainerItemProxy */;
+		};
+		7E1A2B3C4D5E6F7081920008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7E1A2B3C4D5E6F7081920012 /* MotoNavWidget */;
+			targetProxy = 7E1A2B3C4D5E6F7081920007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -621,6 +712,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MotoNav/MotoNav.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 26;
 				DEVELOPMENT_TEAM = "";
@@ -809,6 +901,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = MotoNav/MotoNav.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 26;
 				DEVELOPMENT_TEAM = "";
@@ -826,6 +919,58 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "MotoNav/MotoNav-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		7E1A2B3C4D5E6F7081920016 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = MotoNavWidget/MotoNavWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 26;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MotoNavWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.16.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.u238zyc.hyc.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7E1A2B3C4D5E6F7081920017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = MotoNavWidget/MotoNavWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 26;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = MotoNavWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.16.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.u238zyc.hyc.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -857,6 +1002,15 @@
 			buildConfigurations = (
 				17D61A765822194594D92F4C /* Debug */,
 				FC3CAECA9CDB81022F3FA32B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7E1A2B3C4D5E6F7081920018 /* Build configuration list for PBXNativeTarget "MotoNavWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7E1A2B3C4D5E6F7081920016 /* Debug */,
+				7E1A2B3C4D5E6F7081920017 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
