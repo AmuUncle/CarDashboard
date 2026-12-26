@@ -5,7 +5,7 @@ import WidgetKit
 
 /// 主 App → 小组件快照桥接（PLAN / T-137）
 ///
-/// 订阅现有单例状态，2 秒节流写入 App Group，并仅在业务字段变化时刷新两个 timeline。
+/// 订阅现有单例状态，2 秒节流写入 App Group / Widget 沙盒，并仅在业务字段变化时刷新两个 timeline。
 /// 不改动 BLE / 导航 / 天气原有逻辑，失败也不会影响主流程。
 final class WidgetSnapshotStore {
     static let shared = WidgetSnapshotStore()
@@ -37,6 +37,11 @@ final class WidgetSnapshotStore {
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main
         ) { [weak self] _ in self?.publish() }
+
+        // 兜底轮询：Widget 首次运行写入沙盒标记后，即使 BLE/导航无状态变化也能补写快照
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.publish()
+        }
 
         publish()
     }
