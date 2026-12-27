@@ -22,8 +22,8 @@ struct HYCSnapshotProvider: TimelineProvider {
         WidgetSnapshot.ensureLocalMarker()
         let now = Date()
         let entry = HYCSnapshotEntry(date: now, snapshot: WidgetSnapshot.load())
-        // 主 App 变化时会主动 reloadTimelines；1 分钟兜底轮询，方便巨魔下首次标记后尽快显示
-        let next = Calendar.current.date(byAdding: .minute, value: 1, to: now) ?? now.addingTimeInterval(60)
+        // 主 App 变化时会主动 reloadTimelines；30 秒兜底轮询，兼顾及时性与 WidgetKit 刷新预算
+        let next = now.addingTimeInterval(30)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 }
