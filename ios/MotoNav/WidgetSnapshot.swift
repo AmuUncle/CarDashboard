@@ -19,6 +19,8 @@ struct WidgetSnapshot: Codable {
     var weatherText = ""
 
     static let groupID = "group.com.u238zyc.hyc.widget"
+    /// 巨魔 ad-hoc 签名带 Team ID 前缀，官方签名两者归一到同一容器；按顺序取首个生效者
+    static let groupIDs = ["group.com.u238zyc.hyc.widget", "TROLLTROLL.group.com.u238zyc.hyc.widget"]
     static let statusKind = "HYCScreenStatusWidget"
     static let tripKind = "HYCTripSummaryWidget"
     static let appURL = URL(string: "hyc://widget")
@@ -66,10 +68,25 @@ struct WidgetSnapshot: Codable {
         }
     }
 
+    /// 返回首个真正被系统授权的 App Group ID（无 entitlement 时为 nil）
+    static func activeGroupID() -> String? {
+        let fm = FileManager.default
+        return groupIDs.first { fm.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }
+    }
+
+    /// 真机诊断码：G=App Group 授权，M=Widget 沙盒标记，F=本地快照文件
+    static var diagnostic: String {
+        let g = activeGroupID() != nil ? "1" : "0"
+        let fm = FileManager.default
+        let marker = localDocumentsURL().map { fm.fileExists(atPath: $0.appendingPathComponent(localMarkerName).path) } ?? false
+        let file = localDocumentsURL().map { fm.fileExists(atPath: $0.appendingPathComponent(localFileName).path) } ?? false
+        return "G\(g) M\(marker ? "1" : "0") F\(file ? "1" : "0")"
+    }
+
     /// Widget 侧读取：仅当 App Group entitlement 真正生效时读共享容器，否则读自身沙盒文件
     static func load() -> WidgetSnapshot? {
-        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil,
-           let defaults = UserDefaults(suiteName: groupID),
+        if let gid = activeGroupID(),
+           let defaults = UserDefaults(suiteName: gid),
            let data = defaults.data(forKey: storageKey),
            let snap = try? JSONDecoder().decode(WidgetSnapshot.self, from: data) {
             return snap
@@ -79,14 +96,14 @@ struct WidgetSnapshot: Codable {
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }
 
-    /// 主 App 侧写入：App Group 与 Widget 沙盒双写；未签名巨魔版靠后者生效。
+    /// 主 App 侧写入：App Group 与 Widget 沙盒双写；巨魔未签名版主要靠 App Group（需签名注入 entitlement）。
     /// 返回值表示「至少一条真实可用的链路写入成功」，避免无 entitlement 时 UserDefaults 假成功。
     @discardableResult
     static func store(_ snapshot: WidgetSnapshot) -> Bool {
         guard let encoded = try? JSONEncoder().encode(snapshot) else { return false }
         var ok = false
-        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil,
-           let defaults = UserDefaults(suiteName: groupID) {
+        if let gid = activeGroupID(),
+           let defaults = UserDefaults(suiteName: gid) {
             defaults.set(encoded, forKey: storageKey)
             ok = true
         }

@@ -78,7 +78,7 @@ struct HYCScreenStatusView: View {
                 }
 
                 Spacer(minLength: 0)
-                FooterLine(text: entry.snapshot.map { "快照 \($0.updatedTimeText)" } ?? "等待快照")
+                FooterLine(text: entry.snapshot.map { "快照 \($0.updatedTimeText)" } ?? "等待快照 · \(WidgetSnapshot.diagnostic)")
             }
         }
     }
@@ -127,7 +127,7 @@ struct HYCTripSummaryView: View {
                 }
 
                 Spacer(minLength: 0)
-                FooterLine(text: entry.snapshot.map { "快照 \($0.updatedTimeText)" } ?? "等待快照")
+                FooterLine(text: entry.snapshot.map { "快照 \($0.updatedTimeText)" } ?? "等待快照 · \(WidgetSnapshot.diagnostic)")
             }
         }
     }
