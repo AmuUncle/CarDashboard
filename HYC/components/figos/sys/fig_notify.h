@@ -33,6 +33,10 @@ uint32_t fig_notes_version(void);
 /// Notifications that came since the list was last seen (the face's dot).
 int fig_notes_unread(void);
 void fig_notes_seen(void);
+/// Like fig_notify_with, with an optional full detail text (PLAN-028): notifications without an app tap
+/// open a scrollable detail dialog instead of being dismissed when tapped.
+void fig_notify_detail(const struct fig_app *app, const char *title, const char *text,
+                       const char *detail, void (*on_tap)(void *data), const void *data, int n);
 /// Opened (its app's tap, then it's removed) / dismissed / all cleared.
 void fig_note_open(int i);
 void fig_note_dismiss(int i);

@@ -61,6 +61,7 @@ enum {
 enum {
     ANCS_CMD_GET_NOTIF_ATTRS = 0,
     ANCS_CMD_GET_APP_ATTRS   = 1,
+    ANCS_CMD_PERFORM_ACTION  = 2,
 };
 enum {
     ANCS_ATTR_APP_ID     = 0,
@@ -78,7 +79,7 @@ enum {
 
 #define ANCS_Q_SLOTS       6
 #define ANCS_Q_MAX         512                 // ATT_PREFERRED_MTU=517 -> DS payload can exceed 256
-#define ANCS_DS_MAX        1024                // PSRAM reassembly buffer
+#define ANCS_DS_MAX        2048                // PSRAM reassembly buffer (Title128+Subtitle128+Message512+Date+actions)
 #define ANCS_REQ_SLOTS     8                   // Control Point request queue
 #define ANCS_APP_CACHE     16                  // cached app display names (PSRAM)
 #define ANCS_UID_SEEN      64                  // de-duplicate reported UIDs
@@ -109,6 +110,7 @@ typedef enum {
     REQ_NONE = 0,
     REQ_NOTIF_ATTRS,
     REQ_APP_ATTRS,
+    REQ_PERFORM_ACTION,                  // PLAN-029: IncomingCall only; cat carries the action (0/1)
 } ancs_req_type_t;
 
 typedef struct {
@@ -158,8 +160,6 @@ static uint8_t *s_ds_buf;
 static int s_ds_len;
 static uint32_t s_ds_uid;
 static double s_ds_at;
-static uint32_t s_parse_uid;
-static int s_attr_got;
 static char s_app_query[48];                  // app_id of the in-flight GetAppAttributes request
 static uint32_t s_seen_uid[ANCS_UID_SEEN];
 static int s_seen_head;
@@ -170,7 +170,7 @@ static struct {
     uint32_t uid;
     uint8_t flags, cat;
     char app_id[48];
-    char title[48], subtitle[48], text[120];
+    char title[128], subtitle[128], text[512], date[32];
     uint16_t msg_size;
 } s_note;
 
@@ -527,9 +527,12 @@ static int cp_write_cb(uint16_t conn, const struct ble_gatt_error *err, struct b
     s_cp_pending = false;
     bool failed = (err->status != 0);
     portEXIT_CRITICAL(&s_cp_mux);
+    bool perform = (s_cp_active.type == REQ_PERFORM_ACTION);
     if (failed) {
         ESP_LOGW(TAG, "ANCS CP write status=%d", err->status);
         cp_finish();
+    } else if (perform) {
+        cp_finish();                       // PerformAction has no Data Source response
     }
     return 0;
 }
@@ -559,9 +562,9 @@ static void process_cp(void)
         cmd[len++] = (uint8_t)(req.uid >> 16);
         cmd[len++] = (uint8_t)(req.uid >> 24);
         cmd[len++] = ANCS_ATTR_APP_ID;
-        cmd[len++] = ANCS_ATTR_TITLE;    cmd[len++] = 64;  cmd[len++] = 0;
-        cmd[len++] = ANCS_ATTR_SUBTITLE; cmd[len++] = 64;  cmd[len++] = 0;
-        cmd[len++] = ANCS_ATTR_MESSAGE;  cmd[len++] = 128; cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_TITLE;    cmd[len++] = 128; cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_SUBTITLE; cmd[len++] = 128; cmd[len++] = 0;
+        cmd[len++] = ANCS_ATTR_MESSAGE;  cmd[len++] = 0;   cmd[len++] = 2;  // 512 LE, as in ANCS-ESP32-main
         cmd[len++] = ANCS_ATTR_MSG_SIZE;
         cmd[len++] = ANCS_ATTR_DATE;
         if (req.flags & ANCS_FLAG_POS_ACTION) cmd[len++] = ANCS_ATTR_POS_ACTION;
@@ -573,6 +576,14 @@ static void process_cp(void)
                           (const uint8_t *)req.app_id, strlen(req.app_id));
         len += n + 1;                              // include terminating NUL
         cmd[len++] = ANCS_APP_ATTR_DISPLAY_NAME;
+    } else if (req.type == REQ_PERFORM_ACTION) {
+        // PerformNotificationAction: cmd(1) + UID(4 LE) + action(0 positive / 1 negative).
+        cmd[len++] = ANCS_CMD_PERFORM_ACTION;
+        cmd[len++] = (uint8_t)req.uid;
+        cmd[len++] = (uint8_t)(req.uid >> 8);
+        cmd[len++] = (uint8_t)(req.uid >> 16);
+        cmd[len++] = (uint8_t)(req.uid >> 24);
+        cmd[len++] = req.cat;
     } else {
         return;
     }
@@ -590,6 +601,15 @@ static void process_cp(void)
 }
 
 // ----- Frame loop: DS reassembly, attribute parsing, notification emission -----
+
+// Append "label value" as one line, UTF-8 safe; used for the scrollable detail dialog (PLAN-028).
+static void append_line(char *dst, size_t cap, int *n, const char *label, const char *value)
+{
+    if (!value || !*value || *n >= (int)cap - 1) return;
+    if (*n > 0) { memcpy(dst + *n, "\n", 1); (*n)++; }
+    *n += utf8_copy(dst + *n, cap - *n, (const uint8_t *)label, (int)strlen(label));
+    *n += utf8_copy(dst + *n, cap - *n, (const uint8_t *)value, (int)strlen(value));
+}
 
 static void emit_note(void)
 {
@@ -621,9 +641,32 @@ static void emit_note(void)
     if (s_note.msg_size > strlen(s_note.text) && s_note.text[0] && n < (int)sizeof body - 4) {
         memcpy(body + n, "…", 3); n += 3; body[n] = 0;
     }
+    // Full detail for the tap-to-open dialog: every non-empty ANCS field, in original order.
+    // 448 B matches rec_t.detail / s_detail and stays within fig_text_layer's 16-line cap.
+    char detail[448];
+    int dn = 0;
+    detail[0] = 0;
+    append_line(detail, sizeof detail, &dn, "应用：", title);
+    append_line(detail, sizeof detail, &dn, "标题：", s_note.title);
+    append_line(detail, sizeof detail, &dn, "副标题：", s_note.subtitle);
+    append_line(detail, sizeof detail, &dn, "内容：", s_note.text);
+    if (s_note.msg_size > strlen(s_note.text) && s_note.text[0] && dn < (int)sizeof detail - 4) {
+        memcpy(detail + dn, "…", 3); dn += 3;
+    }
+    append_line(detail, sizeof detail, &dn, "时间：", s_note.date);
+    detail[dn] = 0;
     s_notifies++;
-    ESP_LOGI(TAG, "notify uid=%lu title='%s'", (unsigned long)s_note.uid, title);
-    fig_notify(NULL, title, body, NULL, NULL);
+    ESP_LOGI(TAG, "notify uid=%lu app='%s' title=%d sub=%d msg=%u/%u date='%s'",
+             (unsigned long)s_note.uid, title, (int)strlen(s_note.title),
+             (int)strlen(s_note.subtitle), (unsigned)strlen(s_note.text),
+             (unsigned)s_note.msg_size, s_note.date);
+    if (s_note.cat == 1) {                         // IncomingCall: full-screen overlay (PLAN-029)
+        fig_call_incoming(s_note.uid, s_note.title[0] ? s_note.title : title, s_note.subtitle,
+                          !!(s_note.flags & ANCS_FLAG_POS_ACTION),
+                          !!(s_note.flags & ANCS_FLAG_NEG_ACTION));
+    } else {
+        fig_notify_detail(NULL, title, body, detail, NULL, NULL, 0);
+    }
 }
 
 static void ds_flush(void)
@@ -649,14 +692,16 @@ static void ds_parse(void)
 
     if (rtype == REQ_NOTIF_ATTRS) {
         if (p[0] != ANCS_CMD_GET_NOTIF_ATTRS || le32(p + 1) != ruid) { s_ds_len = 0; cp_finish(); return; }
-        if (s_parse_uid != ruid) { s_parse_uid = ruid; s_attr_got = 0; }
         int expected = 6 + ((rflags & ANCS_FLAG_POS_ACTION) ? 1 : 0) +
                            ((rflags & ANCS_FLAG_NEG_ACTION) ? 1 : 0);
-        int off = 5;
+        // Keep the whole response buffered until complete (ANCS-ESP32-main TryParse pattern):
+        // consuming parsed attributes here would shift away the 5-byte header on multi-packet
+        // responses, and the next chunk would then be rejected as a mismatched response.
+        int off = 5, got = 0;
         while (off + 3 <= s_ds_len) {
             uint8_t id = p[off];
             int len = le16(p + off + 1);
-            if (off + 3 + len > s_ds_len) break;      // incomplete attribute: wait for next chunk
+            if (off + 3 + len > s_ds_len) return;     // incomplete attribute: wait for next chunk
             const uint8_t *v = p + off + 3;
             switch (id) {
             case ANCS_ATTR_APP_ID:   utf8_copy(s_note.app_id, sizeof s_note.app_id, v, len); break;
@@ -671,32 +716,28 @@ static void ds_parse(void)
                 s_note.msg_size = ms;
                 break;
             }
-            default: break;                           // Date / action labels: read-only, not displayed
+            case ANCS_ATTR_DATE:     utf8_copy(s_note.date, sizeof s_note.date, v, len); break;
+            default: break;                           // action labels: read-only, not displayed
             }
-            s_attr_got++;
+            got++;
             off += 3 + len;
         }
-        if (off) {
-            s_ds_len -= off;
-            if (s_ds_len) memmove(p, p + off, s_ds_len);
+        if (!got || (got < expected && off < s_ds_len)) return;  // header/attribute still incomplete
+        s_ds_len = 0;
+        s_note.ready = true;
+        s_note.uid = ruid;
+        s_note.flags = rflags;
+        s_note.cat = rcat;
+        // Emit immediately (never block a notification on an App name lookup); on the first
+        // message from an unknown app, queue a GetAppAttributes request to warm the cache
+        // so subsequent messages from that app show its localized Chinese display name.
+        emit_note();
+        if (s_note.app_id[0] && !app_cache_get(s_note.app_id)) {
+            utf8_copy(s_app_query, sizeof s_app_query,
+                      (const uint8_t *)s_note.app_id, strlen(s_note.app_id));
+            enqueue_cp(REQ_APP_ATTRS, 0, 0, 0, s_note.app_id);
         }
-        if (s_attr_got >= expected) {
-            s_ds_len = 0;
-            s_note.ready = true;
-            s_note.uid = ruid;
-            s_note.flags = rflags;
-            s_note.cat = rcat;
-            // Emit immediately (never block a notification on an App name lookup); on the first
-            // message from an unknown app, queue a GetAppAttributes request to warm the cache
-            // so subsequent messages from that app show its localized Chinese display name.
-            emit_note();
-            if (s_note.app_id[0] && !app_cache_get(s_note.app_id)) {
-                utf8_copy(s_app_query, sizeof s_app_query,
-                          (const uint8_t *)s_note.app_id, strlen(s_note.app_id));
-                enqueue_cp(REQ_APP_ATTRS, 0, 0, 0, s_note.app_id);
-            }
-            cp_finish();
-        }
+        cp_finish();
     } else if (rtype == REQ_APP_ATTRS) {
         if (p[0] != ANCS_CMD_GET_APP_ATTRS) { s_ds_len = 0; cp_finish(); return; }
         int term = -1;
@@ -716,10 +757,18 @@ static void ds_parse(void)
     }
 }
 
+void fig_bt_ancs_perform_action(uint32_t uid, int action)
+{
+    if (s_state != ST_READY || s_conn == BLE_HS_CONN_HANDLE_NONE) return;
+    // cat carries the action for REQ_PERFORM_ACTION: 0 positive (answer), 1 negative (decline).
+    enqueue_cp(REQ_PERFORM_ACTION, uid, 0, (uint8_t)(action ? 1 : 0), NULL);
+}
+
 void fig_bt_ancs_start(uint16_t conn)
 {
     if (conn == BLE_HS_CONN_HANDLE_NONE) return;
     ancs_npl_init();
+    fig_call_set_action_cb(fig_bt_ancs_perform_action);
     if (s_conn == conn && s_state == ST_READY) return;
     if (s_conn != conn) {
         portENTER_CRITICAL(&s_cp_mux);
@@ -744,6 +793,7 @@ void fig_bt_ancs_start(uint16_t conn)
 
 void fig_bt_ancs_reset(void)
 {
+    fig_call_end();
     if (s_npl_ready) ble_npl_callout_stop(&s_retry_co);
     portENTER_CRITICAL(&s_cp_mux);
     s_cp_head = s_cp_tail = 0;
@@ -811,7 +861,9 @@ void fig_bt_ancs_pump(void)
             uint8_t evt = p.data[0], flags = p.data[1], cat = p.data[2];
             uint32_t uid = le32(p.data + 4);
             s_events++; s_last_uid = uid;
-            if (evt == ANCS_EVT_ADDED && !(flags & ANCS_FLAG_PREEXIST) && !(flags & ANCS_FLAG_SILENT)) {
+            if (evt == ANCS_EVT_REMOVED) {
+                fig_call_end();                    // the iPhone ended the call
+            } else if (evt == ANCS_EVT_ADDED && !(flags & ANCS_FLAG_PREEXIST) && !(flags & ANCS_FLAG_SILENT)) {
                 memset(&s_note, 0, sizeof s_note);
                 enqueue_cp(REQ_NOTIF_ATTRS, uid, flags, cat, NULL);
             }
