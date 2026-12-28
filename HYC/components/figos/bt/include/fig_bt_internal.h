@@ -61,4 +61,6 @@ void fig_bt_ancs_reset(void);
 void fig_bt_ancs_mtu(uint16_t mtu);
 void fig_bt_ancs_notify_rx(const struct ble_gap_event *event);
 void fig_bt_ancs_pump(void);
+/// PLAN-029: send ANCS PerformNotificationAction for an IncomingCall (0 answer, 1 decline).
+void fig_bt_ancs_perform_action(uint32_t uid, int action);
 void fig_bt_ancs_diag(void);

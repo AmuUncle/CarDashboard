@@ -25,6 +25,7 @@
 #include "fig_circular.h"
 #include "fig_list.h"
 #include "fig_dialog.h"
+#include "fig_call.h"
 #include "fig_sheet.h"
 #include "fig_menu.h"
 #include "fig_top_bar.h"
@@ -153,6 +154,10 @@ void fig_notify(const fig_app_t *app, const char *title, const char *text, void 
 /// right on the watch face), newest first; a tap there (or on the arriving card) calls on_tap and removes it; on_tap
 /// NULL: the app's on_open. Tapped from the list, the app should push its screen (fig_nav_depth() == 1: from the face).
 void fig_notify_with(const fig_app_t *app, const char *title, const char *text, void (*on_tap)(void *data), const void *data, int n);
+/// The same, with an optional full detail text (PLAN-028): when on_tap is NULL a notification without an app's
+/// on_open opens a scrollable detail dialog instead of being dismissed when tapped.
+void fig_notify_detail(const fig_app_t *app, const char *title, const char *text, const char *detail,
+                       void (*on_tap)(void *data), const void *data, int n);
 
 // ----- the OS -----
 

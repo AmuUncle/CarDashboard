@@ -21,6 +21,7 @@
 
 typedef struct {
     fig_note_t n;
+    char detail[448];                    // PLAN-028: full message for the detail dialog (PSRAM)
     void (*tap)(void *);
     void *ctx;
     bool hasData;
@@ -87,10 +88,47 @@ static void run_tap(const fig_app_t *app, void (*tap)(void *), void *arg)
     else if (app && app->on_open) app->on_open();
 }
 
+// ----- the detail dialog (PLAN-028) -----
+
+#define DETAIL_VIEW_H 216.0f
+#define DETAIL_VIEW_W 340.0f
+#define DETAIL_MAX_LINES 16
+static char s_detail[448];                     // the alert's ctx lives until the dialog closes
+
+static void note_detail_draw(const fig_xf_t *f, float a, float top, float scroll, void *ctx)
+{
+    (void)ctx;
+    const fig_theme_t *th = fig_theme();
+    const fig_text_layer_t *tl = fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, s_detail, DETAIL_VIEW_W, DETAIL_MAX_LINES, FIG_TEXT_LEFT);
+    if (!tl) return;
+    gfx_cov_clip(48, 282);                     // text rows only: the scrolling window above the Cancel button
+    fig_layer(tl, f, 64, top + 4 - scroll, th->onBackground, a);
+    gfx_cov_clip(0, FIG_REF_H);
+}
+
+static void note_detail_open(const char *detail)
+{
+    utf8_copy(s_detail, sizeof s_detail, detail);
+    const fig_text_layer_t *tl = fig_text_layer(&FIG_TYPE_CN_BODY_MEDIUM, s_detail, DETAIL_VIEW_W, DETAIL_MAX_LINES, FIG_TEXT_LEFT);
+    float scroll_max = tl && tl->box_h > DETAIL_VIEW_H ? tl->box_h + 8 - DETAIL_VIEW_H : 0;
+    fig_alert_open(&(fig_alert_t){
+        .icon = -1,
+        .content_h = DETAIL_VIEW_H,
+        .draw_content = note_detail_draw,
+        .scroll_max = scroll_max,
+        .scroll_view = DETAIL_VIEW_H,
+        .dismiss_only = true,
+    });
+}
+
 void fig_note_open(int i)
 {
     if (i < 0 || i >= nrecs) return;
     rec_t r = recs[i];                                         // a copy: the tap may notify again
+    if (r.detail[0] && !r.tap && (!r.n.app || !r.n.app->on_open)) {
+        note_detail_open(r.detail);                            // external read-only note (ANCS): show full message,
+        return;                                                // keep it in the list so it can be opened again
+    }
     static uint8_t data[32];                                   // the data the tap is handed lives here meanwhile
     memcpy(data, r.data, sizeof data);
     fig_note_dismiss(i);
@@ -124,9 +162,11 @@ static struct {
     float x0, y0, dy;
 } N;
 
-void fig_notify_with(const fig_app_t *app, const char *title, const char *text, void (*on_tap)(void *data), const void *data, int n)
+static void notify_push(const fig_app_t *app, const char *title, const char *text, const char *detail,
+                        void (*on_tap)(void *data), const void *data, int n)
 {
     keep(app, title, text, on_tap, NULL, data, n);
+    if (detail && recs && nrecs) utf8_copy(recs[0].detail, sizeof recs[0].detail, detail);
     N.app = app; N.id = nextId - 1;
     utf8_copy(N.title, sizeof N.title, title);
     utf8_copy(N.text, sizeof N.text, text);
@@ -135,6 +175,17 @@ void fig_notify_with(const fig_app_t *app, const char *title, const char *text, 
     N.on = true; N.t = 0; N.dy = 0;
     fig_sfx(FIG_SFX_NOTIFY);
     { extern void fig__leds_notify(const fig_app_t *app); fig__leds_notify(app); }
+}
+
+void fig_notify_with(const fig_app_t *app, const char *title, const char *text, void (*on_tap)(void *data), const void *data, int n)
+{
+    notify_push(app, title, text, NULL, on_tap, data, n);
+}
+
+void fig_notify_detail(const fig_app_t *app, const char *title, const char *text, const char *detail,
+                       void (*on_tap)(void *data), const void *data, int n)
+{
+    notify_push(app, title, text, detail, on_tap, data, n);
 }
 
 void fig_notify(const fig_app_t *app, const char *title, const char *text, void (*on_tap)(void *ctx), void *ctx)
