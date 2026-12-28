@@ -77,15 +77,15 @@ enum {
 };
 
 #define ANCS_Q_SLOTS       6
-#define ANCS_Q_MAX         512                 // ATT_PREFERRED_MTU=517 -> DS payload can exceed 256
-#define ANCS_DS_MAX        1024                // PSRAM reassembly buffer
+#define ANCS_Q_MAX         517                 // ATT_PREFERRED_MTU=517 -> DS notify payload up to 514 B
+#define ANCS_DS_MAX        1024                // PSRAM reassembly buffer (whole response, no mid-stream strip)
 #define ANCS_REQ_SLOTS     8                   // Control Point request queue
-#define ANCS_APP_CACHE     16                  // cached app display names (PSRAM)
+#define ANCS_APP_CACHE     16                  // cached app display names (PSRAM; empty name = negative cache)
 #define ANCS_UID_SEEN      64                  // de-duplicate reported UIDs
 #define ANCS_RETRY_MS      5000
 #define ANCS_MAX_RETRIES   12                  // 60 s total, then stop until reconnect
 #define ANCS_CP_TIMEOUT_MS 5000
-#define ANCS_DS_IDLE_S     0.30
+#define ANCS_DS_IDLE_S     0.50                // Apple's last fragment may be full-MTU; 500 ms completion timer
 
 typedef struct {
     uint16_t handle;
@@ -153,15 +153,16 @@ static bool s_cp_ev_queued;
 static uint32_t s_cp_sent_ms;
 static portMUX_TYPE s_cp_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// DS reassembly and pending notification: frame loop only (PSRAM buffer allocated on demand).
+// DS reassembly and pending notification: frame loop only (PSRAM buffer allocated on demand, never
+// freed from the NimBLE host task: reset() only clears s_ds_len so the frame loop keeps sole ownership).
 static uint8_t *s_ds_buf;
 static int s_ds_len;
-static uint32_t s_ds_uid;
 static double s_ds_at;
+static volatile uint16_t s_mtu = 23;          // negotiated ATT MTU, updated on BLE_GAP_EVENT_MTU
 static uint32_t s_parse_uid;
 static int s_attr_got;
-static char s_app_query[48];                  // app_id of the in-flight GetAppAttributes request
 static uint32_t s_seen_uid[ANCS_UID_SEEN];
+static bool s_seen_valid[ANCS_UID_SEEN];
 static int s_seen_head;
 static ancs_app_entry_t *s_app_cache;         // PSRAM, kept across reconnections
 
@@ -182,8 +183,10 @@ static void cp_signal(void);
 static void cp_finish(void);
 static void emit_note(void);
 static const char *app_cache_get(const char *id);
+static bool app_cache_known(const char *id);
 static void app_cache_put(const char *id, const char *name);
 static bool uid_seen_add(uint32_t uid);
+static int utf8_chars(const char *s);
 static int svc_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_svc *svc, void *arg);
 static int chr_cb(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg);
 static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_val_handle,
@@ -192,8 +195,7 @@ static int sub_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_ga
 static int cp_write_cb(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg);
 static void retry_cb(struct ble_npl_event *ev);
 static void cp_ev_cb(struct ble_npl_event *ev);
-static void ds_parse(void);
-static void ds_flush(void);
+static bool ds_parse(void);
 
 static uint32_t now_ms(void)
 {
@@ -267,9 +269,16 @@ static const char *app_cache_get(const char *id)
     return NULL;
 }
 
+// A cached entry with an empty name is a negative cache: we already asked iOS and got no usable
+// display name, so do not re-enqueue GetAppAttributes on every notification from this app.
+static bool app_cache_known(const char *id)
+{
+    return app_cache_get(id) != NULL;
+}
+
 static void app_cache_put(const char *id, const char *name)
 {
-    if (!id || !*id || !name || !*name) return;
+    if (!id || !*id || !name) return;
     if (!s_app_cache) {
         s_app_cache = heap_caps_calloc(ANCS_APP_CACHE, sizeof(*s_app_cache), MALLOC_CAP_SPIRAM);
         if (!s_app_cache) return;
@@ -292,11 +301,19 @@ static void app_cache_put(const char *id, const char *name)
 static bool uid_seen_add(uint32_t uid)
 {
     for (int i = 0; i < ANCS_UID_SEEN; i++) {
-        if (s_seen_uid[i] == uid) return true;
+        if (s_seen_valid[i] && s_seen_uid[i] == uid) return true;
     }
     s_seen_uid[s_seen_head] = uid;
+    s_seen_valid[s_seen_head] = true;
     s_seen_head = (s_seen_head + 1) % ANCS_UID_SEEN;
     return false;
+}
+
+static int utf8_chars(const char *s)
+{
+    int n = 0;
+    for (; *s; s++) if (((uint8_t)*s & 0xC0) != 0x80) n++;
+    return n;
 }
 
 // ----- NimBLE host task: serial discovery / subscription state machine -----
@@ -580,7 +597,8 @@ static void process_cp(void)
     int rc = ble_gattc_write_flat(s_conn, s_cp, cmd, len, cp_write_cb, NULL);
     if (rc != 0) {
         ESP_LOGW(TAG, "ANCS CP write rc=%d", rc);
-        return;                                    // request dropped; next NS will drive the queue
+        cp_finish();                               // release the queue so the next request can proceed
+        return;
     }
     portENTER_CRITICAL(&s_cp_mux);
     s_cp_active = req;
@@ -609,7 +627,7 @@ static void emit_note(void)
     int n = 0;
     if (s_note.title[0] && s_note.text[0] && strcmp(s_note.title, s_note.text)) {
         n += utf8_copy(body + n, sizeof body - n, (const uint8_t *)s_note.title, strlen(s_note.title));
-        if (body[n - 1] != 0 && sizeof body - n > 4) {
+        if (n > 0 && body[n - 1] != 0 && sizeof body - n > 4) {
             memcpy(body + n, "：", 3); n += 3; body[n] = 0;
         }
     }
@@ -618,7 +636,9 @@ static void emit_note(void)
     } else if (!body[0] && s_note.title[0]) {
         n = utf8_copy(body, sizeof body, (const uint8_t *)s_note.title, strlen(s_note.title));
     }
-    if (s_note.msg_size > strlen(s_note.text) && s_note.text[0] && n < (int)sizeof body - 4) {
+    // ANCS MessageSize is a character count, not a byte count: compare against UTF-8 characters
+    // so Chinese messages don't get a spurious ellipsis.
+    if (s_note.msg_size > utf8_chars(s_note.text) && s_note.text[0] && n < (int)sizeof body - 4) {
         memcpy(body + n, "…", 3); n += 3; body[n] = 0;
     }
     s_notifies++;
@@ -626,37 +646,30 @@ static void emit_note(void)
     fig_notify(NULL, title, body, NULL, NULL);
 }
 
-static void ds_flush(void)
+// Parse one complete DS response reassembled verbatim in s_ds_buf. Unlike the old incremental
+// parser, nothing is stripped mid-stream: Apple only puts CommandID + UID on the first fragment,
+// so continuation bytes are opaque until the whole response is in. Caller clears s_ds_len and
+// calls cp_finish(); the expected request comes from s_cp_active (not a global app_id shadow).
+// Returns true when the response is complete and valid.
+static bool ds_parse(void)
 {
-    // Partial responses are discarded instead of emitting half a UTF-8 string.
-    s_ds_len = 0;
-    cp_finish();
-}
-
-static void ds_parse(void)
-{
-    if (!s_ds_buf || s_ds_len < 5) return;
+    if (!s_ds_buf || s_ds_len < 5) return false;
     uint8_t *p = s_ds_buf;
-    uint8_t rtype;
-    uint32_t ruid;
-    uint8_t rflags, rcat;
+    ancs_req_t req;
     portENTER_CRITICAL(&s_cp_mux);
-    rtype = s_cp_active.type;
-    ruid = s_cp_active.uid;
-    rflags = s_cp_active.flags;
-    rcat = s_cp_active.cat;
+    req = s_cp_active;
     portEXIT_CRITICAL(&s_cp_mux);
+    s_attr_got = 0;
 
-    if (rtype == REQ_NOTIF_ATTRS) {
-        if (p[0] != ANCS_CMD_GET_NOTIF_ATTRS || le32(p + 1) != ruid) { s_ds_len = 0; cp_finish(); return; }
-        if (s_parse_uid != ruid) { s_parse_uid = ruid; s_attr_got = 0; }
-        int expected = 6 + ((rflags & ANCS_FLAG_POS_ACTION) ? 1 : 0) +
-                           ((rflags & ANCS_FLAG_NEG_ACTION) ? 1 : 0);
+    if (req.type == REQ_NOTIF_ATTRS) {
+        if (p[0] != ANCS_CMD_GET_NOTIF_ATTRS || le32(p + 1) != req.uid) return false;
+        s_parse_uid = req.uid;
+        memset(&s_note, 0, sizeof s_note);          // clear only when a new response starts parsing
         int off = 5;
         while (off + 3 <= s_ds_len) {
             uint8_t id = p[off];
             int len = le16(p + off + 1);
-            if (off + 3 + len > s_ds_len) break;      // incomplete attribute: wait for next chunk
+            if (off + 3 + len > s_ds_len) break;
             const uint8_t *v = p + off + 3;
             switch (id) {
             case ANCS_ATTR_APP_ID:   utf8_copy(s_note.app_id, sizeof s_note.app_id, v, len); break;
@@ -676,44 +689,48 @@ static void ds_parse(void)
             s_attr_got++;
             off += 3 + len;
         }
-        if (off) {
-            s_ds_len -= off;
-            if (s_ds_len) memmove(p, p + off, s_ds_len);
+        // A short fragment or the idle timer ends the response; iOS may omit an attribute, so
+        // require a well-formed attribute stream (no truncated trailing attribute) rather than a
+        // fixed 6+Pos+Neg count. A mid-attribute timeout is discarded instead of emitting half a string.
+        if (off != s_ds_len || s_attr_got == 0) return false;
+        ESP_LOGD(TAG, "ANCS DS parsed uid=%u attrs=%d len=%d", (unsigned)req.uid, s_attr_got, s_ds_len);
+        s_note.ready = true;
+        s_note.uid = req.uid;
+        s_note.flags = req.flags;
+        s_note.cat = req.cat;
+        // Emit immediately (never block a notification on an App name lookup); on the first
+        // message from an unknown app, queue a GetAppAttributes request to warm the cache
+        // so subsequent messages from that app show its localized Chinese display name.
+        emit_note();
+        if (s_note.app_id[0] && !app_cache_known(s_note.app_id)) {
+            enqueue_cp(REQ_APP_ATTRS, 0, 0, 0, s_note.app_id);
         }
-        if (s_attr_got >= expected) {
-            s_ds_len = 0;
-            s_note.ready = true;
-            s_note.uid = ruid;
-            s_note.flags = rflags;
-            s_note.cat = rcat;
-            // Emit immediately (never block a notification on an App name lookup); on the first
-            // message from an unknown app, queue a GetAppAttributes request to warm the cache
-            // so subsequent messages from that app show its localized Chinese display name.
-            emit_note();
-            if (s_note.app_id[0] && !app_cache_get(s_note.app_id)) {
-                utf8_copy(s_app_query, sizeof s_app_query,
-                          (const uint8_t *)s_note.app_id, strlen(s_note.app_id));
-                enqueue_cp(REQ_APP_ATTRS, 0, 0, 0, s_note.app_id);
-            }
-            cp_finish();
+        return true;
+    } else if (req.type == REQ_APP_ATTRS) {
+        if (p[0] != ANCS_CMD_GET_APP_ATTRS) {
+            if (req.app_id[0]) app_cache_put(req.app_id, "");
+            return false;
         }
-    } else if (rtype == REQ_APP_ATTRS) {
-        if (p[0] != ANCS_CMD_GET_APP_ATTRS) { s_ds_len = 0; cp_finish(); return; }
         int term = -1;
         for (int i = 1; i < s_ds_len; i++) {
             if (p[i] == 0) { term = i; break; }
         }
-        if (term < 0) return;                         // wait for next chunk
         int off = term + 1;
-        if (off + 3 > s_ds_len) return;
+        if (term < 0 || off + 3 > s_ds_len) {
+            if (req.app_id[0]) app_cache_put(req.app_id, "");
+            return false;
+        }
         int len = le16(p + off + 1);
-        if (off + 3 + len > s_ds_len) return;
+        if (off + 3 + len > s_ds_len) {
+            if (req.app_id[0]) app_cache_put(req.app_id, "");
+            return false;
+        }
         char name[32];
         utf8_copy(name, sizeof name, p + off + 3, len);
-        app_cache_put(s_app_query, name);
-        s_ds_len = 0;
-        cp_finish();
+        app_cache_put(req.app_id, name);              // empty name = negative cache, don't retry forever
+        return true;
     }
+    return false;
 }
 
 void fig_bt_ancs_start(uint16_t conn)
@@ -726,16 +743,19 @@ void fig_bt_ancs_start(uint16_t conn)
         s_cp_head = s_cp_tail = 0;
         s_cp_active.type = REQ_NONE;
         s_cp_pending = false;
-        s_cp_ev_queued = false;
+        // s_cp_ev_queued is deliberately NOT cleared: an already-posted s_cp_ev may still be sitting
+        // in the NimBLE eventq; clearing the flag here would let cp_signal() enqueue the same event twice.
         portEXIT_CRITICAL(&s_cp_mux);
     }
     portENTER_CRITICAL(&s_q_mux);
     s_q_head = s_q_tail = 0;
     portEXIT_CRITICAL(&s_q_mux);
     s_ds_len = 0;
-    s_app_query[0] = 0;
+    s_parse_uid = 0;
+    s_attr_got = 0;
     memset(&s_note, 0, sizeof s_note);
     s_conn = conn;
+    s_mtu = 23;
     s_retries = 0;
     s_available = false;
     ble_npl_callout_stop(&s_retry_co);
@@ -749,7 +769,7 @@ void fig_bt_ancs_reset(void)
     s_cp_head = s_cp_tail = 0;
     s_cp_active.type = REQ_NONE;
     s_cp_pending = false;
-    s_cp_ev_queued = false;
+    // Keep s_cp_ev_queued until cp_ev_cb() runs (see fig_bt_ancs_start).
     portEXIT_CRITICAL(&s_cp_mux);
     portENTER_CRITICAL(&s_q_mux);
     s_q_head = s_q_tail = 0;
@@ -762,12 +782,23 @@ void fig_bt_ancs_reset(void)
     s_available = false;
     s_retries = 0;
     s_state = ST_IDLE;
+    // s_ds_buf belongs to the frame loop: never heap_caps_free() it from the NimBLE host task,
+    // which would race with ds_parse() reading it. Clearing s_ds_len retires the in-flight response.
     s_ds_len = 0;
-    s_app_query[0] = 0;
+    s_ds_at = 0;
+    s_parse_uid = 0;
+    s_attr_got = 0;
+    s_mtu = 23;
     memset(&s_note, 0, sizeof s_note);
     memset(s_seen_uid, 0, sizeof s_seen_uid);
-    if (s_ds_buf) { heap_caps_free(s_ds_buf); s_ds_buf = NULL; }
+    memset(s_seen_valid, 0, sizeof s_seen_valid);
+    s_seen_head = 0;
     // s_app_cache is intentionally kept across reconnections.
+}
+
+void fig_bt_ancs_mtu(uint16_t mtu)
+{
+    if (mtu >= 23) s_mtu = mtu;
 }
 
 void fig_bt_ancs_notify_rx(const struct ble_gap_event *event)
@@ -790,10 +821,18 @@ void fig_bt_ancs_notify_rx(const struct ble_gap_event *event)
     portEXIT_CRITICAL(&s_q_mux);
 }
 
+static void ds_finish(void)
+{
+    ds_parse();                                // last fragment may be full-MTU: try what we have
+    s_ds_len = 0;
+    s_note.ready = false;
+    cp_finish();
+}
+
 void fig_bt_ancs_pump(void)
 {
     double now = (double)esp_timer_get_time() / 1e6;
-    if (s_ds_len && now - s_ds_at > ANCS_DS_IDLE_S) ds_flush();
+    if (s_ds_len && now - s_ds_at > ANCS_DS_IDLE_S) ds_finish();
 
     for (int i = 0; i < ANCS_Q_SLOTS; i++) {
         ancs_pkt_t p;
@@ -811,41 +850,54 @@ void fig_bt_ancs_pump(void)
             uint8_t evt = p.data[0], flags = p.data[1], cat = p.data[2];
             uint32_t uid = le32(p.data + 4);
             s_events++; s_last_uid = uid;
+            // Do NOT memset(&s_note) here: a previous response may still be reassembling.
+            // s_note is cleared when ds_parse() starts a new response.
             if (evt == ANCS_EVT_ADDED && !(flags & ANCS_FLAG_PREEXIST) && !(flags & ANCS_FLAG_SILENT)) {
-                memset(&s_note, 0, sizeof s_note);
                 enqueue_cp(REQ_NOTIF_ATTRS, uid, flags, cat, NULL);
             }
-        } else if (p.handle == s_ds && p.len >= 1 &&
-                   (p.data[0] == ANCS_CMD_GET_NOTIF_ATTRS || p.data[0] == ANCS_CMD_GET_APP_ATTRS)) {
+        } else if (p.handle == s_ds && p.len >= 1) {
+            // Apple ANCS Data Source: only the FIRST notify of a response carries CommandID + UID;
+            // subsequent fragments are raw continuation bytes. Never inspect p.data[0] here and
+            // never parse/strip mid-stream: append verbatim, then parse once on a short fragment
+            // (< MTU - 3) or after the idle timer.
             if (!s_ds_buf) s_ds_buf = heap_caps_malloc(ANCS_DS_MAX, MALLOC_CAP_SPIRAM);
             if (!s_ds_buf) continue;
-            if (p.data[0] == ANCS_CMD_GET_NOTIF_ATTRS && p.len >= 5) {
-                uint32_t uid = le32(p.data + 1);
-                if (uid != s_ds_uid || s_ds_len == 0) { s_ds_len = 0; s_ds_uid = uid; }
+            if (s_ds_len == 0) {
+                ancs_req_t active;
+                portENTER_CRITICAL(&s_cp_mux);
+                active = s_cp_active;
+                portEXIT_CRITICAL(&s_cp_mux);
+                if (active.type == REQ_NONE) continue;    // late/orphan response, no matching request
             }
-            int n = p.len;
-            if (s_ds_len + n > ANCS_DS_MAX) n = ANCS_DS_MAX - s_ds_len;
-            if (n > 0) {
-                s_ds_packets++;
-                memcpy(s_ds_buf + s_ds_len, p.data, n);
-                s_ds_len += n;
-                s_ds_at = now;
-                ds_parse();
+            if (p.len > (int)s_mtu - 3) s_mtu = (uint16_t)(p.len + 3); // self-heal if MTU event was missed
+            if (s_ds_len + p.len > ANCS_DS_MAX) {
+                ESP_LOGW(TAG, "ANCS DS overflow len=%u buf=%d", (unsigned)p.len, s_ds_len);
+                s_ds_len = 0;                            // never emit a truncated response
+                cp_finish();
+                continue;
             }
+            memcpy(s_ds_buf + s_ds_len, p.data, p.len);
+            s_ds_len += p.len;
+            s_ds_packets++;
+            s_ds_at = now;
+            if (p.len < (int)s_mtu - 3) ds_finish();      // short fragment ends the response
         }
     }
     // CP timeout: unblock the queue if the iPhone never answered; still emit a fully parsed note
     // that was only waiting for an App display name.
     if (s_state == ST_READY) {
+        ancs_req_t timed = {0};
         bool timed_out = false;
         portENTER_CRITICAL(&s_cp_mux);
         if (s_cp_active.type && !s_cp_pending && (now_ms() - s_cp_sent_ms > ANCS_CP_TIMEOUT_MS)) {
-            s_cp_active.type = REQ_NONE;
+            timed = s_cp_active;
             timed_out = true;
         }
         portEXIT_CRITICAL(&s_cp_mux);
         if (timed_out) {
+            if (s_ds_len) ds_parse();                     // ds_parse() still sees s_cp_active
             s_ds_len = 0;
+            if (timed.type == REQ_APP_ATTRS && timed.app_id[0]) app_cache_put(timed.app_id, "");
             s_note.ready = false;
             cp_finish();
         }
@@ -855,8 +907,8 @@ void fig_bt_ancs_pump(void)
 void fig_bt_ancs_diag(void)
 {
     printf("ancs enabled=1 state=%d available=%d subscribed=%d events=%lu ds_packets=%lu "
-           "notifies=%lu last_uid=%u retries=%d\n",
+           "notifies=%lu last_uid=%u parse_uid=%u ds_len=%d mtu=%u retries=%d\n",
            (int)s_state, (int)s_available, s_subscribed, (unsigned long)s_events,
            (unsigned long)s_ds_packets, (unsigned long)s_notifies,
-           (unsigned)s_last_uid, s_retries);
+           (unsigned)s_last_uid, (unsigned)s_parse_uid, s_ds_len, (unsigned)s_mtu, s_retries);
 }

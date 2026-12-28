@@ -12,6 +12,9 @@
 #include "figos.h"
 #include "fig_device.h"
 #include "widgets.h"
+#ifndef HOST
+#include "fig_bt.h"                                  // BLE link state for the QS status pill
+#endif
 
 #define C 233.0f
 
@@ -62,6 +65,35 @@ static void qs_step(float dt)
     }
 }
 
+// Centred Bluetooth / App link pill at the bottom of QS: 204x44, x=131..335 (centre C=233), y=362..406.
+// Its bottom (406) stays clear of the bottom-band check threshold (416) and the grabber (438) on the round glass.
+// States: 0 BLE unconnected, 1 pairing, 2 BLE connected but the App is not live, 3 App connected.
+// "App connected" needs an authenticated link, TX subscribed and a phone write within 40 s (the iOS App sends P
+// every 2 s in foreground / 25 s in background). Display-only: no tap action, no device name, no BLE protocol change.
+static void qs_bt_draw(const fig_xf_t *f, float a)
+{
+    const fig_theme_t *th = fig_theme();
+    int st = 0;
+#ifndef HOST
+    if (fig_bt_is_connected()) st = !fig_bt_is_authenticated() ? 1 : fig_bt_app_online() ? 3 : 2;
+#endif
+    const char *label = st == 3 ? "App 已连接" : st == 2 ? "等待 App 连接" : st == 1 ? "配对中…" : "蓝牙未连接";
+    fig_color_t bg = st == 3 ? th->successContainer : th->surfaceContainerLow;
+    fig_color_t badge = st == 3 ? th->success : st == 2 ? th->primary : st == 1 ? th->warningContainer : th->surfaceContainerHigh;
+    fig_color_t glyph = st == 3 ? th->onSuccess : st == 2 ? th->onPrimary : st == 1 ? th->onWarningContainer : th->onSurfaceVariant;
+    fig_color_t ink = st == 3 ? th->onSuccessContainer : (st == 1 || st == 2) ? th->onSurface : th->onSurfaceVariant;
+
+    fig_text_style_t ts = fig_text_scaled(&FIG_TYPE_CN_LABEL_SMALL, 18.0f / FIG_TYPE_CN_LABEL_SMALL.size);
+    const fig_text_layer_t *l = fig_text_layer(&ts, label, 0, 1, FIG_TEXT_LEFT);
+    float tw = l ? l->box_w : 0;
+    const float cy = 384, r = 14;
+    float x0 = C - (r * 2 + 6 + tw) / 2;              // centre the icon badge + label as one group
+    fig_rrect(f, 131, 362, 204, 44, 22, bg, a);
+    fig_circle(f, x0 + r, cy, r, badge, a);
+    fig_icon(f, FIG_ICON_BLUETOOTH, x0 + r, cy, 18, glyph, a);
+    if (l) fig_layer(l, f, x0 + r * 2 + 6, cy - l->box_h / 2, ink, a);
+}
+
 static void qs_draw(const fig_xf_t *f, float a)
 {
     const fig_theme_t *th = fig_theme();
@@ -93,6 +125,7 @@ static void qs_draw(const fig_xf_t *f, float a)
         if (quiet() && i == 2) ic = FIG_ICON_LOCK;
         fig_icon(f, ic, x + 58, y + 44, 44, on ? th->onPrimary : th->onSurface, a);
     }
+    qs_bt_draw(f, a);
     // the grabber
     fig_rrect(f, 213, 438, 40, 6, 3, th->outlineVariant, a);
 }

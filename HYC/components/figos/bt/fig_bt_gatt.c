@@ -152,6 +152,7 @@ void fig_bt_rx_push(const uint8_t *data, uint16_t len)
     if (!data || !len) return;
     if (len > FIG_BT_RXQ_MAX) len = FIG_BT_RXQ_MAX;
     fig_bt_last_rx_ms = esp_timer_get_time() / 1000;
+    fig_bt_app_rx_ms = fig_bt_last_rx_ms;
     portENTER_CRITICAL(&s_rx_mux);
     int next = (s_rx_head + 1) % FIG_BT_RXQ_SLOTS;
     if (next == s_rx_tail) s_rx_tail = (s_rx_tail + 1) % FIG_BT_RXQ_SLOTS;
@@ -587,8 +588,13 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     }
 
     // 手机 App 链路就绪后主动上报编译时间版本号，便于核对固件/App 协议是否匹配。
+    // 补发一次 U,1：若 App 被强退后重启固件，iOS 系统层 bond 仍在（fig_bt_authenticated 已为真、
+    // ANCS 也能收通知），但固件 0.3/1.5/4s 的那三次 U,1 发出时 App 进程已死，iOS 不会缓存 notify；
+    // App 重开后只发 #VER，若不再补发就会一直停在「请按原屏上提示完成配对」。
+    // 本分支已过 fig_bt_authenticated 守卫，且 App 侧对 U,1 有 !verified 幂等保护。
     if (strncmp(text, "#VER,", 5) == 0) {
         fig__bt_set_app_ver(text + 5);
+        fig_bt_notify((const uint8_t *)"U,1", 3);
         return;
     }
 

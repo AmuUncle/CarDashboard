@@ -61,6 +61,7 @@ volatile bool fig_bt_authenticated;
 volatile uint16_t fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 volatile uint32_t fig_bt_epoch;
 volatile uint32_t fig_bt_last_rx_ms;
+volatile uint32_t fig_bt_app_rx_ms;
 uint8_t fig_bt_own_addr_type;
 
 // All timers here are short (< 2 min) millisecond deltas. 32-bit values avoid torn reads between
@@ -126,6 +127,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_authenticated = false;
         fig_bt_epoch++;
         fig_bt_last_rx_ms = now_ms();
+        fig_bt_app_rx_ms = 0;
         s_pair_req = false;
         s_pair_code = 0;                       // every pairing gets a fresh 6-digit code
         s_pair_locked = !pairing_allowed();
@@ -149,6 +151,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_connected = false;
         fig_bt_authenticated = false;
         fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        fig_bt_app_rx_ms = 0;
         fig_bt_set_tx_subscribe(false);
         fig_bt_ancs_reset();              // PLAN-026: drop ANCS subscriptions, queue and reassembly
         logring_ble_disable();            // PLAN-024: stop the remote log stream on disconnect
@@ -233,6 +236,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_MTU:
         ESP_LOGI(TAG, "MTU=%d", event->mtu.value);
+        fig_bt_ancs_mtu(event->mtu.value);   // PLAN-027: short-fragment detection for DS reassembly
         return 0;
     case BLE_GAP_EVENT_NOTIFY_RX:
         fig_bt_ancs_notify_rx(event);     // PLAN-026: NS/DS packets -> frame-loop queue
@@ -292,9 +296,9 @@ const char *fig_bt_app_ver(void) { return s_app_ver; }
 
 void fig_bt_diag(void)
 {
-    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d bonds=%d last_rx_ms=%" PRIu32 " app_ver=%s\n",
+    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d app_online=%d bonds=%d last_rx_ms=%" PRIu32 " app_ver=%s\n",
            fig_bt_name(), (int)fig_bt_connected, (int)fig_bt_authenticated,
-           (int)fig_bt_tx_subscribed(), bond_count(), fig_bt_last_rx(), s_app_ver);
+           (int)fig_bt_tx_subscribed(), (int)fig_bt_app_online(), bond_count(), fig_bt_last_rx(), s_app_ver);
 }
 
 static void cmd_ble(const char *a, const char *b)
@@ -360,6 +364,13 @@ bool fig_bt_is_authenticated(void)
 uint32_t fig_bt_last_rx(void)
 {
     return (uint32_t)fig_bt_last_rx_ms;
+}
+
+bool fig_bt_app_online(void)
+{
+    if (!fig_bt_connected || !fig_bt_authenticated || !fig_bt_tx_subscribed()) return false;
+    uint32_t at = fig_bt_app_rx_ms;
+    return at != 0 && (uint32_t)(now_ms() - at) < 40000U;
 }
 
 void fig_bt_pump(void)
