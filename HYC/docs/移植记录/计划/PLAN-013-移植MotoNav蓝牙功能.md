@@ -59,6 +59,7 @@
 | 断线 | `onDisconnect` 清状态 + **异步** `startAdvertisingAsync()`（同步调用会崩溃 T-121） | 协议 §3.4/§7 |
 | `#UNPAIR` | 只删"其他"手机，保留当前连接 | 协议 §3.4/§7 |
 | 心跳 `P` | 仅刷新 `lastRxMs`，不改状态；手机 oneShot 无应答 | 协议 §4.4 / BleLink.swift:367 |
+| 电量上报 `V`（设备→手机） | `V,<pct>,<chg>,<usb>,<mv>`；已认证且 TX 已订阅时每 5 s 轮询，`pct/chg/usb` 变化立即发、否则 60 s 保活；`pct=-1`（连续 3 次读不到电池）让 App 清空电量。AXP2101 偶发单次失败沿用上次有效值，连续 3 次才判无电池 | MotoNav `BatteryPolling.h:35` / `BleLink.swift:881-885` |
 | 校时 `#TIME` | `#TIME,<epochSeconds>,<tzOffsetSeconds>`；UTC 秒 `[1577836800,4102444800)`、offset `|x|≤14×3600`，越界整条丢弃 | 协议 §4.5 / PhoneClockSync.swift:10、HomeClock.h:21 |
 
 ### 2.2 手机端行为（来自 iOS 源码，适配依据）

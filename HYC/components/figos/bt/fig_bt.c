@@ -18,6 +18,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 
+#include "board.h"                        // board_battery / board_battery_mv / board_caps
 #include "fig_console.h"
 #include "fig_dialog.h"
 #include "fig_icons.h"
@@ -380,6 +381,64 @@ void fig_bt_pump(void)
     logring_ble_pump();                   // PLAN-024: at most one throttled "#LG," packet per frame
 }
 
+// PLAN-013: battery report to the App, same wire format as MotoNav's BatteryPolling.h:
+//   "V,<pct>,<charging>,<usb>,<mv>"   (pct -1 = no battery: the App drops its battery badge)
+// Polled every 5 s on the frame loop; sent when pct/charging/usb changes or every 60 s as a keepalive.
+// AXP2101 occasionally returns no-battery for one read: keep the last valid pct for two misses, as MotoNav
+// v7.2 does. Batched per authenticated link: a new link starts with s_bat_tx=false so it sends at once.
+static bool s_bat_polled;
+static uint32_t s_bat_poll_ms;
+static int s_bat_pct = -1;
+static int s_bat_miss;
+static bool s_bat_usb, s_bat_chg;
+static uint16_t s_bat_mv;
+static bool s_bat_tx;
+static int s_bat_tx_pct = -1;
+static bool s_bat_tx_usb, s_bat_tx_chg;
+static uint32_t s_bat_tx_ms;
+
+static void battery_report(uint32_t now)
+{
+    if (!(board_caps() & BOARD_CAP_BATTERY)) return;
+    if (!fig_bt_connected || !fig_bt_authenticated || !fig_bt_tx_subscribed()) {
+        s_bat_tx = false;
+        s_bat_polled = false;
+        s_bat_miss = 0;
+        return;
+    }
+    if (s_bat_polled && now - s_bat_poll_ms < 5000U) return;
+    s_bat_polled = true;
+    s_bat_poll_ms = now;
+
+    bool usb = false, chg = false;
+    int pct = board_battery(&usb, &chg);
+    int mv = board_battery_mv();
+    if (pct < 0) {
+        if (s_bat_pct >= 0 && ++s_bat_miss < 3) pct = s_bat_pct;
+        else s_bat_miss = 0;                          // really no battery: report -1
+    } else {
+        s_bat_miss = 0;
+    }
+    s_bat_pct = pct;
+    s_bat_usb = usb;
+    s_bat_chg = chg;
+    if (mv > 0) s_bat_mv = (uint16_t)mv;
+
+    bool changed = !s_bat_tx || pct != s_bat_tx_pct || chg != s_bat_tx_chg || usb != s_bat_tx_usb;
+    if (!changed && now - s_bat_tx_ms < 60000U) return;
+
+    char msg[40];
+    int n = snprintf(msg, sizeof msg, "V,%d,%d,%d,%u", pct, s_bat_chg ? 1 : 0, s_bat_usb ? 1 : 0, (unsigned)s_bat_mv);
+    if (n <= 0 || n >= (int)sizeof msg) return;
+    if (fig_bt_notify((const uint8_t *)msg, (uint16_t)n) == 0) {
+        s_bat_tx = true;
+        s_bat_tx_pct = pct;
+        s_bat_tx_usb = usb;
+        s_bat_tx_chg = chg;
+        s_bat_tx_ms = now;
+    }
+}
+
 void fig_bt_tick(void)
 {
     uint32_t now = now_ms();
@@ -407,6 +466,8 @@ void fig_bt_tick(void)
             s_auth_notifies++;
         }
     }
+
+    battery_report(now);
 
     if (s_pair_alert_open && !fig_alert_up()) {
         s_pair_alert_open = false;                // the user dismissed it; a later passkey can open a new one
