@@ -113,7 +113,8 @@ static bool box_visible(float x0, float y0, float x1, float y1)
 
 // ---------- the background, speed, signs and cards ----------
 
-static void draw_background(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
+// The cruise background itself: the built-in image or the user upload (#BG), one row-wise memcpy per row.
+static void draw_bg_image(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
 {
     uint8_t bg = n ? n->bg : FIG_CRUISE_BG_BUILTIN0;
     if (bg == FIG_CRUISE_BG_USER && (!n || !fig_cruise_user_bg_ready())) bg = FIG_CRUISE_BG_BUILTIN0;
@@ -132,6 +133,19 @@ static void draw_background(const fig_xf_t *f, float a, const fig_cruise_now_t *
     // TEMP DIAGNOSTIC: over-speed red ring disabled with the background. To restore it, re-add `glow_on` to the
     // declaration and its two assignments, then uncomment the line below.
     // if (glow_on) fig_image_draw_glow_rle(f, fig_image_cruise_glow, FIG_GLOW_SEGMENTS, 0, 0, a, 320);
+}
+
+static void draw_background(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
+{
+    // PLAN-029: during a weather burst the scene replaces the cruise background outright - built-in image, user
+    // upload (#BG) and glow are not drawn while it is opaque. The short fade-in/out blends over the normal
+    // background instead of black, so the switch is a cross-fade; once the burst ends this draws the image again.
+    if (fig_weather_fx_burst_on()) {
+        if (fig_weather_fx_burst_env() < 0.996f) draw_bg_image(f, a, n);
+        fig_weather_fx_burst_draw(f, a);
+        return;
+    }
+    draw_bg_image(f, a, n);
 }
 
 static void draw_speed(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
@@ -353,7 +367,10 @@ static int main_moving_boxes(int b[][4], int max)
 
 static void main_step(float dt)
 {
-    (void)dt;
+    // PLAN-029: the weather background burst (once on entry, on a scene change, then every 30 min; nothing while the
+    // page is not on top). A burst left running when the screen goes off simply expires unseen (drawing is skipped
+    // while locked), so waking the screen does not replay it.
+    fig_weather_fx_burst_step(dt, fig_nav_top() == &MAIN);
     const fig_cruise_now_t *n = fig_cruise_now();
     sync_marquee(n);
 

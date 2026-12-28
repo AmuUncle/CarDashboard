@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "fig_clock.h"
 #include "fig_icons.h"
 #include "fig_os.h"
 
@@ -68,9 +69,84 @@ void fig__weather_reset_extra(void)
     s_version++;
 }
 
+// PLAN-028: `weather set <icon 0..11> [temp] [pop]` fills a synthetic snapshot (the same structure a #W frame
+// parses into) so the seven scenes can be stepped through on the bench without the phone; `weather clear` drops it
+// again (the page returns to "waiting for Bluetooth"). No argument keeps the original read-only report.
+static void cmd_weather_set(const char *rest)
+{
+    int icon = -1, temp = 22, pop = 60;
+    int n = rest ? sscanf(rest, "%d %d %d", &icon, &temp, &pop) : 0;
+    if (n < 1 || icon < 0 || icon > 11) {
+        printf("@ERR weather set <icon 0..11> [temp] [pop]\n");
+        return;
+    }
+    if (temp < -100 || temp > 70) temp = 22;
+    if (pop < 0 || pop > 100) pop = 60;
+
+    fig_weather_now_t now;
+    memset(&now, 0, sizeof now);
+    now.icon = (uint8_t)icon;
+    now.temp = (int16_t)temp;
+    now.hourly = true;
+    now.count = FIG_WEATHER_HOURLY_MAX;
+    struct tm tm;
+    int hour = 12, minute = 30;
+    if (fig__clock_now(&tm)) { hour = tm.tm_hour; minute = tm.tm_min; }
+    snprintf(now.time, sizeof now.time, "%02d:%02d", hour, minute);
+    for (int i = 0; i < now.count; i++) {
+        now.hours[i].hour = (uint8_t)((hour + i + 1) % 24);
+        now.hours[i].icon = (uint8_t)icon;
+        now.hours[i].temp = (int16_t)(temp + (i & 1));
+        now.hours[i].pop = (uint8_t)pop;
+    }
+    fig__weather_set_now(&now);
+    printf("@OK weather set icon=%d temp=%d pop=%d ver=%" PRIu32 "\n", icon, temp, pop, s_version);
+}
+
+// PLAN-029: `weather burst` reports the cruise/navigate background burst and its next periodic replay;
+// `weather burst now` starts one at once; `weather burst <sec>` changes the replay interval (bench only, >= 5 s).
+static void cmd_weather_burst(const char *rest)
+{
+    if (rest && !strcmp(rest, "now")) fig_weather_fx_burst_trigger();
+    else if (rest && rest[0]) {
+        float sec = 0;
+        if (sscanf(rest, "%f", &sec) == 1) fig_weather_fx_burst_set_every(sec);
+        else printf("@ERR weather burst [now|<sec>]\n");
+    }
+    bool on = false;
+    float t = 0, r = 0, every = 0;
+    fig_weather_fx_burst_status(&on, &t, &r, &every);
+    printf("@OK weather burst on=%d t=%.1f rest=%.1f every=%.0f scene=%d\n",
+           (int)on, t, r, every, fig_weather_fx_scene());
+}
+
+// PLAN-030: `weather page` reports the Weather page's scene animation (time, frozen, seconds to the freeze, cap);
+// `weather page <sec>` changes the cap for bench tests (1..3600 s, default 60 s, not persisted).
+static void cmd_weather_page(const char *rest)
+{
+    if (rest && rest[0]) {
+        float sec = 0;
+        if (sscanf(rest, "%f", &sec) == 1) fig_weather_fx_page_set_sec(sec);
+        else printf("@ERR weather page [<sec>]\n");
+    }
+    float t = 0, r = 0, sec = 0;
+    bool frozen = false;
+    fig_weather_fx_page_status(&t, &frozen, &r, &sec);
+    printf("@OK weather page t=%.1f frozen=%d rest=%.1f max=%.0f scene=%d\n",
+           t, (int)frozen, r, sec, fig_weather_fx_scene());
+}
+
 static void cmd_weather(const char *a, const char *rest)
 {
-    (void)a; (void)rest;
+    if (a && !strcmp(a, "set")) { cmd_weather_set(rest); return; }
+    if (a && !strcmp(a, "burst")) { cmd_weather_burst(rest); return; }
+    if (a && !strcmp(a, "page")) { cmd_weather_page(rest); return; }
+    if (a && !strcmp(a, "clear")) {
+        s_have_now = false;
+        s_version++;
+        printf("@OK weather clear\n");
+        return;
+    }
     if (!s_have_now) {
         printf("@OK weather no data\n");
         return;

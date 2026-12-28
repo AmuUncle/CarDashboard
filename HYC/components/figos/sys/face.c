@@ -1363,6 +1363,10 @@ static void draw_face(int fi, const fig_xf_t *f, float a, bool live, float outli
         draw_mn_dial(fi, f, a);
         break;
     }
+    // PLAN-028: the weather scene's short ambient burst over the face's rim: after the dial's own art, under its
+    // slots/hero/OS layer. Only on the settled live face (not the picker's neighbours, not while editing or scaling).
+    if (live && !s_mn_thumb && M.mode == 0 && clamp01(M.zoom.value) > 0.999f && M.editK.value < 0.001f)
+        fig_weather_fx_dial_draw(f, a);
     // the slots
     for (int si = 0; si < F->n; si++) {
         const slot_t *s = &F->s[si];
@@ -1541,6 +1545,9 @@ void fig__face_step(float dt, bool visible)
 {
     init();
     if (!SC) return;
+    // PLAN-028: the face's weather ambient burst (a ~6 s rim animation once the face settles; nothing when the
+    // weather snapshot has no scene).
+    fig_weather_fx_dial_step(dt, visible && M.mode == 0 && clamp01(M.zoom.value) > 0.999f && M.editK.value < 0.001f);
     // the minute: the digits roll (on the face that shows)
     char hm[8], hh[4], mm[4];
     time_strings(hm, sizeof hm, hh, mm);

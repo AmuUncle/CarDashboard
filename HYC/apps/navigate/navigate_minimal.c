@@ -554,9 +554,11 @@ void nav_minimal_step(float dt)
 void nav_minimal_draw(const fig_xf_t *f, float a)
 {
     fig_color_t white = NM_WHITE;
-    fig_color_t ink = NM_INK;
+    // 挖空/底圈：平时 NM_INK（纯黑）；天气背景爆发时改用场景底色（PLAN-029）。
+    fig_color_t ink = fig_weather_fx_burst_on() ? fig_weather_fx_floor() : NM_INK;
     fig_color_t grey = NM_GREY;
-    fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, ink, a);     // 纯黑圆底
+    fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, NM_INK, a);  // 纯黑圆底
+    fig_weather_fx_burst_draw(f, a);                            // PLAN-029：天气背景（爆发时替换纯黑底）
 
     if (!fig_guidance_ready()) {
         fig_icon(f, FIG_ICON_LOCATION, NM_CX, 150, FIG_ICON_SIZE_XL, grey, a * 0.5f);

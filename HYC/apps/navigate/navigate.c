@@ -623,7 +623,8 @@ static void draw_still(const fig_xf_t *f, float a)
     const fig_theme_t *th = fig_theme();
     const fig_guidance_t *g = fig_guidance_now();
     fig_color_t white = th->onSurface;
-    fig_color_t ink = fig_color_dim(white, 0.0f);       // 纯黑：用于底色挖空、圆点描边
+    // 挖空/底圈：平时纯黑；天气背景爆发时改用场景底色，黑块不会浮在渐变背景上（PLAN-029）。
+    fig_color_t ink = fig_weather_fx_burst_on() ? fig_weather_fx_floor() : fig_color_dim(white, 0.0f);
     fig_color_t orange = th->warning;
     fig_color_t yellow = th->warning;
     fig_color_t red = th->error;
@@ -675,6 +676,7 @@ static void main_draw(const fig_xf_t *f, float a)
         return;
     }
     fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, fig_color_dim(fig_theme()->onSurface, 0.0f), a);   // 页面纯黑底
+    fig_weather_fx_burst_draw(f, a);                      // PLAN-029：天气背景叠在黑底上（爆发时由淡入淡出控制）
     if (fig_guidance_stale()) {                           // 导航数据与链路都超时：保留上一帧内容，叠红环与 NO DATA
         const fig_theme_t *th = fig_theme();
         ring_full(f, a, NAV_RED_R, NAV_RED_W, th->error);
@@ -805,6 +807,8 @@ static void nav_anim_update(void)
 /// OS 每帧在绘制前调用：仅在会话有效且未断流时推进动画状态。
 static void main_step(float dt)
 {
+    // PLAN-029：页面在栈顶且导航数据有效未断流时推进天气背景爆发（等待导航 / NO DATA 不播；息屏时爆发照常走完不重播）。
+    fig_weather_fx_burst_step(dt, fig_nav_top() == &MAIN && fig_guidance_ready() && !fig_guidance_stale());
     int style = fig__guidance_style();
     if (style != s_last_style) {                             // 样式刚切换：两套圆环插值状态都归零
         s_last_style = style;
