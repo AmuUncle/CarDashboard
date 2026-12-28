@@ -364,27 +364,6 @@ static void set_pick(int i) { if (i == NK) { cfg.autoNext = !cfg.autoNext; save_
 static const fig_menu_t SETTINGS_M = { .app = &POMODORO_APP, .title = "设置", .count = set_count,
                                        .item = set_item, .pick = set_pick };
 
-// ===== the tile: the ring, the time left, Start/Pause =====
-
-static void tile_draw(const fig_xf_t *f, float a)
-{
-    const fig_theme_t *th = fig_theme();
-    bool focus = st.phase == PH_FOCUS;
-    fig_circle(f, FIG_REF_C, 186, 62, th->surfaceContainerLow, a);
-    wedge(f, a, FIG_REF_C, 186, 62, ring_target(), focus ? th->primary : th->tertiary);
-    int s = remaining_s();
-    char big[16], sub[40];
-    snprintf(big, sizeof big, "%d:%02d", s / 60, s % 60);
-    snprintf(sub, sizeof sub, "%s · 今日 %d 次", PH_NAME[st.phase], st.today);
-    fig_text_mid(&FIG_TYPE_NUMERAL_SMALL, big, f, FIG_REF_C, 282, th->onSurface, a);
-    fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, sub, f, FIG_REF_C, 322, th->onSurfaceVariant, a);
-}
-static const char *tile_button(int *icon) { bool t; return main_edge(icon, &t); }
-static void tile_tap(float x, float y) { fig_sfx(FIG_SFX_CLICK); stop_ringing(); fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120); fig_nav_push(&MAIN, FIG_ENTER_PUSH); }
-static void tile_start(void) { start_pause(); fig_sfx(FIG_SFX_CLICK); }
-static const fig_tile_t TILE = { .draw = tile_draw, .tap = tile_tap, .button = tile_button,
-                                 .on_button = tile_start };
-
 // ===== the app =====
 
 static void on_open(void)
@@ -432,5 +411,5 @@ extern const fig_app_icon_t POMODORO_ICON;      // pomodoro_icon.c (tools/gen-ap
 const fig_app_t POMODORO_APP = { .icon_image = &POMODORO_ICON,
     .id = "pomodoro", .name = "番茄钟", .icon = FIG_ICON_TIMELAPSE, .seed = 0xE52B3F,
     .on_start = on_start, .on_frame = on_frame, .on_open = on_open, .progress = progress,
-    .tile = &TILE, .complications = POM_COMPS,
+    .complications = POM_COMPS,
 };

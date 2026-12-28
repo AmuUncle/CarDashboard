@@ -53,6 +53,10 @@ void fig_weather_fx_dial_draw(const fig_xf_t *f, float a);
 /// discs) use it instead of pure black; black when there is no scene.
 fig_color_t fig_weather_fx_floor(void);
 
+/// A still frame of the scene background for the home tile (same art as the page, frozen at a fixed time: no motion,
+/// no front layer, stays hash-stable); nothing when there is no scene. Pair with ink()/accent() for the text.
+void fig_weather_fx_tile_back(const fig_xf_t *f, float a);
+
 // ----- cruise / navigate: a 30 s weather background burst (PLAN-029) -----
 // burst_step runs in the screen's .step with visible = this screen is the live top page (on top, awake, and for
 // navigate: guidance present and not stale). The first visible frame, a scene change while visible, and every

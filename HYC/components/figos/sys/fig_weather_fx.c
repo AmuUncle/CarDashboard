@@ -449,6 +449,11 @@ void fig_weather_fx_page_back(const fig_xf_t *f, float a)
     scene_back(f, a, s_page_t);
 }
 
+// The home tile: the same background art as the page, frozen at a fixed time (8 s keeps the night scene past its
+// shooting-star window and gives the rain ripples and snow a settled phase). Constant time means the tile's frame
+// hash never changes, so the frame loop draws it only when the pager moves or the weather changes.
+void fig_weather_fx_tile_back(const fig_xf_t *f, float a) { scene_back(f, a, 8.0f); }
+
 void fig_weather_fx_page_front(const fig_xf_t *f, float a)
 {
     int sc = fig_weather_fx_scene();

@@ -36,6 +36,39 @@ static const char *scene_name(int fx)
     }
 }
 
+// The hourly forecast as the mockup's pill (docs/mockups/weather-fx.html): a translucent dark capsule with a hairline
+// highlight, up to three columns (现在 / next two hours), each a small dim label over a bold temperature, thin vertical
+// dividers between them. One column is "现在" alone; two or three split the capsule evenly.
+static void draw_hourly(const fig_xf_t *f, float a, const fig_weather_now_t *n, fig_color_t ink)
+{
+    const float px = 84.0f, py = 280.0f, pw = 298.0f, ph = 68.0f, pr = 34.0f;
+    const int cols = 1 + (n->count > 0) + (n->count > 1);
+    // The panel: a hairline ring in ink at low alpha, then the dark fill 1 px inside it (no stroke API, so the ring shows
+    // only where the inner rect leaves it uncovered).
+    fig_rrect(f, px, py, pw, ph, pr, ink, a * 0.16f);
+    fig_rrect(f, px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, pr - 1.0f, fig_hex(0x080C14), a * 0.34f);
+    const float colw = pw / cols;
+    for (int k = 1; k < cols; k++)
+        fig_rrect(f, px + colw * k - 0.5f, py + 18.0f, 1.0f, ph - 36.0f, 0.5f, ink, a * 0.12f);
+    const fig_text_style_t tv = fig_text_scaled(&FIG_TYPE_NUMERAL_SMALL_PROMINENT, 0.62f);
+    for (int i = 0; i < cols; i++) {
+        const float cx = px + colw * (i + 0.5f);
+        char b[16];
+        int temp;
+        if (i == 0) {
+            snprintf(b, sizeof b, "现在");
+            temp = n->temp;
+        } else {
+            const fig_weather_hour_t *h = &n->hours[i - 1];
+            snprintf(b, sizeof b, "%d时", (int)h->hour);
+            temp = h->temp;
+        }
+        fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, b, f, cx, py + 20.0f, ink, a * 0.78f);
+        snprintf(b, sizeof b, "%d°", temp);
+        fig_text_mid(&tv, b, f, cx, py + 46.0f, ink, a);
+    }
+}
+
 static void main_step(float dt) { fig_weather_fx_page_step(dt, fig_nav_top() == &MAIN); }
 
 static void main_draw(const fig_xf_t *f, float a)
@@ -84,17 +117,8 @@ static void main_draw(const fig_xf_t *f, float a)
         fig_divider(f, a, FIG_REF_C - 96, 260, 192);
     }
 
-    // The next six hours: hour · icon · temperature, one compact row each.
-    const float y0 = scene ? 278.0f : 282.0f;
-    for (int i = 0; i < n->count && i < FIG_WEATHER_HOURLY_MAX; i++) {
-        const fig_weather_hour_t *h = &n->hours[i];
-        float y = y0 + i * 24;
-        snprintf(b, sizeof b, "%d时", (int)h->hour);
-        fig_text_mid(&FIG_TYPE_CN_BODY_EXTRA_SMALL, b, f, FIG_REF_C - 80, y, dim, a * dimA);
-        fig_icon(f, wx_icon(h->icon), FIG_REF_C - 6, y, 24, accent, a);
-        snprintf(b, sizeof b, "%d°", (int)h->temp);
-        fig_text_mid(&FIG_TYPE_BODY_SMALL, b, f, FIG_REF_C + 72, y, ink, a);
-    }
+    // The next hours: the translucent pill (现在 · next two hours), the mockup's layout for the foot of the page.
+    draw_hourly(f, a, n, ink);
 
     if (scene) fig_weather_fx_page_front(f, a);
 }
@@ -111,12 +135,19 @@ static void tile_draw(const fig_xf_t *f, float a)
         fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, "等待蓝牙数据", f, FIG_REF_C, 242, th->onSurface, a);
         return;
     }
+    // PLAN-028: match the app page's look — the scene art behind (a still frame: the tile has no .step of its own)
+    // and the scene ink/accent over it; icons without a scene keep the theme roles.
+    const bool scene = fig_weather_fx_scene() >= 0;
+    if (scene) fig_weather_fx_tile_back(f, a);
+    const fig_color_t ink = scene ? fig_weather_fx_ink() : th->onSurface;
+    const fig_color_t dim = scene ? fig_weather_fx_ink() : th->onSurfaceVariant;
+    const fig_color_t accent = scene ? fig_weather_fx_accent() : th->primary;
     char b[24];
-    fig_icon(f, wx_icon(n->icon), FIG_REF_C, 104, 56, th->primary, a);
+    fig_icon(f, wx_icon(n->icon), FIG_REF_C, 104, 56, accent, a);
     snprintf(b, sizeof b, "%d°", (int)n->temp);
-    fig_text_mid(&FIG_TYPE_NUMERAL_MEDIUM, b, f, FIG_REF_C, 180, th->onSurface, a);
+    fig_text_mid(&FIG_TYPE_NUMERAL_MEDIUM, b, f, FIG_REF_C, 180, ink, a);
     snprintf(b, sizeof b, "更新 %s", n->time);
-    fig_text_mid(&FIG_TYPE_CN_BODY_EXTRA_SMALL, b, f, FIG_REF_C, 226, th->onSurfaceVariant, a);
+    fig_text_mid(&FIG_TYPE_CN_BODY_EXTRA_SMALL, b, f, FIG_REF_C, 226, dim, a * (scene ? 0.68f : 1.0f));
 }
 static void tile_tap(float x, float y) { (void)x; (void)y; fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120); fig_nav_push(&MAIN, FIG_ENTER_PUSH); }
 static const fig_tile_t TILE = { .draw = tile_draw, .tap = tile_tap };

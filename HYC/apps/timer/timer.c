@@ -628,31 +628,6 @@ const fig_screen_t TIMER_SET = { .name = "timer setting", .app = &TIMER_APP, .ti
                                  .draw_moving = set_moving, .moving_box = set_box, .press = set_press, .tap = set_tap, .drag = set_drag,
                                  .edge_action = set_edge, .edge_tap = set_start };
 
-// ===== its tile: the time left and its length; Start / Pause on the EdgeButton (no ring: one strong element) =====
-
-static void tile_draw(const fig_xf_t *f, float a)
-{
-    const fig_theme_t *th = fig_theme();
-    float r = remaining();
-    int s = (int)(r + 0.999f), m = (int)(total + 0.5f);
-    char big[16], of[24];
-    snprintf(big, sizeof big, "%d:%02d", s / 60, s % 60);
-    if (running) snprintf(of, sizeof of, "共 %d:%02d", m / 60, m % 60);
-    else if (armed && r > 0) snprintf(of, sizeof of, "已暂停");
-    else snprintf(of, sizeof of, "%d:%02d 计时器", m / 60, m % 60);
-    fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, big, f, FIG_REF_C, 200, running || !armed ? th->onSurface : th->onSurfaceVariant, a);
-    fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, of, f, FIG_REF_C, 270, th->onSurfaceVariant, a);
-}
-static const char *tile_button(int *icon)
-{
-    float r = remaining();
-    *icon = -1;                                          // labels alone in every state ("Resume" doesn't fit with its icon)
-    return running ? "暂停" : r < total && r > 0 ? "继续" : "开始";
-}
-static void tile_tap(float x, float y) { fig_sfx(FIG_SFX_CLICK); page = 0; fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120); fig_nav_push(&TIMER_MAIN, FIG_ENTER_PUSH); }
-static const fig_tile_t TIMER_TILE = { .draw = tile_draw, .tap = tile_tap,
-                                       .button = tile_button, .on_button = start_pause };
-
 // ===== the app =====
 
 static void t_open(void)
@@ -731,4 +706,4 @@ static float t_progress(void)
 
 extern const fig_app_icon_t TIMER_ICON;      // timer_icon.c (tools/gen-app-icons.py, design/round-shell/icons/timer.svg)
 const fig_app_t TIMER_APP = { .icon_image = &TIMER_ICON, .id = "timer", .name = "计时器", .icon = FIG_ICON_TIMER, .seed = 0xFACD35, .on_open = t_open, .on_start = t_start,
-                              .on_frame = on_frame, .progress = t_progress, .tile = &TIMER_TILE, .complications = TIMER_COMPS };   // not a face (2026-10-23: a timer is not a watch face)
+                              .on_frame = on_frame, .progress = t_progress, .complications = TIMER_COMPS };   // not a face (2026-10-23: a timer is not a watch face)

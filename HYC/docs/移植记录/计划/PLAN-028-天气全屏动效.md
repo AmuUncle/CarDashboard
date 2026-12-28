@@ -118,3 +118,6 @@
 - 2026-12-28：补串口调试命令 `weather set/clear`（`fig_weather.c`）并在 HOST Makefile 加入 `sys/fig_weather_fx.c`，便于免手机遍历 7 种场景；clang `-fsyntax-only`（HOST 桩）与 `git diff --check` 通过。
 - 2026-12-28：晴天太阳简化（无渐变 API 导致硬圆盘 + 粗光束观感突兀）：改为 5 层同心光晕（r 150→50，α 0.035→0.083）+ 3 层小核心（r 32/24/16）+ 12 条四段渐隐细光芒（宽 3.2→1.7，随时间缓旋并轻微脉动），左下保留一个低 α 暖色圆；`docs/mockups/weather-fx.html` 晴天同步为分层近似并重出 `weather-fx-immersive.png`。clang `-fsyntax-only` 与 `git diff --check` 通过，未编译/未烧录/未提交。
 - 2026-12-28：PLAN-030 为天气页动画增加 60 s 播放上限与冻结（表盘 6 s / 巡航导航 30 s 不变），新增 `weather page [<sec>]` 调试命令；详见 `PLAN-030-天气动画时长上限与冻结.md`。clang `-fsyntax-only` 与 `git diff --check` 通过，未编译/未烧录/未提交。
+- 2026-12-28：天气页下方「分时天气」由原来的 6 行（时·图标·温度）改为效果图同款半透明胶囊：`draw_hourly()` 画深色圆角底（`fig_hex(0x080C14)` α .34）+ 1 px 墨色高光描边（α .16）+ 列间细分隔线（α .12），最多 3 列（「现在」+ 后两个整点），小号暗色标签（`fig_text_scaled(CN_BODY_EXTRA_SMALL, 0.78)`）在上、粗体温度（`fig_text_scaled(NUMERAL_SMALL_PROMINENT, 0.5)`）在下；场景态与非场景态共用，位置 y 282–344。未编译/未烧录/未提交。
+- 2026-12-28：分时胶囊文字放大：胶囊改 h68（y 280–348，r34），标签改用 `FIG_TYPE_CN_BODY_SMALL`（24 px，中心 py+20），温度改用 `fig_text_scaled(NUMERAL_SMALL_PROMINENT, 0.62)`（约 37 px，中心 py+46），分隔线 y+18 长 ph-36。
+- 2026-12-28：主页天气卡片与天气 App 观感对齐（用户选静态场景背景）：新增 `fig_weather_fx_tile_back(f,a)`（调用 `scene_back` 固定 t=8s 的静帧，无前景粒子、哈希稳定，无场景时不画）；`weather.c` 的 `tile_draw` 有场景时先画该背景，图标/温度/更新改用场景 accent/ink（无场景保持主题色），布局不变。
