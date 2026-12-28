@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>HYC 天气卡片与 App 统一布局预览</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 28px 32px; background: #101318; color: #e8edf5;
+         font: 14px/1.5 "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+  .sub { color: #93a0b4; margin: 0 0 18px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  button { border: 1px solid #334155; background: #1a2230; color: #cbd5e1; border-radius: 999px;
+           padding: 6px 14px; cursor: pointer; font: inherit; }
+  button.on { background: #3b82f6; border-color: #60a5fa; color: #fff; }
+  .row { display: flex; gap: 24px; align-items: flex-start; }
+  .col { width: 466px; }
+  .cap { font-size: 13px; color: #94a3b8; margin-bottom: 8px; font-weight: 600; }
+  canvas { display: block; width: 466px; height: 466px; border-radius: 16px; background: #000;
+           box-shadow: 0 12px 34px rgba(0,0,0,.45); }
+  .note { margin-top: 16px; color: #9aa7ba; font-size: 12px; max-width: 956px; }
+  .strip { margin-top: 26px; }
+  .strip .tiles { display: flex; gap: 14px; flex-wrap: wrap; }
+  .strip canvas { width: 233px; height: 233px; }
+  .strip .item { text-align: center; }
+  .strip .item span { display: block; margin-top: 5px; font-size: 12px; color: #94a3b8; }
+</style>
+</head>
+<body>
+<h1>HYC 天气卡片与 App 统一布局预览</h1>
+<p class="sub">三层同构布局：状况/降水（y138）· 大温度（y212）· 分时胶囊；卡片为静态场景背景（t=8s）与紧凑胶囊，App 保留大胶囊与前景粒子动效。</p>
+<div class="bar" id="bar"></div>
+<div class="row">
+  <div class="col"><div class="cap">主页左滑 · 天气卡片（tile_draw）</div><canvas id="tile" width="466" height="466"></canvas></div>
+  <div class="col"><div class="cap">天气 App 页面（main_draw）</div><canvas id="app" width="466" height="466"></canvas></div>
+</div>
+<p class="note">说明：场景背景为固件实际画法——8 条不透明色带渐变、分层半透明圆光晕、确定性哈希粒子；无渐变 API，因此呈硬边色带。卡片顶部「天气」标题与图标由主页 title slot 绘制，时间由 TimeText 绘制。渲染图用相近字体近似字库，仅用于 UI 排版/观感评审。</p>
+<script>
+const W = 466, C = 233, TAU = Math.PI * 2;
+const NUM = '"Bahnschrift","DIN Alternate","Segoe UI",sans-serif';
+const CN  = '"PingFang SC","Microsoft YaHei",sans-serif';
+
+// ---- exact port of fig_weather_fx.c helpers ----
+function rnd(i, k) {
+  let h = (Math.imul(i >>> 0, 2654435761) + Math.imul(k >>> 0, 40503) + 0x9e3779b9) >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0;
+  h ^= h >>> 12; h = Math.imul(h, 0x297a2d39) >>> 0;
+  h ^= h >>> 15;
+  return (h & 0xffffff) / 16777216;
+}
+function wrapf(v, m) { let r = v % m; return r < 0 ? r + m : r; }
+function rgb(n) { return [ (n >> 16) & 255, (n >> 8) & 255, n & 255 ]; }
+function css(n) { const c = rgb(n); return `rgb(${c[0]},${c[1]},${c[2]})`; }
+function mix(a, b, t) {
+  const x = rgb(a), y = rgb(b);
+  return `rgb(${Math.round(x[0]+(y[0]-x[0])*t)},${Math.round(x[1]+(y[1]-x[1])*t)},${Math.round(x[2]+(y[2]-x[2])*t)})`;
+}
+function disc(g, x, y, r, col, al) {
+  if (al <= 0.004 || r <= 0) return;
+  g.globalAlpha = al; g.fillStyle = css(col);
+  g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+}
+function ell(g, x, y, rx, ry, col, al) {
+  if (al <= 0.004 || rx <= 0 || ry <= 0) return;
+  g.globalAlpha = al; g.fillStyle = css(col);
+  g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill();
+}
+function seg(g, x0, y0, x1, y1, w, col, al) {
+  if (al <= 0.004) return;
+  g.globalAlpha = al; g.strokeStyle = css(col); g.lineWidth = w; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+}
+function poly(g, xy, w, col, al) {
+  if (al <= 0.004) return;
+  g.globalAlpha = al; g.strokeStyle = css(col); g.lineWidth = w; g.lineJoin = 'round'; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(xy[0], xy[1]);
+  for (let i = 2; i < xy.length; i += 2) g.lineTo(xy[i], xy[i+1]);
+  g.stroke();
+}
+function soft_dot(g, x, y, r, col, al) {
+  if (al <= 0.004) return;
+  disc(g, x, y, r * 1.9, col, al * 0.32);
+  disc(g, x, y, r * 0.62, col, al);
+}
+function glow(g, x, y, r, col, al) {
+  if (al <= 0.004) return;
+  disc(g, x, y, r, col, al);
+  disc(g, x, y, r * 0.55, col, al * 0.6);
+}
+function ring(g, x, y, rx, ry, w, col, al) {
+  if (al <= 0.004 || rx <= 0) return;
+  g.globalAlpha = al; g.strokeStyle = css(col); g.lineWidth = w;
+  g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.stroke();
+}
+function bg_grad(g, top, bot) {
+  const c0 = rgb(top), c1 = rgb(bot);
+  for (let i = 0; i < 8; i++) {
+    const t = (i + 0.5) / 8;
+    g.globalAlpha = 1;
+    g.fillStyle = mix(top, bot, t);
+    g.fillRect(0, i * W / 8, W, W / 8 + 1);
+  }
+}
+function cloud_blob(g, x, y, s, al, col) {
+  ell(g, x, y, 78*s, 30*s, col, al);
+  ell(g, x - 30*s, y + 8*s, 46*s, 20*s, col, al * 0.8);
+}
+function rain_layer(g, t, dens, n, salt, front_div, len0, len1, sp0, sp1, slope, col, amul, front) {
+  for (let i = 0; i < n; i++) {
+    if (((i % front_div) === 0) !== front) continue;
+    if (rnd(i, salt + 1) > dens) continue;
+    const x = -50 + rnd(i, salt + 2) * (W + 80);
+    const y0 = rnd(i, salt + 3) * (W + 170) - 80;
+    const len = len0 + rnd(i, salt + 4) * (len1 - len0);
+    const sp = sp0 + rnd(i, salt + 5) * (sp1 - sp0);
+    const al = (0.16 + rnd(i, salt + 6) * 0.34) * amul;
+    const ww = 0.9 + rnd(i, salt + 7) * 1.0;
+    const y = wrapf(y0 + t * sp, W + 170) - 85;
+    seg(g, x, y, x + len * slope, y + len, ww, col, al);
+  }
+}
+function snow_layer(g, t, dens, n, salt, front) {
+  const col = 0xf0f8ff;
+  for (let i = 0; i < n; i++) {
+    if (rnd(i, salt + 1) > dens) continue;
+    const lr = rnd(i, salt + 2), lr2 = rnd(i, salt + 3);
+    const layer = lr < 0.45 ? 0 : lr < 0.75 ? 1 : 2;
+    if ((layer === 2) !== front) continue;
+    const r = layer === 0 ? 1 + lr2 * 1.1 : layer === 1 ? 1.8 + lr2 * 1.4 : 3 + lr2 * 2.4;
+    const sp = layer === 0 ? 22 + rnd(i, salt+4)*18 : layer === 1 ? 42 + rnd(i, salt+4)*28 : 66 + rnd(i, salt+4)*40;
+    const bx = -20 + rnd(i, salt+5) * (W + 40);
+    const by = rnd(i, salt+6) * (W + 40);
+    const sw = 10 + rnd(i, salt+7) * 22;
+    const swsp = 0.35 + rnd(i, salt+8) * 0.55;
+    const ph = rnd(i, salt+9) * TAU;
+    const al = layer === 0 ? 0.35 + rnd(i, salt+10)*0.25 : layer === 1 ? 0.55 + rnd(i, salt+10)*0.30 : 0.55 + rnd(i, salt+10)*0.35;
+    const y = wrapf(by + t * sp, W + 40) - 20;
+    const x = wrapf(bx + Math.sin(t*swsp + ph)*sw*1.4, W + 30) - 15;
+    if (front) { soft_dot(g, x, y, r*1.6, col, al*0.55); disc(g, x, y, r, col, al); }
+    else if (layer === 1) soft_dot(g, x, y, r*1.8, col, al);
+    else disc(g, x, y, r, col, al);
+  }
+}
+const BOLT = [304,78,296,118,310,142,286,184,296,208,262,272];
+const BRANCH = [310,142,332,170,326,194];
+function thunder_flash(t) {
+  const lt = wrapf(t + 3.58, 3.8);
+  if (lt < 0.07) return 1 - lt / 0.07 * 0.15;
+  if (lt > 0.15 && lt < 0.22) return 0.72;
+  if (lt > 0.31 && lt < 0.36) return 0.40;
+  return 0;
+}
+
+const INK = { sunny:0xfff8ec, night:0xf2f6ff, cloudy:0xf4f8ff, rain:0xeef6ff, heavy:0xf0f7ff, thunder:0xf0f3ff, snow:0xf2fbff };
+const ACC = { sunny:0xffd68c, night:0xbcd4ff, cloudy:0xd8e4f2, rain:0x9cc8ff, heavy:0x8fbdf5, thunder:0xc6d4ff, snow:0xd6ecff };
+
+function scene_back(g, sc, t, dens) {
+  switch (sc) {
+  case 'sunny': {
+    bg_grad(g, 0x22160a, 0x070402);
+    disc(g, 120, 380, 100, 0xff783c, 0.05);
+    for (const [r, a] of [[150,.035],[122,.047],[96,.059],[72,.071],[50,.083]]) disc(g, 328, 118, r, 0xffb04a, a);
+    for (const [r, a] of [[32,.20],[24,.42],[16,.90]]) disc(g, 328, 118, r, 0xfff0c4, a);
+    const rot = t * 0.035, pulse = 0.88 + 0.12 * Math.sin(t * 0.8);
+    for (let i = 0; i < 12; i++) {
+      const ang = rot + i * (TAU/12), ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let k = 0; k < 4; k++) {
+        const r0 = 48 + k*15, r1 = r0 + 15*pulse;
+        seg(g, 328+ca*r0, 118+sa*r0, 328+ca*r1, 118+sa*r1, 3.2-k*0.5, 0xffd68c, 0.13*(1-k*0.27));
+      }
+    }
+    for (let i = 0; i < 16; i++) {
+      const bx = 50 + rnd(i,100)*(W-100), by = rnd(i,101)*W, sp = 6 + rnd(i,102)*14;
+      const swa = 8 + rnd(i,103)*16, sw = 0.25 + rnd(i,104)*0.5, ph = rnd(i,105)*TAU;
+      const r = 2.4 + rnd(i,106)*2.6, al = 0.16 + rnd(i,107)*0.28;
+      const y = wrapf(by - t*sp, W+40) - 20, x = bx + Math.sin(t*sw+ph)*swa;
+      soft_dot(g, x, y, r, 0xffd68c, al * (0.65 + 0.35*Math.sin(t*1.4+ph)));
+    }
+    break;
+  }
+  case 'night': {
+    bg_grad(g, 0x09182e, 0x02040a);
+    for (let i = 0; i < 64; i++) {
+      const ang = rnd(i,200)*TAU, rad = Math.sqrt(rnd(i,201))*222;
+      const x = C + Math.cos(ang)*rad, y = C + Math.sin(ang)*rad;
+      const r = 0.6 + rnd(i,202)*rnd(i,203)*2.0, al = 0.35 + rnd(i,204)*0.55;
+      const sp = 0.5 + rnd(i,205)*2.1, ph = rnd(i,206)*TAU, warm = rnd(i,207) > 0.8;
+      const col = warm ? 0xffe2b4 : 0xc4daff;
+      const k = al * (0.45 + 0.55*(0.55 + 0.45*Math.sin(t*sp+ph)));
+      if (r > 1.5) soft_dot(g, x, y, r*3, col, k*0.40);
+      disc(g, x, y, r, warm ? 0xffecdc : 0xe2eeff, k);
+    }
+    glow(g, 330, 116, 70, 0xf0e8c8, 0.10);
+    disc(g, 330, 116, 30, 0xf4ebc9, 0.95);
+    disc(g, 344, 107, 27, 0x081526, 1.0);
+    const lt = wrapf(t, 5.2);
+    if (lt < 0.62) {
+      const p = lt/0.62, hx = 70 + 150*p, hy = 78 + 74*p;
+      seg(g, hx-150*0.34, hy-74*0.34, hx, hy, 2.2, 0xffffff, 0.85*(1-p));
+      soft_dot(g, hx, hy, 4.0, 0xffffff, 0.70*(1-p));
+    }
+    for (let i = 0; i < 5; i++) {
+      const bx = 70 + rnd(i,210)*330, by = 300 + rnd(i,211)*110;
+      const ph = rnd(i,212)*TAU, sp = 0.3 + rnd(i,213)*0.4;
+      const x = bx + Math.sin(t*sp+ph)*16, y = by + Math.cos(t*sp*0.8+ph)*10;
+      soft_dot(g, x, y, 3.0, 0xc6ec96, 0.25 + 0.30*(0.5+0.5*Math.sin(t*1.6+ph)));
+    }
+    break;
+  }
+  case 'cloudy': {
+    bg_grad(g, 0x13243a, 0x070f1b);
+    glow(g, 350, 110, 120, 0xffd69c, 0.09);
+    for (let i = 0; i < 3; i++) {
+      const s = 0.8 + rnd(i,300)*0.7, sp = (i%2 ? -1 : 1)*(6 + rnd(i,301)*10);
+      const x = wrapf(rnd(i,302)*(W+260) + sp*t, W+280) - 140;
+      const y = 70 + rnd(i,303)*230 + Math.sin(t*0.12 + rnd(i,304)*TAU)*6;
+      cloud_blob(g, x, y, s, 0.05 + rnd(i,305)*0.05, 0xd6e4f4);
+    }
+    break;
+  }
+  case 'rain': {
+    bg_grad(g, 0x0d1b2d, 0x040912);
+    glow(g, C, 40, 120, 0x6088b8, 0.08);
+    rain_layer(g, t, dens, 56, 400, 4, 14, 32, 260, 480, 0.19, 0xbadcff, 0.85, false);
+    const RX=[160,236,304], RY=[392,400,390];
+    for (let i=0;i<3;i++) {
+      const ph = wrapf(t*0.85 + i*0.34, 1), rx = 5 + ph*24;
+      ring(g, RX[i], RY[i], rx, rx*0.34, 1.4, 0xa8d0f8, (1-ph)*0.38);
+    }
+    break;
+  }
+  case 'heavy': {
+    bg_grad(g, 0x0d1e34, 0x030811);
+    glow(g, 180, 30, 130, 0x4870a4, 0.12);
+    rain_layer(g, t, 1.0, 14, 520, 2, 10, 22, 560, 780, 0.26, 0xb6d8ff, 0.35, false);
+    rain_layer(g, t, dens, 76, 500, 3, 24, 48, 420, 680, 0.26, 0xb6d8ff, 0.85, false);
+    for (let i=0;i<5;i++) {
+      const px = 105 + ((i*67+11)%256), py = 372 + ((i*19)%44);
+      const ph = wrapf(t*2.2 + i*0.37, 1), rr = 3 + ph*11;
+      ring(g, px, py, rr, rr*0.34, 1.2, 0xbee0ff, (1-ph)*0.42);
+      if (ph < 0.5) {
+        disc(g, px-3-ph*8, py-ph*12, 1.3, 0xd2e8ff, (0.5-ph)*0.9);
+        disc(g, px+3+ph*7, py-ph*9, 1.1, 0xd2e8ff, (0.5-ph)*0.9);
+      }
+    }
+    break;
+  }
+  case 'thunder': {
+    bg_grad(g, 0x0a0f20, 0x020308);
+    glow(g, 300, 70, 130, 0x505c96, 0.10);
+    for (let i=0;i<3;i++) {
+      const s = 1.0 + rnd(i,600)*0.6, sp = 6 + rnd(i,601)*8;
+      const x = wrapf(120 + rnd(i,602)*420 + sp*t + 100, W+300) - 140;
+      const y = 55 + rnd(i,603)*55;
+      cloud_blob(g, x, y, s, 0.16, 0x364060);
+    }
+    glow(g, 300, 120, 60, 0x7890d2, 0.07);
+    poly(g, BOLT, 2.2, 0xc8dcff, 0.16);
+    poly(g, BRANCH, 1.4, 0xc8dcff, 0.12);
+    rain_layer(g, t, dens, 64, 620, 4, 22, 42, 480, 720, 0.23, 0xb0cef6, 0.80, false);
+    break;
+  }
+  case 'snow': {
+    bg_grad(g, 0x0d1e38, 0x040a16);
+    glow(g, 110, 100, 130, 0xa4c6ff, 0.07);
+    snow_layer(g, t, dens, 48, 700, false);
+    break;
+  }
+  }
+}
+function scene_front(g, sc, t, dens) {
+  switch (sc) {
+  case 'cloudy': {
+    const x = wrapf(80 + t*16, W+260) - 120;
+    ell(g, x, 300, 90, 26, 0xe6f0fc, 0.04);
+    break;
+  }
+  case 'rain': rain_layer(g, t, dens, 56, 400, 4, 14, 32, 260, 480, 0.19, 0xbadcff, 1.05, true); break;
+  case 'heavy': rain_layer(g, t, dens, 76, 500, 3, 24, 48, 420, 680, 0.26, 0xb6d8ff, 1.05, true); break;
+  case 'thunder': {
+    rain_layer(g, t, dens, 64, 620, 4, 22, 42, 480, 720, 0.23, 0xb0cef6, 1.0, true);
+    const fl = thunder_flash(t);
+    if (fl > 0) {
+      g.globalAlpha = fl * 0.36; g.fillStyle = css(0xd0e0ff); g.fillRect(0,0,W,W);
+      poly(g, BOLT, 3.2, 0xffffff, 0.30 + fl*0.70);
+      poly(g, BRANCH, 1.8, 0xffffff, 0.20 + fl*0.60);
+    }
+    break;
+  }
+  case 'snow': snow_layer(g, t, dens, 48, 700, true); break;
+  }
+}
+
+// ---- simple weather pictogram (the app's wx_icon, approximated) ----
+function wx_icon(g, sc, cx, cy, size, col) {
+  const k = size / 56;
+  g.save(); g.translate(cx, cy); g.scale(k, k);
+  g.strokeStyle = css(col); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.globalAlpha = 1;
+  const sun = () => {
+    disc(g, 0, 0, 11, col, 0.9);
+    for (let i=0;i<8;i++) { const a=i*TAU/8; seg(g, Math.cos(a)*16, Math.sin(a)*16, Math.cos(a)*22, Math.sin(a)*22, 2.6, col, 0.9); }
+  };
+  const moon = () => {
+    g.globalAlpha = 0.95; g.fillStyle = css(col);
+    g.beginPath(); g.arc(0,0,17, 0.35*Math.PI, 1.65*Math.PI); g.arc(7,-5,14, 1.45*Math.PI, 0.55*Math.PI, true); g.closePath(); g.fill();
+  };
+  const cloud = (dy) => {
+    g.globalAlpha = 0.92; g.fillStyle = css(col);
+    g.beginPath(); g.moveTo(-17, 8+dy); g.arc(-11, 4+dy, 8, Math.PI*0.5, Math.PI*1.5);
+    g.arc(0, -2+dy, 12, Math.PI*1.05, Math.PI*1.95); g.arc(13, 4+dy, 8, Math.PI*1.5, Math.PI*0.5);
+    g.closePath(); g.fill();
+  };
+  if (sc === 'sunny') sun();
+  else if (sc === 'night') moon();
+  else if (sc === 'cloudy') cloud(0);
+  else if (sc === 'rain' || sc === 'heavy' || sc === 'thunder' || sc === 'snow') {
+    if (sc === 'thunder') { cloud(-4); seg(g, 2, 10, -3, 20, 2.6, col, 0.95); seg(g, -3, 20, 4, 20, 2.6, col, 0.95); seg(g, 4, 20, -1, 30, 2.6, col, 0.95); }
+    else { cloud(-4);
+      if (sc === 'snow') for (const [x,y] of [[-10,15],[0,20],[10,15]]) disc(g, x, y, 2.6, col, 0.95);
+      else { const n = sc === 'heavy' ? 4 : 3;
+        for (let i=0;i<n;i++) seg(g, -13 + i*9, 14 + (i%2)*3, -17 + i*9, 25 + (i%2)*3, 2.4, col, 0.9); }
+    }
+  }
+  g.restore();
+}
+function rrect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x+r, y); g.arcTo(x+w, y, x+w, y+h, r);
+  g.arcTo(x+w, y+h, x, y+h, r); g.arcTo(x, y+h, x, y, r); g.arcTo(x, y, x+w, y, r); g.closePath();
+}
+function mid(g, s, cx, cy, size, font, col, al, weight = 500) {
+  g.save(); g.globalAlpha = al; g.fillStyle = css(col);
+  g.font = `${weight} ${size}px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(s, cx, cy); g.restore();
+}
+
+const SCENES = [
+  { id:'sunny',   name:'晴',   icon:0,  temp:26, time:'10:24', cond:'晴',              pop:0,  hours:[[15,27],[18,24]] },
+  { id:'night',   name:'夜晴', icon:10, temp:18, time:'23:15', cond:'夜晴',            pop:0,  hours:[[23,20],[02,18]] },
+  { id:'cloudy',  name:'多云', icon:1,  temp:22, time:'14:30', cond:'多云',            pop:10, hours:[[16,25],[18,23]] },
+  { id:'rain',    name:'雨',   icon:3,  temp:22, time:'15:24', cond:'雨 · 降水 60%',    pop:60, hours:[[17,21],[18,20]] },
+  { id:'heavy',   name:'大雨', icon:4,  temp:20, time:'16:10', cond:'大雨 · 降水 90%',  pop:90, hours:[[18,19],[19,19]] },
+  { id:'thunder', name:'雷雨', icon:5,  temp:21, time:'20:12', cond:'雷雨 · 降水 85%',  pop:85, hours:[[21,20],[22,20]] },
+  { id:'snow',    name:'雪',   icon:6,  temp:-2, time:'09:20', cond:'雪 · 降水 80%',    pop:80, hours:[[10,-1],[11,0]]  },
+];
+const dens = pop => 0.45 + 0.55 * pop / 100;
+
+// ---- Home tile (tile_draw + home's title slot + TimeText) ----
+function drawTile(canvas, s) {
+  const g = canvas.getContext('2d');
+  g.clearRect(0,0,W,W);
+  g.save(); g.beginPath(); g.arc(C,C,C,0,TAU); g.clip();
+  g.fillStyle = '#000'; g.fillRect(0,0,W,W);
+  scene_back(g, s.id, 8.0, dens(s.pop));
+  const ink = INK[s.id], acc = ACC[s.id], isScene = true;
+  // TimeText (top arc centre) + title slot (y78): app icon 40 + name
+  mid(g, '3:37', C, 54, 26, NUM, 0xffffff, 0.90, 600);
+  g.save(); g.globalAlpha = 0.9;
+  wx_icon(g, s.id, 200, 78, 34, acc);
+  g.restore();
+  mid(g, '天气', 260, 78, 28, CN, ink, 1, 500);
+  // tile_draw's content (main slot y110…340): three balanced tiers
+  const cond = ['rain','heavy','thunder','snow'].includes(s.id) ? s.cond : s.name + ' · 更新 ' + s.time;
+  mid(g, cond, C, 138, 24, CN, ink, 0.78, 500);
+  mid(g, s.temp + '°', C, 212, 100, NUM, ink, 1, 600);
+  const px=72, py=276, pw=322, ph=62, pr=31;
+  g.globalAlpha = 0.16; g.fillStyle = css(ink); rrect(g, px, py, pw, ph, pr); g.fill();
+  g.globalAlpha = 0.34; g.fillStyle = '#080c14'; rrect(g, px+1, py+1, pw-2, ph-2, pr-1); g.fill();
+  g.globalAlpha = 0.12; g.fillStyle = css(ink);
+  for (const k of [1,2]) g.fillRect(px + pw/3*k - 0.5, py+16, 1, ph-32);
+  const labels = ['现在', s.hours[0][0]+'时', s.hours[1][0]+'时'];
+  const temps = [s.temp, s.hours[0][1], s.hours[1][1]];
+  for (let i=0;i<3;i++) {
+    const cx = px + pw/3*(i+0.5);
+    mid(g, labels[i], cx, py+16, 19, CN, ink, 0.78, 500);
+    mid(g, temps[i] + '°', cx, py+44, 31, NUM, ink, 1, 600);
+  }
+  g.globalAlpha = 1;
+  // page indicator dots (at 6 o'clock while paging) — omitted at rest
+  g.restore();
+  // outside glass black (already black)
+}
+
+// ---- Weather App main screen (main_draw) ----
+function drawApp(canvas, s) {
+  const g = canvas.getContext('2d');
+  g.clearRect(0,0,W,W);
+  g.save(); g.beginPath(); g.arc(C,C,C,0,TAU); g.clip();
+  g.fillStyle = '#000'; g.fillRect(0,0,W,W);
+  const t = 8.4;
+  scene_back(g, s.id, t, dens(s.pop));
+  const ink = INK[s.id], acc = ACC[s.id];
+  // TimeText
+  mid(g, '3:37', C, 54, 26, NUM, 0xffffff, 0.90, 600);
+  // main_draw: same three-tier layout as the tile, with the full-size capsule
+  const cond = ['rain','heavy','thunder','snow'].includes(s.id) ? s.cond : s.name + ' · 更新 ' + s.time;
+  mid(g, cond, C, 138, 24, CN, ink, 0.78, 500);
+  mid(g, s.temp + '°', C, 212, 100, NUM, ink, 1, 600);
+  // draw_hourly: capsule 298x68 at y280, r34
+  const px=84, py=280, pw=298, ph=68, pr=34;
+  g.globalAlpha = 0.16; g.fillStyle = css(ink); rrect(g, px, py, pw, ph, pr); g.fill();
+  g.globalAlpha = 0.34; g.fillStyle = css(0x080c14); rrect(g, px+1, py+1, pw-2, ph-2, pr-1); g.fill();
+  const cols = 3, colw = pw/cols;
+  for (let k=1;k<cols;k++) { g.globalAlpha = 0.12; g.fillStyle = css(ink); g.fillRect(px+colw*k-0.5, py+18, 1, ph-36); }
+  const labels = ['现在', s.hours[0][0]+'时', s.hours[1][0]+'时'];
+  const temps  = [s.temp, s.hours[0][1], s.hours[1][1]];
+  for (let i=0;i<cols;i++) {
+    const cx = px + colw*(i+0.5);
+    mid(g, labels[i], cx, py+20, 24, CN, ink, 0.78, 500);
+    mid(g, temps[i] + '°', cx, py+46, 37, NUM, ink, 1, 700);
+  }
+  scene_front(g, s.id, t, dens(s.pop));
+  g.restore();
+}
+
+let cur = 'rain';
+function render() {
+  const s = SCENES.find(x => x.id === cur);
+  drawTile(document.getElementById('tile'), s);
+  drawApp(document.getElementById('app'), s);
+  document.querySelectorAll('#bar button').forEach(b => b.classList.toggle('on', b.dataset.id === cur));
+}
+const bar = document.getElementById('bar');
+for (const s of SCENES) {
+  const b = document.createElement('button'); b.dataset.id = s.id; b.textContent = s.name;
+  b.onclick = () => { cur = s.id; render(); }; bar.appendChild(b);
+}
+render();
+</script>
+</body>
+</html>

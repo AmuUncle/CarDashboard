@@ -36,12 +36,37 @@ static const char *scene_name(int fx)
     }
 }
 
+// Tier 1 of both the app page and the tile: condition + precipitation (rain/snow) or update time. Icons without a
+// scene keep a small icon beside the text, centred as a group with the measured text width.
+static void draw_cond_line(const fig_xf_t *f, float a, const fig_weather_now_t *n, int fx,
+                           fig_color_t dim, fig_color_t accent, float dimA, float y)
+{
+    char b[40];
+    if (fx >= 0) {
+        const char *cond = scene_name(fx);
+        if (n->count > 0 && (fx == FIG_WFX_RAIN || fx == FIG_WFX_HEAVY || fx == FIG_WFX_THUNDER || fx == FIG_WFX_SNOW))
+            snprintf(b, sizeof b, "%s · 降水 %d%%", cond, (int)n->hours[0].pop);
+        else
+            snprintf(b, sizeof b, "%s · 更新 %s", cond, n->time);
+        fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, b, f, FIG_REF_C, y, dim, a * dimA);
+    } else {
+        snprintf(b, sizeof b, "更新 %s", n->time);
+        const fig_text_layer_t *tl = fig_text_layer(&FIG_TYPE_CN_BODY_SMALL, b, 0, 1, FIG_TEXT_LEFT);
+        float tw = tl ? tl->box_w : 0;
+        float x0 = FIG_REF_C - (28.0f + 8.0f + tw) / 2;
+        fig_icon(f, wx_icon(n->icon), x0 + 14.0f, y, 28, accent, a);
+        if (tl) fig_layer(tl, f, x0 + 36.0f, y - tl->box_h / 2, dim, a * dimA);
+    }
+}
+
 // The hourly forecast as the mockup's pill (docs/mockups/weather-fx.html): a translucent dark capsule with a hairline
 // highlight, up to three columns (现在 / next two hours), each a small dim label over a bold temperature, thin vertical
 // dividers between them. One column is "现在" alone; two or three split the capsule evenly.
-static void draw_hourly(const fig_xf_t *f, float a, const fig_weather_now_t *n, fig_color_t ink)
+static void draw_hourly(const fig_xf_t *f, float a, const fig_weather_now_t *n, fig_color_t ink, bool compact)
 {
-    const float px = 84.0f, py = 280.0f, pw = 298.0f, ph = 68.0f, pr = 34.0f;
+    const float px = compact ? 72.0f : 84.0f, py = compact ? 276.0f : 280.0f;
+    const float pw = compact ? 322.0f : 298.0f, ph = compact ? 62.0f : 68.0f, pr = ph * 0.5f;
+    const float dy = compact ? 16.0f : 18.0f;
     const int cols = 1 + (n->count > 0) + (n->count > 1);
     // The panel: a hairline ring in ink at low alpha, then the dark fill 1 px inside it (no stroke API, so the ring shows
     // only where the inner rect leaves it uncovered).
@@ -49,8 +74,11 @@ static void draw_hourly(const fig_xf_t *f, float a, const fig_weather_now_t *n, 
     fig_rrect(f, px + 1.0f, py + 1.0f, pw - 2.0f, ph - 2.0f, pr - 1.0f, fig_hex(0x080C14), a * 0.34f);
     const float colw = pw / cols;
     for (int k = 1; k < cols; k++)
-        fig_rrect(f, px + colw * k - 0.5f, py + 18.0f, 1.0f, ph - 36.0f, 0.5f, ink, a * 0.12f);
-    const fig_text_style_t tv = fig_text_scaled(&FIG_TYPE_NUMERAL_SMALL_PROMINENT, 0.62f);
+        fig_rrect(f, px + colw * k - 0.5f, py + dy, 1.0f, ph - 2.0f * dy, 0.5f, ink, a * 0.12f);
+    const fig_text_style_t lb = compact ? fig_text_scaled(&FIG_TYPE_CN_BODY_EXTRA_SMALL, 0.95f)
+                                        : FIG_TYPE_CN_BODY_SMALL;
+    const fig_text_style_t tv = fig_text_scaled(&FIG_TYPE_NUMERAL_SMALL_PROMINENT, compact ? 0.52f : 0.62f);
+    const float ly = py + (compact ? 16.0f : 20.0f), vy = py + (compact ? 44.0f : 46.0f);
     for (int i = 0; i < cols; i++) {
         const float cx = px + colw * (i + 0.5f);
         char b[16];
@@ -63,9 +91,9 @@ static void draw_hourly(const fig_xf_t *f, float a, const fig_weather_now_t *n, 
             snprintf(b, sizeof b, "%d时", (int)h->hour);
             temp = h->temp;
         }
-        fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, b, f, cx, py + 20.0f, ink, a * 0.78f);
+        fig_text_mid(&lb, b, f, cx, ly, ink, a * 0.78f);
         snprintf(b, sizeof b, "%d°", temp);
-        fig_text_mid(&tv, b, f, cx, py + 46.0f, ink, a);
+        fig_text_mid(&tv, b, f, cx, vy, ink, a);
     }
 }
 
@@ -83,71 +111,52 @@ static void main_draw(const fig_xf_t *f, float a)
         return;
     }
 
-    // With a scene (PLAN-028): scene background behind the UI, front particles/lightning after it, scene ink and
-    // accent for contrast, and no centred icon (the condition line takes its place). Without one (2/7/8/9 or an
-    // unknown icon): the original layout and theme roles.
+    // The app page and the home tile share the same three-tier layout: condition (y138), big temperature (y212) and
+    // the hourly pill at the foot. The app keeps the larger pill (24/37 px) and front particles/lightning; the tile
+    // uses the compact pill to fit its y110..340 slot. Icons without a scene keep the theme roles.
     const int fx = fig_weather_fx_scene();
     const bool scene = fx >= 0;
     if (scene) fig_weather_fx_page_back(f, a);
     const fig_color_t ink = scene ? fig_weather_fx_ink() : th->onSurface;
     const fig_color_t dim = scene ? fig_weather_fx_ink() : th->onSurfaceVariant;
     const fig_color_t accent = scene ? fig_weather_fx_accent() : th->primary;
-    const float dimA = scene ? 0.68f : 1.0f;
+    const float dimA = scene ? 0.78f : 1.0f;
 
+    draw_cond_line(f, a, n, fx, dim, accent, dimA, 138.0f);
     char b[40];
-
-    if (scene) {
-        snprintf(b, sizeof b, "更新 %s", n->time);
-        fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, b, f, FIG_REF_C, 96, dim, a * dimA);
-        snprintf(b, sizeof b, "%d°", (int)n->temp);
-        fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, b, f, FIG_REF_C, 172, ink, a);
-        const char *cond = scene_name(fx);
-        if (n->count > 0 && (fx == FIG_WFX_RAIN || fx == FIG_WFX_HEAVY || fx == FIG_WFX_THUNDER || fx == FIG_WFX_SNOW))
-            snprintf(b, sizeof b, "%s · 降水 %d%%", cond, (int)n->hours[0].pop);
-        else
-            snprintf(b, sizeof b, "%s", cond);
-        fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, b, f, FIG_REF_C, 232, ink, a);
-        fig_divider(f, a, FIG_REF_C - 96, 258, 192);
-    } else {
-        fig_icon(f, wx_icon(n->icon), FIG_REF_C, 108, FIG_ICON_SIZE_XL, accent, a);
-        snprintf(b, sizeof b, "%d°", (int)n->temp);
-        fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, b, f, FIG_REF_C, 178, ink, a);
-        snprintf(b, sizeof b, "更新 %s", n->time);
-        fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, b, f, FIG_REF_C, 238, dim, a * dimA);
-        fig_divider(f, a, FIG_REF_C - 96, 260, 192);
-    }
-
-    // The next hours: the translucent pill (现在 · next two hours), the mockup's layout for the foot of the page.
-    draw_hourly(f, a, n, ink);
+    snprintf(b, sizeof b, "%d°", (int)n->temp);
+    fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, b, f, FIG_REF_C, 212.0f, ink, a);
+    draw_hourly(f, a, n, ink, false);
 
     if (scene) fig_weather_fx_page_front(f, a);
 }
 static const fig_screen_t MAIN = { .name = "weather", .app = &WEATHER_APP, .step = main_step, .draw = main_draw };
 
-// ===== the tile: icon + temperature; a tap opens the app =====
+// ===== the tile: three balanced tiers inside the y110..340 content slot (condition, temperature, hourly pill) =====
 
 static void tile_draw(const fig_xf_t *f, float a)
 {
     const fig_theme_t *th = fig_theme();
     const fig_weather_now_t *n = fig_weather_now();
     if (!n) {
-        fig_icon(f, FIG_ICON_PARTLY_CLOUDY_DAY, FIG_REF_C, 104, 56, th->primary, a);
-        fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, "等待蓝牙数据", f, FIG_REF_C, 242, th->onSurface, a);
+        fig_icon(f, FIG_ICON_PARTLY_CLOUDY_DAY, FIG_REF_C, 180, 56, th->primary, a);
+        fig_text_mid(&FIG_TYPE_CN_TITLE_SMALL, "等待蓝牙数据", f, FIG_REF_C, 270, th->onSurface, a);
         return;
     }
-    // PLAN-028: match the app page's look — the scene art behind (a still frame: the tile has no .step of its own)
-    // and the scene ink/accent over it; icons without a scene keep the theme roles.
-    const bool scene = fig_weather_fx_scene() >= 0;
+    // Match the app page's look: the still scene art behind (the tile has no .step of its own) and the scene ink
+    // over it; icons without a scene keep the theme roles. The title slot already carries the app icon, so no
+    // second weather icon here — the content spreads over the whole slot instead of bunching at the top.
+    const int fx = fig_weather_fx_scene();
+    const bool scene = fx >= 0;
     if (scene) fig_weather_fx_tile_back(f, a);
     const fig_color_t ink = scene ? fig_weather_fx_ink() : th->onSurface;
     const fig_color_t dim = scene ? fig_weather_fx_ink() : th->onSurfaceVariant;
     const fig_color_t accent = scene ? fig_weather_fx_accent() : th->primary;
-    char b[24];
-    fig_icon(f, wx_icon(n->icon), FIG_REF_C, 104, 56, accent, a);
+    char b[40];
+    draw_cond_line(f, a, n, fx, dim, accent, scene ? 0.78f : 1.0f, 138.0f);
     snprintf(b, sizeof b, "%d°", (int)n->temp);
-    fig_text_mid(&FIG_TYPE_NUMERAL_MEDIUM, b, f, FIG_REF_C, 180, ink, a);
-    snprintf(b, sizeof b, "更新 %s", n->time);
-    fig_text_mid(&FIG_TYPE_CN_BODY_EXTRA_SMALL, b, f, FIG_REF_C, 226, dim, a * (scene ? 0.68f : 1.0f));
+    fig_text_mid(&FIG_TYPE_NUMERAL_LARGE, b, f, FIG_REF_C, 212.0f, ink, a);
+    draw_hourly(f, a, n, ink, true);
 }
 static void tile_tap(float x, float y) { (void)x; (void)y; fig_nav_open_from(FIG_REF_C, FIG_REF_C, 120); fig_nav_push(&MAIN, FIG_ENTER_PUSH); }
 static const fig_tile_t TILE = { .draw = tile_draw, .tap = tile_tap };
