@@ -14,13 +14,16 @@ struct HYCSnapshotProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HYCSnapshotEntry) -> Void) {
+        WidgetSnapshot.ensureLocalMarker()
         completion(HYCSnapshotEntry(date: Date(), snapshot: WidgetSnapshot.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HYCSnapshotEntry>) -> Void) {
+        WidgetSnapshot.ensureLocalMarker()
         let now = Date()
         let entry = HYCSnapshotEntry(date: now, snapshot: WidgetSnapshot.load())
-        let next = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
+        // 主 App 变化时会主动 reloadTimelines；30 秒兜底轮询，兼顾及时性与 WidgetKit 刷新预算
+        let next = now.addingTimeInterval(30)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 }

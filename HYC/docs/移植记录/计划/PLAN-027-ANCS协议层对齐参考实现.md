@@ -39,24 +39,26 @@
 | CP 请求 | `request_attrs()` 在帧循环直接 `ble_gattc_write_flat`，无队列/无超时 | 8 槽 CP 队列 + 单条 in-flight + 5 s 超时；`ble_gattc_*` 全部留在 NimBLE host task，由 NPL event 驱动（带 `s_cp_ev_queued` 防重复入队） |
 | 属性请求 | 仅 AppIdentifier(0)+Title(1,max40)，正文恒空 | AppIdentifier(0)、Title(1,64)、Subtitle(2,64)、Message(3,128)、MessageSize(4)、Date(5)，并按 `EventFlags` 动态附加 PositiveActionLabel(6)/NegativeActionLabel(7) |
 | App 显示名 | 硬编码英文匹配 5 个 Bundle ID | `GetAppAttributes` 查询 + 16 槽 PSRAM 缓存（跨重连保留），回退链：缓存 → 硬编码映射 → Title → 分类中文名；不阻塞首条上屏（首条先回退名，异步预热缓存） |
-| DS 分片重组 | 768 B PSRAM，按 `s_ds_len==0` 判断完成（跨包会误判） | 1024 B PSRAM，按**属性计数**判断完成（6+Pos+Neg），不完整尾部保留等下一包；`CommandID=1` 的 App 属性响应单独解析 |
-| 队列包长 | 8×256 B | 6×512 B（适配 `ATT_PREFERRED_MTU=517`，DS 单包可能 >256 B） |
-| 去重 | 仅过滤 `PREEXIST`/`SILENT` 标志 | 追加 64 个已上报 UID 的环形去重 |
-| 文本截断 | CP 侧 `utf8_copy`，`notify.c` 仍 `snprintf` 直接截 | `fig_bt_ancs.c` 与 `notify.c` 均 UTF-8 边界安全，正文按「Title：Message」拼接，Message 被截断时补「…」 |
-| 日志 | 每条 NS/DS/CP 均 `ESP_LOGI` | 仅状态变化/错误/每通知一行 `notify uid=... title=...`；`ancs` 命令输出 `state/available/subscribed/events/ds_packets/notifies/last_uid/retries` |
+| DS 分片重组 | 768 B PSRAM，按 `s_ds_len==0` 判断完成（跨包会误判） | 1024 B PSRAM，**原始字节连续拼接**（仅首包带 CommandID+UID），短包（`<MTU-3`）或 500 ms 空闲超时后整体一次解析；归属看 `s_cp_active`，属性流边界完整即上屏，不依赖固定属性计数；`s_ds_buf` 所有权只归帧循环（见 §8） |
+| 队列包长 | 8×256 B | 6×517 B（适配 `ATT_PREFERRED_MTU=517`，DS notify 负载上限 514 B） |
+| 去重 | 仅过滤 `PREEXIST`/`SILENT` 标志 | 追加 64 个已上报 UID 的环形去重（带有效位，`uid=0` 亦可去重） |
+| 文本截断 | CP 侧 `utf8_copy`，`notify.c` 仍 `snprintf` 直接截 | `fig_bt_ancs.c` 与 `notify.c` 均 UTF-8 边界安全，正文按「Title：Message」拼接，Message 字符数超 `MessageSize` 时补「…」 |
+| 日志 | 每条 NS/DS/CP 均 `ESP_LOGI` | 仅状态变化/错误/每通知一行 `notify uid=... title=...`；`ancs` 命令输出 `state/available/subscribed/events/ds_packets/notifies/last_uid/parse_uid/ds_len/mtu/retries` |
 
 ## 4. 线程模型与内存预算
 
 - **NimBLE host task**：GATT 发现/订阅状态机、CP 队列出队与 `ble_gattc_write_flat`、重试 callout、写回调；`s_q` 与 `s_cp_q` 由 `portMUX_TYPE` 保护。
 - **帧循环（core0 UI 任务）**：`fig_bt_ancs_pump()` 每帧最多消费 6 个 NS/DS 包，做 DS 重组、属性解析、`fig_notify()`；CP 入队只写内存 + `ble_npl_eventq_put` 投递事件，不直接调 `ble_gattc_*`。
 - **内存增量**（PLAN-020 目标：Internal 剩余 ≥80K / 最低 ≥40K；PSRAM 剩余 ≥1536K / 最低 ≥1024K）：
-  - Internal DRAM 静态 ≈ 4.3 KiB（`s_q` 3.1K + `s_cp_q`/`s_cp_active` 0.5K + `s_note` 0.28K + UID 去重 0.25K + 句柄/事件/标量 ≈0.2K），比原版约 +2.0 KiB；
-  - PSRAM 按需 ≈ 2.2 KiB（`s_ds_buf` 1K + 16 槽 `s_app_cache` 1.15K），比原版约 +1.4 KiB；断链释放 `s_ds_buf`，保留 `s_app_cache`。
+  - Internal DRAM 静态 ≈ 4.4 KiB（`s_q` 3.1K + `s_cp_q`/`s_cp_active` 0.5K + `s_note` 0.28K + UID 去重 0.25K + 有效位 0.06K + 句柄/事件/标量 ≈0.2K），比原版约 +2.1 KiB；
+  - PSRAM 按需 ≈ 2.2 KiB（`s_ds_buf` 1K + 16 槽 `s_app_cache` 1.15K），比原版约 +1.4 KiB；`s_ds_buf` 常驻复用（不在 host task 释放），保留 `s_app_cache` 跨重连。
 
 ## 5. 改动文件
 
-- `HYC/components/figos/bt/fig_bt_ancs.c`：协议层重写（串行状态机、CP 队列、完整属性、App 显示名缓存、DS 计数解析、UID 去重、UTF-8 安全、精简日志）。
+- `HYC/components/figos/bt/fig_bt_ancs.c`：协议层重写（串行状态机、CP 队列、完整属性、App 显示名缓存、DS 原始分片重组、UID 去重、UTF-8 安全、精简日志）。
+- `HYC/components/figos/bt/fig_bt.c` / `include/fig_bt_internal.h`：`BLE_GAP_EVENT_MTU` 同步协商 MTU 给 ANCS 短包判定。
 - `HYC/components/figos/sys/notify.c`：`keep()` 与 `fig_notify_with()` 的 `snprintf` 改为 UTF-8 边界安全 `utf8_copy()`（履行 PLAN-026 §2.4）。
+- `HYC/components/figos/sys/home.c`：通知中心卡片标题/正文改用 `FIG_TYPE_CN_*`（§7）。
 
 ## 6. 验收标准（用户本地执行）
 
@@ -73,3 +75,24 @@
 - **字库核对**：`tools/fonts/3500+symbols.txt`（3733 字）对用户真机日志中的 164 个不同汉字覆盖率 100%（缺失 0），无需重建字库或补字。
 - **修复**：`home.c` 四处字体角色改为 `FIG_TYPE_CN_TITLE_MEDIUM` / `FIG_TYPE_CN_BODY_MEDIUM`，`card_height()` 与 `note_item()` 保持同一角色以免行高不一致导致裁切。仅改 4 行，不触碰 BLE/广播/配对/CMake/分区。
 - **复验**：重新编译烧录后右滑通知中心，确认卡片标题与正文中文正常、无裁切；若个别生僻字仍为方块，再按 `tools/cn.conf` 思路补字重建 `HarmonyOSSansSC-24.ttf`（不改字体角色）。
+
+## 8. 协议层复核与修订（2026-12-28）
+
+对照 `ancs-nimble-verify/main/main.c:650-671` 逐行复核 PLAN-027 提交，确认并修复以下问题（仅静态检查，**未编译/未烧录/未提交**）：
+
+### P0
+1. **DS 分片重组不可用**：旧实现在 pump 守卫 `p.data[0] == 0/1`、把续包当新响应、解析中 `memmove` 剥头；苹果只有首包带 CommandID+UID，续包是原始续字节。改为原始字节连续追加，短包（`< MTU-3`）或 500 ms 空闲超时后整体解析，归属按 `s_cp_active` 校验，短包/超时为结束条件而非固定属性计数。
+2. **`s_note` 单例被 NS 提前清零**：旧实现每条 `EVT_ADDED` 都 `memset(&s_note)`，会冲掉上一条尚在重组的字段。清零移到 `ds_parse()` 开始解析新响应时。
+3. **断链跨任务释放 `s_ds_buf`**：旧 `fig_bt_ancs_reset()` 在 NimBLE host task 上 `heap_caps_free(s_ds_buf)`，与帧循环 `ds_parse()` 竞争。改为 `s_ds_buf` 所有权只归帧循环，reset 仅清 `s_ds_len` 退役在途响应。
+
+### P1
+- `ANCS_Q_MAX` 512 → 517，避免 514 B 满长分片被静默丢弃。
+- 删除全局 `s_app_query`，`GetAppAttributes` 响应改用 `s_cp_active.app_id` 归属缓存；空名/失败记负缓存，避免每条通知重复查询。
+- `ANCS_DS_IDLE_S` 0.30 → 0.50 s（对齐参考实现 500 ms 完成定时器）；`BLE_GAP_EVENT_MTU` 同步 `s_mtu`，并支持从大包自愈。
+- 完成条件不再要求固定 `6+Pos+Neg`，改为属性流边界完整即上屏（iOS 省略属性不再卡到 5 s 超时）；半截属性超时仍丢弃。`Subtitle/Date/ActionLabel`、`Modified/Removed` 仍按「只读最近 Added」界定，未消费。
+
+### P2
+- `process_cp()` 写失败补 `cp_finish()`，避免队列停滞。
+- `start()`/`reset()` 不再清 `s_cp_ev_queued`，防止已投递的 `s_cp_ev` 与重复入队形成双投递；补清 `s_parse_uid`/`s_attr_got`/`s_seen_head`/`s_mtu`。
+- `emit_note()` 用 UTF-8 字符数比对 `MessageSize`（原用 `strlen` 字节数，中文必误判「…」），补 `n > 0` 防 `body[-1]` 越界读。
+- `uid_seen_add()` 加 `s_seen_valid[]` 有效位，支持 `uid=0`；`ancs` 诊断输出增加 `parse_uid/ds_len/mtu`。

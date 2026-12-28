@@ -18,6 +18,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 
+#include "board.h"                        // board_battery / board_battery_mv / board_caps
 #include "fig_console.h"
 #include "fig_dialog.h"
 #include "fig_icons.h"
@@ -61,6 +62,7 @@ volatile bool fig_bt_authenticated;
 volatile uint16_t fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 volatile uint32_t fig_bt_epoch;
 volatile uint32_t fig_bt_last_rx_ms;
+volatile uint32_t fig_bt_app_rx_ms;
 uint8_t fig_bt_own_addr_type;
 
 // All timers here are short (< 2 min) millisecond deltas. 32-bit values avoid torn reads between
@@ -126,6 +128,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_authenticated = false;
         fig_bt_epoch++;
         fig_bt_last_rx_ms = now_ms();
+        fig_bt_app_rx_ms = 0;
         s_pair_req = false;
         s_pair_code = 0;                       // every pairing gets a fresh 6-digit code
         s_pair_locked = !pairing_allowed();
@@ -149,6 +152,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         fig_bt_connected = false;
         fig_bt_authenticated = false;
         fig_bt_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        fig_bt_app_rx_ms = 0;
         fig_bt_set_tx_subscribe(false);
         fig_bt_ancs_reset();              // PLAN-026: drop ANCS subscriptions, queue and reassembly
         logring_ble_disable();            // PLAN-024: stop the remote log stream on disconnect
@@ -233,6 +237,7 @@ int fig_bt_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_MTU:
         ESP_LOGI(TAG, "MTU=%d", event->mtu.value);
+        fig_bt_ancs_mtu(event->mtu.value);   // PLAN-027: short-fragment detection for DS reassembly
         return 0;
     case BLE_GAP_EVENT_NOTIFY_RX:
         fig_bt_ancs_notify_rx(event);     // PLAN-026: NS/DS packets -> frame-loop queue
@@ -292,9 +297,9 @@ const char *fig_bt_app_ver(void) { return s_app_ver; }
 
 void fig_bt_diag(void)
 {
-    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d bonds=%d last_rx_ms=%" PRIu32 " app_ver=%s\n",
+    printf("@OK ble name=%s connected=%d authenticated=%d subscribed=%d app_online=%d bonds=%d last_rx_ms=%" PRIu32 " app_ver=%s\n",
            fig_bt_name(), (int)fig_bt_connected, (int)fig_bt_authenticated,
-           (int)fig_bt_tx_subscribed(), bond_count(), fig_bt_last_rx(), s_app_ver);
+           (int)fig_bt_tx_subscribed(), (int)fig_bt_app_online(), bond_count(), fig_bt_last_rx(), s_app_ver);
 }
 
 static void cmd_ble(const char *a, const char *b)
@@ -362,11 +367,76 @@ uint32_t fig_bt_last_rx(void)
     return (uint32_t)fig_bt_last_rx_ms;
 }
 
+bool fig_bt_app_online(void)
+{
+    if (!fig_bt_connected || !fig_bt_authenticated || !fig_bt_tx_subscribed()) return false;
+    uint32_t at = fig_bt_app_rx_ms;
+    return at != 0 && (uint32_t)(now_ms() - at) < 40000U;
+}
+
 void fig_bt_pump(void)
 {
     fig_bt_rx_pump();
     fig_bt_ancs_pump();                   // PLAN-026: parse queued NS/DS frames, call fig_notify()
     logring_ble_pump();                   // PLAN-024: at most one throttled "#LG," packet per frame
+}
+
+// PLAN-013: battery report to the App, same wire format as MotoNav's BatteryPolling.h:
+//   "V,<pct>,<charging>,<usb>,<mv>"   (pct -1 = no battery: the App drops its battery badge)
+// Polled every 5 s on the frame loop; sent when pct/charging/usb changes or every 60 s as a keepalive.
+// AXP2101 occasionally returns no-battery for one read: keep the last valid pct for two misses, as MotoNav
+// v7.2 does. Batched per authenticated link: a new link starts with s_bat_tx=false so it sends at once.
+static bool s_bat_polled;
+static uint32_t s_bat_poll_ms;
+static int s_bat_pct = -1;
+static int s_bat_miss;
+static bool s_bat_usb, s_bat_chg;
+static uint16_t s_bat_mv;
+static bool s_bat_tx;
+static int s_bat_tx_pct = -1;
+static bool s_bat_tx_usb, s_bat_tx_chg;
+static uint32_t s_bat_tx_ms;
+
+static void battery_report(uint32_t now)
+{
+    if (!(board_caps() & BOARD_CAP_BATTERY)) return;
+    if (!fig_bt_connected || !fig_bt_authenticated || !fig_bt_tx_subscribed()) {
+        s_bat_tx = false;
+        s_bat_polled = false;
+        s_bat_miss = 0;
+        return;
+    }
+    if (s_bat_polled && now - s_bat_poll_ms < 5000U) return;
+    s_bat_polled = true;
+    s_bat_poll_ms = now;
+
+    bool usb = false, chg = false;
+    int pct = board_battery(&usb, &chg);
+    int mv = board_battery_mv();
+    if (pct < 0) {
+        if (s_bat_pct >= 0 && ++s_bat_miss < 3) pct = s_bat_pct;
+        else s_bat_miss = 0;                          // really no battery: report -1
+    } else {
+        s_bat_miss = 0;
+    }
+    s_bat_pct = pct;
+    s_bat_usb = usb;
+    s_bat_chg = chg;
+    if (mv > 0) s_bat_mv = (uint16_t)mv;
+
+    bool changed = !s_bat_tx || pct != s_bat_tx_pct || chg != s_bat_tx_chg || usb != s_bat_tx_usb;
+    if (!changed && now - s_bat_tx_ms < 60000U) return;
+
+    char msg[40];
+    int n = snprintf(msg, sizeof msg, "V,%d,%d,%d,%u", pct, s_bat_chg ? 1 : 0, s_bat_usb ? 1 : 0, (unsigned)s_bat_mv);
+    if (n <= 0 || n >= (int)sizeof msg) return;
+    if (fig_bt_notify((const uint8_t *)msg, (uint16_t)n) == 0) {
+        s_bat_tx = true;
+        s_bat_tx_pct = pct;
+        s_bat_tx_usb = usb;
+        s_bat_tx_chg = chg;
+        s_bat_tx_ms = now;
+    }
 }
 
 void fig_bt_tick(void)
@@ -396,6 +466,8 @@ void fig_bt_tick(void)
             s_auth_notifies++;
         }
     }
+
+    battery_report(now);
 
     if (s_pair_alert_open && !fig_alert_up()) {
         s_pair_alert_open = false;                // the user dismissed it; a later passkey can open a new one

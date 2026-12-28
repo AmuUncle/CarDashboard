@@ -31,6 +31,9 @@ int fig_bt_notify(const uint8_t *data, uint16_t len);
 bool fig_bt_is_connected(void);
 bool fig_bt_is_authenticated(void);
 uint32_t fig_bt_last_rx(void);
+/// App is live: link authenticated, TX subscribed, and the phone wrote within the heartbeat window
+/// (iOS sends P every 2 s in foreground, 25 s in background; 40 s covers the slow tick).
+bool fig_bt_app_online(void);
 
 /// Print the BLE link state as one `@OK ble ...` line (the `ble` console command and the `$DIAG` aggregate share it).
 void fig_bt_diag(void);

@@ -28,6 +28,7 @@ extern volatile bool fig_bt_authenticated;
 extern volatile uint16_t fig_bt_conn_handle;
 extern volatile uint32_t fig_bt_epoch;
 extern volatile uint32_t fig_bt_last_rx_ms;
+extern volatile uint32_t fig_bt_app_rx_ms;   // last write actually received from the phone App (0 = none on this link)
 extern uint8_t fig_bt_own_addr_type;
 
 void fig_bt_gatt_init(void);
@@ -57,6 +58,7 @@ const char *fig_bt_app_ver(void);
 /// PLAN-026: ANCS GATT Client (callbacks on NimBLE host task, parsing on the frame loop).
 void fig_bt_ancs_start(uint16_t conn);
 void fig_bt_ancs_reset(void);
+void fig_bt_ancs_mtu(uint16_t mtu);
 void fig_bt_ancs_notify_rx(const struct ble_gap_event *event);
 void fig_bt_ancs_pump(void);
 /// PLAN-029: send ANCS PerformNotificationAction for an IncomingCall (0 answer, 1 decline).

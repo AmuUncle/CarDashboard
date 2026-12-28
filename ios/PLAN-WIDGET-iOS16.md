@@ -51,7 +51,7 @@
 | `ios/MotoNavWidget/Info.plist` | 新增，`NSExtensionPointIdentifier = com.apple.widgetkit-extension` |
 | `ios/MotoNavWidget/MotoNavWidget.entitlements` | 新增，仅声明 App Group（不含私有 entitlement） |
 | `ios/MotoNav.xcodeproj/project.pbxproj` | 新增 `MotoNavWidget` target、Sources/Frameworks/Resources、Embed Foundation Extensions、TargetDependency、Debug/Release 配置与 entitlements 引用 |
-| `.github/workflows/ios-build.yml` | 不改（`ditto` 整包拷贝会自动带上 `PlugIns/MotoNavWidget.appex`） |
+| `.github/workflows/ios-build.yml` | 打包末尾用 ad-hoc `codesign` 给主 App 与 Widget MachO 嵌入 `TROLLTROLL` + App Group entitlements，并输出 `codesign -d --entitlements` 校验 |
 | `TASKS.md` | 登记 T-137 |
 
 ## 5. 真机验收清单（用户侧执行）
@@ -78,3 +78,11 @@
 1. 确认 **Widget 扩展的 entitlements 不含任何 unsandbox 私有 entitlement**；
 2. 仅给 Widget 扩展的 MachO（不是主 App）用 `ldid` 补签 `com.apple.private.security.container-required = com.u238zyc.hyc.widget`，再由巨魔重装；
 3. 重装后在巨魔设置里「Rebuild Icon Cache / Reload App Registrations」。
+
+## 附录 B：2026-12-26/27 真机复盘与最终修复
+
+- **现象**：Widget 扩展被巨魔正常加载（小/中尺寸均显示），但全部停在「尚未收到 App 快照 / 等待快照」，即 `WidgetSnapshot.load()` 返回 nil。
+- **根因 1（决定性）**：CI 用 `CODE_SIGNING_ALLOWED=NO` + 删 `_CodeSignature` + `strip -S`，entitlements 从未嵌入 MachO。TrollStore `RootHelper/main.m signApp()` 只 `dumpEntitlementsFromBinaryAtPath` **保留已有** entitlements，不会主动加 `com.apple.security.application-groups`（主程序全空时 fallback 的 `TROLLTROLL.*` 也不含 App Group）。巨魔是 jailed permasigned，未声明 `no-sandbox` 的 App 会被补 `container-required`，因此主 App 仍在沙盒内，无法扫描 `/var/mobile/Containers/Data/`。
+- **已尝试并证伪的方案 B**（主 App 直写 Widget 沙盒）：因主 App 有沙盒而失败，代码保留作兼容兜底。
+- **最终方案 A**：CI 打包阶段对主 App、Widget MachO 分别 ad-hoc `codesign --force --sign - --entitlements`，写入 `application-identifier = TROLLTROLL.<bundle id>`、`com.apple.developer.team-identifier = TROLLTROLL` 及两组 App Group ID（带/不带 `TROLLTROLL.` 前缀）；巨魔安装时保留这些 entitlements，两端共享容器生效。Swift 侧 `activeGroupID()` 按顺序取首个 `containerURL(forSecurityApplicationGroupIdentifier:) != nil` 的 ID。
+- **诊断码**：无快照时小组件底部显示 `等待快照 · Gx My Fz`——`G`=App Group 授权是否生效、`M`=Widget 沙盒 marker 是否写入、`F`=本地快照文件是否存在。下次真机若仍失败，截图中的这三个标志可直接定位断点。
