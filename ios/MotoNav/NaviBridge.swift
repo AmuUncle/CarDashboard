@@ -186,6 +186,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var lightBase = -1                       // 最近一次算出的前方红绿灯距离（米，-1 = 没有）
     private var lightAt = Date()
     private var lastLightMsg = ""
+    private var lastLightsToTurn = ""                // 到本次转向前经过的红绿灯数（#G，不含转向路口灯）
     // 测速（正在跟踪的测速点）
     private var lastCamMsg = ""
     private var lastCamAt = Date.distantPast
@@ -585,7 +586,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lastSpeedMsg = ""; rerouting = false
         lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeocodeToken &+= 1
         lastCruiseRoadMsg = ""; lastCruiseWarnMsg = ""; lastCruiseJLMsg = ""   // PLAN-034
-        lightBase = -1; lastLightMsg = ""
+        lightBase = -1; lastLightMsg = ""; lastLightsToTurn = ""
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
         lastLaneMsg = ""; lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
@@ -775,6 +776,26 @@ final class NaviBridge: NSObject, ObservableObject {
         let show = d >= 0 && d <= NaviBridge.LIGHT_SHOW_M
         let m = show ? "#g,\((d + 5) / 10 * 10)" : "#g"
         if m != lastLightMsg { lastLightMsg = m; BleLink.shared.send(m) }
+    }
+
+    /// 从当前位置到本次转向路口前会经过几个红绿灯（不含已通过的灯，也不含转向路口本身的灯）。
+    /// 高德把转向动作放在 segs[step] 末尾，link 的 isHadTrafficLights 标在该 link 终点；
+    /// 因此统计当前 link 到倒数第二个 link 终点有灯的条数，最后一个 link 的终点即路口灯，排除。
+    private func lightsBeforeTurn(step: Int, curLink: Int) -> Int? {
+        guard curLink >= 0, let segs = manager.naviRoute?.routeSegments,
+              step >= 0, step < segs.count else { return nil }
+        let ls = segs[step].links
+        guard curLink < ls.count else { return nil }
+        let last = max(curLink, ls.count - 1)
+        var n = 0
+        for k in curLink..<last where ls[k].isHadTrafficLights { n += 1 }
+        return n
+    }
+
+    /// 到本次转向前的红绿灯数："#G,<count>"；未知发裸 "#G" 清除。不受 300 m 显示门槛限制。
+    private func pushLightsToTurn(_ count: Int?) {
+        let m = count.map { "#G,\($0)" } ?? "#G"
+        if m != lastLightsToTurn { lastLightsToTurn = m; BleLink.shared.send(m) }
     }
 
     // MARK: - 测速
@@ -1588,6 +1609,7 @@ extension NaviBridge {
         lightBase = nextLightDist(step: step, curLink: n.currentLinkIndex, stepRemain: n.segmentRemainDistance) ?? -1
         lightAt = Date()
         pushLight(lightBase)
+        pushLightsToTurn(lightsBeforeTurn(step: step, curLink: n.currentLinkIndex))
         setRerouting(false)                             // 有新的导航信息 = 重新规划好了
         info = "图标 \(icon) → \(dir)（角度 \(curAngle.map(String.init) ?? "无")），还有 \(n.segmentRemainDistance) 米" +
             (lightBase >= 0 ? "，红绿灯 \(lightBase) 米" : "")

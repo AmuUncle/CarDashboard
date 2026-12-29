@@ -133,6 +133,7 @@ static void arrows_tick(void)
     s_now.angle = NAN;
     s_now.remain_m = s_now.remain_s = s_now.lights = 0;   // no trip line: just arrow + number + label
     s_now.light_dist = -1;
+    s_now.lights_to_turn = -1;
     s_now.lane_n = 0;                            // calibration shows the glyph alone (MotoNav iconFitAt region full)
     s_now.in_nav = true;                          // force active, even for "A", so the arrive mark previews too
     touch();
@@ -162,6 +163,7 @@ static void demo_tick(void)
     if (step != s_demo_step) {
         fig__cruise_set_road(st->road);
         set_lanes_hex(st->lanes);                 // lanes follow the maneuver, as with the real SDK feed
+        s_now.lights_to_turn = 2 + (step % 3);    // demo value for the "#G" count (turn's own light excluded)
         s_demo_step = step;
     }
 
@@ -188,6 +190,7 @@ static void demo_tick(void)
     s_now.dist = dist;
     s_now.angle = NAN;                                                    // let the HUD rotate the arrow from the dir code
     s_now.light_dist = -1;
+    s_now.lights_to_turn = -1;
     s_now.in_nav = true;
     fig__guidance_set_trip(remain_m, remain_s, lights, total_m);  // 底部进度线与全程环直接用高德总里程计算
 }
@@ -267,6 +270,13 @@ void fig__guidance_set_light(int dist)
     touch();
 }
 
+void fig__guidance_set_lights_to_turn(int count)
+{
+    s_have = true;
+    s_now.lights_to_turn = count < 0 ? -1 : (count > 99 ? 99 : count);
+    touch();
+}
+
 void fig__guidance_set_lanes(const uint8_t *bg, const uint8_t *fr, int n)
 {
     if (n < 0) n = 0;
@@ -306,6 +316,7 @@ void fig__guidance_reset(void)
     memset(&s_now, 0, sizeof s_now);
     s_now.angle = NAN;
     s_now.light_dist = -1;
+    s_now.lights_to_turn = -1;
     s_now.total_m = -1;
     s_have = false;
     s_demo = false;                                       // a pairing change stops the simulated session too
@@ -327,6 +338,7 @@ void fig__guidance_reset(void)
 //   guidance inject <dir> <dist> [angle]    one maneuver frame (dir ∈ S/L/R/SL/SR/U/A), opens the app
 //   guidance trip <remainM> <remainS> [lights] [totalM]   whole-route remaining (m, s, count) and route length (m)
 //   guidance light <dist>                   metres to the next traffic light (negative clears)
+//   guidance turnlights <count>             traffic lights before this turn, excluding the turn's own (negative clears)
 //   guidance speed <kmh> [limit dist]       the arrow page's speed block (#v; with a limit and a distance the
 //                                           speed camera sign too, #k) — both go through fig_cruise, as live frames do
 //   guidance road <name>                    the next road name (into fig_cruise, the HUD reads it back)
@@ -403,6 +415,13 @@ static void cmd_guidance(const char *a, const char *rest)
         printf("@OK guidance light %dm\n", d);
         return;
     }
+    if (!strcmp(w, "turnlights")) {
+        int n = -1;
+        if (sscanf(args, " %d", &n) != 1) { printf("@ERR guidance turnlights <count>\n"); return; }
+        fig__guidance_set_lights_to_turn(n);
+        printf("@OK guidance turnlights %d\n", s_now.lights_to_turn);
+        return;
+    }
     if (!strcmp(w, "speed")) {
         int v = 0, limit = 0, dist = 0;
         int got = sscanf(args, " %d %d %d", &v, &limit, &dist);
@@ -443,11 +462,11 @@ static void cmd_guidance(const char *a, const char *rest)
     if (!strcmp(w, "clear")) { s_demo = false; fig__guidance_reset(); printf("@OK guidance cleared\n"); return; }
 
     if (!s_have) { printf("@OK guidance no data\n"); return; }
-    printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d lanes=%d hints=%d%d%d"
+    printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d turnlights=%d lanes=%d hints=%d%d%d"
            " total=%d trip=%.2f stale=%d rx=%.1f ver=%u\n",
            s_demo ? " DEMO" : "", s_arrows ? " ARROWS" : "", fig__guidance_style(),
            (int)s_now.in_nav, s_now.dir, s_now.dist, isnan(s_now.angle) ? -999.0 : (double)s_now.angle,
-           s_now.remain_m, s_now.remain_s, s_now.lights, s_now.light_dist, (int)s_now.lane_n,
+           s_now.remain_m, s_now.remain_s, s_now.lights, s_now.light_dist, s_now.lights_to_turn, (int)s_now.lane_n,
            (int)(s_now.rerouting && fig_now() - s_now.reroute_at < 20.0),
            (int)(s_now.faster_at && fig_now() - s_now.faster_at < 30.0), (int)s_now.gps_weak,
            s_now.total_m, (double)fig_guidance_trip_frac(),
@@ -459,6 +478,7 @@ void fig__guidance_init(void)
     memset(&s_now, 0, sizeof s_now);
     s_now.angle = NAN;
     s_now.light_dist = -1;
+    s_now.lights_to_turn = -1;
     s_now.total_m = -1;
     s_now.rx_at = fig_now();
     s_have = false;

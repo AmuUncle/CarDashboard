@@ -77,6 +77,7 @@ static const fig_color_t NM_PROG_MARK  = NM_HEX(0x2462cc); // figos-lint: allow 
 #define NM_PROG_Y     400.0f    // 底部横向行程进度线的 y
 #define NM_PROG_W     160.0f    // 进度线总宽（原 240，缩减 80 px）
 #define NM_PROG_H      6.0f     // 进度线粗细
+#define NM_TURNLIGHTS_Y 352.0f  // 到转向前经过的红绿灯数（#G）的垂直中心
 
 // ----- 显示开关（实机屏幕小，先隐藏车速与底部三栏；改为 1 即恢复，相关代码全部保留） -----
 #define NM_SHOW_SPEED  0
@@ -329,7 +330,7 @@ static void nm_lanes(const fig_xf_t *f, float a, const fig_guidance_t *g)
     if (n <= 0) return;
     float w = NM_LANES_W * n, x0 = NM_CX - w / 2.0f;
     fig_rrect(f, x0 - NM_LANES_BG_PAD_X, NM_LANES_Y - NM_LANES_BG_PAD_Y,
-              w + 2.0f * NM_LANES_BG_PAD_X, NM_LANES_H + 2.0f * NM_LANES_BG_PAD_Y, 10.0f, NM_LANE_BG, a);   // figos-lint: allow (车道信息带的圆角，非按钮容器)
+              w + 2.0f * NM_LANES_BG_PAD_X, NM_LANES_H + 2.0f * NM_LANES_BG_PAD_Y + 4, 10.0f, NM_LANE_BG, a);   // figos-lint: allow (车道信息带的圆角，非按钮容器)
     for (int i = 1; i < n; i++) {
         float x = x0 + NM_LANES_W * i;
         nm_line(f, a * 0.35f, x, NM_LANES_Y + 6.0f, x, NM_LANES_Y + NM_LANES_H - 6.0f, 1.5f, NM_WHITE);
@@ -652,6 +653,14 @@ void nav_minimal_draw_moving(const fig_xf_t *f, float a)
     nm_value_unit(f, a, NM_STATS_X2, ny, mins, "min", white, grey);
     nm_value_unit(f, a, NM_STATS_X3, ny, lights, "", white, grey);
 #endif
+
+    if (g->lights_to_turn >= 0) {
+        char tl[40];
+        if (g->lights_to_turn == 0) snprintf(tl, sizeof tl, "前方路口直接转弯");
+        else snprintf(tl, sizeof tl, "还差 %d 个红绿灯转弯", g->lights_to_turn);
+        fig_text_style_t ts = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, 0.85f);
+        fig_text_mid(&ts, tl, f, NM_CX, NM_TURNLIGHTS_Y, NM_AMBER, a);
+    }
 }
 
 static int nm_add_box(int b[][4], int n, int max, float x0, float y0, float x1, float y1)
@@ -680,6 +689,9 @@ int nav_minimal_moving_boxes(int b[][4], int max)
     if (s_trip_shown >= 0.0f)
         nb = nm_add_box(b, nb, max, NM_CX - NM_PROG_W / 2.0f - 14.0f, NM_PROG_Y - 14.0f,
                         NM_CX + NM_PROG_W / 2.0f + 14.0f, NM_PROG_Y + 14.0f);
+    if (g->lights_to_turn >= 0)
+        nb = nm_add_box(b, nb, max, NM_CX - 110.0f, NM_TURNLIGHTS_Y - 16.0f,
+                        NM_CX + 110.0f, NM_TURNLIGHTS_Y + 16.0f);
 #if NM_SHOW_STATS
     float ny = NM_STATS_VAL_Y;
     nb = nm_add_box(b, nb, max, NM_STATS_X1 - 42.0f, ny - 22.0f, NM_STATS_X1 + 42.0f, ny + 20.0f);

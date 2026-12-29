@@ -67,6 +67,7 @@ static void cmd_navstyle(const char *a, const char *rest)
 #define NAV_DIST_Y_LANE  278.0f    // 有车道时，转向距离下移
 #define NAV_ROAD_Y       334.0f    // 道路名的顶边 y
 #define NAV_BOTTOM_Y     372.0f    // 行程信息行的顶边 y
+#define NAV_TURNLIGHTS_Y 408.0f    // 到转向前经过的红绿灯数（#G）的顶边 y
 #define NAV_BANNER_Y     128.0f    // 提示横幅文字的顶边 y
 #define NAV_TEXT_R       200.0f    // 文字允许分布的半径约束（当前主要用于说明语义）
 #define NAV_SIGN_X       298.0f    // 右上角电子眼限速牌的圆心 x
@@ -631,7 +632,6 @@ static void draw_still(const fig_xf_t *f, float a)
     fig_color_t green = th->success;
     fig_color_t grey = fig_color_dim(white, 0.42f);     // 次要/不可行驶车道/远距转弯
     fig_color_t sep = fig_color_dim(white, 0.20f);      // 车道分隔虚线与推荐车道底纹
-    fig_color_t signRed = th->error;
 
     bool isS = !strcmp(g->dir, "S");                    // 直行：不显示倒计时环
     bool far = !isS && g->dist > NAV_FAR_M;             // 远距：显示预览箭头
@@ -741,6 +741,14 @@ static void main_draw_moving(const fig_xf_t *f, float a)
         draw_fitted(&FIG_TYPE_CN_BODY_SMALL, trip, f, NAV_BOTTOM_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_SMALL) / 2.0f,
                     grey, a, chord_half(NAV_BOTTOM_Y) * 2 * 0.9f);
     }
+    if (g->lights_to_turn >= 0) {
+        char tl[40];
+        if (g->lights_to_turn == 0) snprintf(tl, sizeof tl, "前方路口直接转弯");
+        else snprintf(tl, sizeof tl, "还差 %d 个红绿灯转弯", g->lights_to_turn);
+        draw_fitted(&FIG_TYPE_CN_BODY_EXTRA_SMALL, tl, f,
+                    NAV_TURNLIGHTS_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_EXTRA_SMALL) / 2.0f,
+                    orange, a, chord_half(NAV_TURNLIGHTS_Y) * 2 * 0.9f);
+    }
     (void)ink;
 }
 
@@ -782,6 +790,10 @@ static int main_moving_boxes(int b[][4], int max)
     // 全程行程行
     if (g->remain_m > 0 || g->remain_s > 0)
         nb = add_box(b, nb, max, NAV_CX - chord_half(NAV_BOTTOM_Y), NAV_BOTTOM_Y - 6, NAV_CX + chord_half(NAV_BOTTOM_Y), NAV_BOTTOM_Y + 34);
+    // 到转向前的红绿灯数
+    if (g->lights_to_turn >= 0)
+        nb = add_box(b, nb, max, NAV_CX - chord_half(NAV_TURNLIGHTS_Y), NAV_TURNLIGHTS_Y - 4,
+                     NAV_CX + chord_half(NAV_TURNLIGHTS_Y), NAV_TURNLIGHTS_Y + 28);
     return nb;
 }
 

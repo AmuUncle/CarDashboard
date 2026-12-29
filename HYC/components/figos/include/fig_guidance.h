@@ -30,6 +30,7 @@ typedef struct {
     int   remain_s;       // 全程剩余时间，秒（#NA）
     int   lights;         // 剩余红绿灯数量（#NA）
     int   light_dist;     // 到下一个红绿灯的距离，米；无红灯时为 -1（#g）
+    int   lights_to_turn; // 到本次转向前会经过的红绿灯个数，不含转向路口本身的灯；未知为 -1（#G）
     bool  in_nav;         // 导航会话进行中：收到转向帧置位，到达 "A" 或重置时清除
     double rx_at;         // 最近一帧导航数据的 fig_now() 时刻（用于判定数据超时）
     // 车道（#j）：最多 8 条车道，每条是一对高德方向码（底图可行驶 / 推荐）。
@@ -75,6 +76,8 @@ bool fig__guidance_set_maneuver(const char *dir, int dist, float angle);
 void fig__guidance_set_trip(int remain_m, int remain_s, int lights, int total_m);
 /// "#g,<dist>"：到下一红绿灯的距离；传入负值表示清除（前方无红灯）。
 void fig__guidance_set_light(int dist);
+/// "#G,<count>"：到本次转向前会经过的红绿灯个数（不含转向路口灯）；负值表示清除/未知。
+void fig__guidance_set_lights_to_turn(int count);
 /// "#j,<hex pairs>"：n 条车道（≤ 8），每条为 (底图, 推荐) 一对高德码；n 为 0 表示清除（裸 "#j"）。
 void fig__guidance_set_lanes(const uint8_t *bg, const uint8_t *fr, int n);
 /// "#y,0/1"：重新规划横幅；为 1 时记录事件时刻（HUD 最多显示 20 s）并清除更快路线横幅。

@@ -385,6 +385,18 @@ static void parse_guidance_g(const char *p)
     fig__guidance_set_light(d);
 }
 
+static void parse_guidance_G(const char *p)
+{
+    // "#G,<count>" is how many traffic lights will be passed before this turn (excluding the turn's own light);
+    // a bare "#G" clears it (-1 = unknown). Not gated by #g's 300 m display threshold.
+    p += 2;
+    int n = -1;
+    if (*p == ',') {
+        if (!bt_parse_int(p + 1, &n, 0, 99)) n = -1;
+    }
+    fig__guidance_set_lights_to_turn(n);
+}
+
 static int hexv(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
@@ -626,6 +638,7 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     // handled in the fallthrough below.
     if (strncmp(text, "#NA,", 4) == 0) { parse_guidance_na(text); return; }
     if (strncmp(text, "#g", 2) == 0) { parse_guidance_g(text); return; }
+    if (strncmp(text, "#G", 2) == 0) { parse_guidance_G(text); return; }
     if (strncmp(text, "#j", 2) == 0) { parse_guidance_j(text); return; }
     if (strncmp(text, "#y,", 3) == 0) { fig__guidance_set_reroute(text[3] != '0'); return; }
     if (strncmp(text, "#h", 2) == 0) { parse_guidance_h(text); return; }
