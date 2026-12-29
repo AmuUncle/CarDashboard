@@ -151,6 +151,7 @@ def generate(png, out, symbol, forced_disc):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', help='just this app name (a res/icons/<name>.png)')
+    ap.add_argument('--as', dest='alias', help='emit into apps/<alias>/<alias>_icon.c as <ALIAS>_ICON instead of the PNG name')
     ap.add_argument('--force', action='store_true', help='also regenerate icons of SVG-owned apps (breaks gen-app-icons --check)')
     ap.add_argument('--icons', default=ICONS)
     ap.add_argument('--apps', default=APPS)
@@ -165,13 +166,14 @@ def main():
         if a.only and name != a.only: continue
         if not a.force and name in SVG_OWNED:
             print(f'skip {name}: owned by tools/gen-app-icons.py (SVG)'); continue
-        app_dir = os.path.join(a.apps, name)
+        out_name = a.alias if a.alias else name
+        app_dir = os.path.join(a.apps, out_name)
         if not os.path.isdir(app_dir):
-            print(f'skip {name}: no apps/{name} folder'); continue
-        out = os.path.join(app_dir, f'{name}_icon.c')
-        symbol = name.upper() + '_ICON'
-        ncol, kb = generate(os.path.join(a.icons, fn), out, symbol, overrides.get(name))
-        print(f'{name}: apps/{name}/{name}_icon.c  {symbol}  {ncol} colours, {kb:.1f} KB')
+            print(f'skip {out_name}: no apps/{out_name} folder'); continue
+        out = os.path.join(app_dir, f'{out_name}_icon.c')
+        symbol = out_name.upper() + '_ICON'
+        ncol, kb = generate(os.path.join(a.icons, fn), out, symbol, overrides.get(out_name))
+        print(f'{name} -> {out_name}: apps/{out_name}/{out_name}_icon.c  {symbol}  {ncol} colours, {kb:.1f} KB')
         made += 1
     if not made: sys.exit('nothing generated (check --only / the res/icons names)')
 

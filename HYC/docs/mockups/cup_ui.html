@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>水杯 app · 双风格 UI 效果图与物理预览</title>
+<style>
+  :root{
+    --bg:#07070a; --panel:#121216; --line:#26262d;
+    --txt:#f5f5f7; --dim:#8e8e93; --gold:#f5b942; --gold-soft:#ffd98a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);min-height:100vh;padding:30px 24px 48px;
+    font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+    display:flex;flex-direction:column;align-items:center}
+  h1{font-size:21px;font-weight:500;letter-spacing:3px;margin-bottom:7px}
+  .sub{font-size:13px;color:var(--dim);text-align:center;line-height:1.85;margin-bottom:20px;max-width:900px}
+  .sub b{color:var(--gold);font-weight:500}
+  .ctrl{display:flex;gap:18px;align-items:center;flex-wrap:wrap;justify-content:center;
+    background:#111116;border:1px solid var(--line);border-radius:14px;padding:12px 20px;margin-bottom:28px}
+  .ctrl label{font-size:12.5px;color:var(--dim);display:flex;align-items:center;gap:9px}
+  .ctrl input[type=range]{width:180px;accent-color:var(--gold)}
+  .ctrl .val{color:var(--gold);font-size:13px;min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
+  .ctrl button{background:#1b1b21;color:var(--txt);border:1px solid #34343d;border-radius:18px;
+    padding:7px 16px;font-size:12.5px;cursor:pointer;font-family:inherit;transition:.18s}
+  .ctrl button:hover{border-color:var(--gold);color:var(--gold)}
+  .ctrl button.gold{background:var(--gold);color:#241600;border-color:var(--gold);font-weight:500}
+  .wrap{display:flex;gap:48px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  .unit{display:flex;flex-direction:column;align-items:center;gap:13px}
+  .cap{font-size:13px;color:var(--dim);letter-spacing:1px}
+  .cap b{color:var(--gold);font-weight:500}
+  .bezel{width:486px;height:486px;border-radius:50%;padding:10px;
+    background:conic-gradient(from 210deg,#3a3a42,#151519 22%,#4a4a54 48%,#141418 72%,#3a3a42);
+    box-shadow:0 24px 64px rgba(0,0,0,.85),inset 0 0 0 1px rgba(255,255,255,.09)}
+  .screen{width:466px;height:466px;border-radius:50%;position:relative;overflow:hidden;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 0 48px rgba(0,0,0,.9)}
+  .screen.glass{background:radial-gradient(circle at 50% 34%,#111b26 0%,#080d14 65%,#030508 100%)}
+  .screen.gold{background:radial-gradient(circle at 50% 34%,#14110c 0%,#090806 68%,#000 100%)}
+  .ring{position:absolute;inset:8px;border-radius:50%;border:1px solid rgba(255,255,255,.045)}
+  .ring2{position:absolute;inset:22px;border-radius:50%;border:1px dashed rgba(245,185,66,.07)}
+  .glass .ring2{border-color:rgba(120,200,255,.08)}
+  .title{position:absolute;top:48px;left:0;width:100%;text-align:center}
+  .title .kicker{font-size:10px;letter-spacing:4px;color:#6f6f78;margin-bottom:4px}
+  .gold .title .kicker{color:#6f6f78}
+  .title h2{font-size:27px;font-weight:500;letter-spacing:5px;color:#fff;text-indent:5px}
+  .gold .title h2{color:var(--gold-soft)}
+  .title .rule{width:66px;height:1px;margin:8px auto 0;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+  .glass .title .rule{background:linear-gradient(90deg,transparent,#6cc4f5,transparent)}
+  .cup-svg{position:absolute;left:0;top:0;width:466px;height:466px}
+  .readout{position:absolute;top:334px;left:0;width:100%;text-align:center;font-size:11.5px;
+    color:#6e6e78;letter-spacing:1px;font-variant-numeric:tabular-nums}
+  .gold .readout{color:#9a7a42}
+  .readout b{color:var(--txt);font-weight:500}
+  .gold .readout b{color:var(--gold)}
+  .btn{position:absolute;left:123px;top:378px;width:220px;height:44px;border-radius:22px;
+    font-size:15px;font-weight:600;letter-spacing:2px;display:flex;align-items:center;justify-content:center}
+  .glass .btn{background:linear-gradient(180deg,#1d3648,#11212e);color:#cfeaff;
+    border:1px solid rgba(130,205,255,.28);box-shadow:0 6px 18px rgba(60,160,230,.14)}
+  .gold .btn{background:linear-gradient(180deg,#ffd17a 0%,#f2a92b 100%);color:#2a1900;
+    box-shadow:0 6px 18px rgba(245,185,66,.24),inset 0 1px 0 rgba(255,255,255,.6)}
+  .legend{margin-top:36px;max-width:1030px;width:100%;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;padding:20px 24px;font-size:12.5px;color:var(--dim);line-height:2}
+  .legend h3{font-size:13px;color:var(--txt);font-weight:500;margin-bottom:8px}
+  .legend b{color:var(--gold);font-weight:500}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px -1px 12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 24px}
+  code{color:#c9c9d1;font-family:Consolas,monospace}
+</style>
+</head>
+<body>
+<h1>水杯 · 圆屏双风格效果图</h1>
+<div class="sub">重力感应液体：车身倾斜时<b>液面保持世界水平</b>，急转弯 / 过减速带时因惯性<b>过冲并荡起波纹</b>。<br>
+  拖动滑块模拟车身倾角，点「颠一下」触发弹簧阻尼摇晃；两版共用同一套物理模型，仅配色与细节不同。</div>
+
+<div class="ctrl">
+  <label>车身倾角 <input id="tilt" type="range" min="-40" max="40" step="1" value="0"> <span class="val" id="tiltVal">0°</span></label>
+  <label>水量 <input id="level" type="range" min="30" max="75" step="1" value="55"> <span class="val" id="levelVal">55%</span></label>
+  <button id="bump">颠一下</button>
+  <button id="cal">校准水平</button>
+  <button id="reset">归零</button>
+</div>
+
+<div class="wrap">
+  <div class="unit">
+    <div class="cap"><b>A · 透明玻璃清水</b> · 冷蓝通透 + 气泡</div>
+    <div class="bezel"><div class="screen glass" id="screenGlass">
+      <div class="ring"></div><div class="ring2"></div>
+      <div class="title"><div class="kicker">GRAVITY · LIQUID</div><h2>水 杯</h2><div class="rule"></div></div>
+      <svg class="cup-svg" viewBox="0 0 466 466" id="svgGlass"></svg>
+      <div class="readout">车身 <b id="degGlass">0.0°</b> · 液面 <b id="swayGlass">0.0°</b></div>
+      <div class="btn">校准水平</div>
+    </div></div>
+  </div>
+
+  <div class="unit">
+    <div class="cap"><b>B · 黑金一杯茶</b> · 与 24 点同家族</div>
+    <div class="bezel"><div class="screen gold" id="screenGold">
+      <div class="ring"></div><div class="ring2"></div>
+      <div class="title"><div class="kicker">GRAVITY · TEA</div><h2>一 杯 茶</h2><div class="rule"></div></div>
+      <svg class="cup-svg" viewBox="0 0 466 466" id="svgGold"></svg>
+      <div class="readout">车身 <b id="degGold">0.0°</b> · 液面 <b id="swayGold">0.0°</b></div>
+      <div class="btn">校准水平</div>
+    </div></div>
+  </div>
+</div>
+
+<div class="legend">
+  <h3>设计与固件落地对照</h3>
+  <div class="grid">
+    <div><span class="sw" style="background:#6cc4f5"></span><b>A 清水主色</b> <code>0x6E1D</code>；深水 <code>0x1BF6</code>、杯壁 <code>0x4B70</code>、高光 <code>0xB73F</code></div>
+    <div><span class="sw" style="background:#f5b942"></span><b>B 茶汤主色</b> <code>0xEDA8</code>；深茶 <code>0xB382</code>、杯壁 <code>0x7AC3</code>、高光 <code>0xFEB0</code></div>
+    <div><b>杯体坐标</b>：466 参考空间中心 (233,233)，杯内半径 150，外半径 158；液面多边形 32 点采样，全程裁在杯内</div>
+    <div><b>IMU 接口</b>：FluidBox 双 handle —— <code>fig_imu_start(&amp;CUP_APP, 60, 1.2)</code> 取重力 + <code>fig_imu_start(&amp;CUP_APP, 60, 0)</code> 取原始加速度/陀螺，离开与 on_lock 时 stop</div>
+    <div><b>物理</b>：目标倾角 θ_g 来自重力 → <code>θ''=ω²(θ_g−θ)−2ζωθ'</code>（ω≈10, ζ≈0.25）→ 正弦波纹指数衰减</div>
+    <div><b水量守恒</b>：液面沿法线距离 d 由水量确定，倾斜时按圆弦求交点，不随摇晃增减</div>
+    <div><b>交互</b>：底部「校准水平」记零点；纵向拖动调水量 30%~75%；短按杯内切换 A/B 皮肤；右滑返回表盘</div>
+    <div><b>字体与颜色</b>：中文 <code>FIG_TYPE_CN_*</code>，数字拉丁角色；自定义色经 <code>figos-lint: allow</code> + allow.txt</div>
+    <div><b>刷新</b>：每帧全清重绘，单次 <code>fig_gfx_fill_poly</code> 填液体 + 杯壁/高光/气泡，不用局部擦除</div>
+    <div><b>效果差异</b>：预览用渐变与玻璃高光，固件以 RGB565 纯色 + 多层半透明近似</div>
+  </div>
+</div>
+
+<script>
+const CX = 233, CY = 233, R_IN = 150, R_OUT = 158, N = 32;
+const $ = id => document.getElementById(id);
+const tiltEl = $('tilt'), levelEl = $('level');
+let bodyDeg = 0, prevBodyDeg = 0, theta = 0, omega = 0, amp1 = 0, amp2 = 0, phase = 0, baseDeg = 0;
+let level = 0.55, last = performance.now();
+
+function cupStatic(style){
+  const gold = style === 'gold';
+  const c1 = gold ? '#f5b942' : '#6cc4f5', c2 = gold ? '#ffd98a' : '#b8e8ff';
+  const rim = gold ? '#7c5a20' : '#4b6f85';
+  let s = '';
+  s += `<defs><radialGradient id="glow-${style}" cx="50%" cy="34%" r="66%">
+    <stop offset="0%" stop-color="${gold ? '#3b2a0c' : '#16354a'}" stop-opacity=".45"/>
+    <stop offset="100%" stop-color="#000" stop-opacity="0"/></radialGradient></defs>`;
+  s += `<circle cx="${CX}" cy="${CY}" r="${R_OUT}" fill="url(#glow-${style})"/>`;
+  s += `<circle cx="${CX}" cy="${CY}" r="${R_OUT}" fill="none" stroke="${rim}" stroke-width="2" stroke-opacity=".75"/>`;
+  s += `<circle cx="${CX}" cy="${CY}" r="${R_IN}" fill="none" stroke="${c1}" stroke-width="1" stroke-opacity=".28"/>`;
+  s += `<g transform="rotate(${bodyDeg.toFixed(1)} ${CX} ${CY})">`;
+  for (let i = -4; i <= 4; i++){
+    const a = Math.PI/2 + i * 0.16;
+    const x1 = CX + Math.cos(a) * (R_IN - 12), y1 = CY + Math.sin(a) * (R_IN - 12);
+    const x2 = CX + Math.cos(a) * (R_IN - 4), y2 = CY + Math.sin(a) * (R_IN - 4);
+    s += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${c1}" stroke-width="1" stroke-opacity=".42"/>`;
+  }
+  s += `<path d="M ${CX-88} ${CY-118} A ${R_IN-8} ${R_IN-8} 0 0 1 ${CX-18} ${CY-145}" fill="none" stroke="${c2}" stroke-width="3" stroke-linecap="round" stroke-opacity=".42"/>`;
+  s += `<path d="M ${CX+70} ${CY+128} A ${R_IN-12} ${R_IN-12} 0 0 1 ${CX+18} ${CY+145}" fill="none" stroke="${c2}" stroke-width="2" stroke-linecap="round" stroke-opacity=".18"/>`;
+  s += `</g>`;
+  return s;
+}
+
+function liquid(style){
+  const gold = style === 'gold';
+  const d = (1 - 2*level) * R_IN;
+  const th = theta * Math.PI / 180;
+  const nx = -Math.sin(th), ny = Math.cos(th);
+  const tx = Math.cos(th), ty = Math.sin(th);
+  const px = CX + nx * d, py = CY + ny * d;
+  const half = Math.sqrt(Math.max(0, R_IN*R_IN - d*d));
+  let pts = [];
+  for (let i = 0; i <= N; i++){
+    const u = -1 + 2*i/N;
+    const w = amp1 * Math.sin(Math.PI * (u+1) + phase) + amp2 * Math.sin(2*Math.PI * (u+1) - phase*1.4);
+    const edge = Math.sin(Math.PI * i / N);
+    const off = w * edge;
+    pts.push([px + tx*half*u + nx*off, py + ty*half*u + ny*off]);
+  }
+  const L = pts[0], R = pts[N];
+  let path = `M ${L[0].toFixed(1)} ${L[1].toFixed(1)}`;
+  for (let i = 1; i <= N; i++) path += ` L ${pts[i][0].toFixed(1)} ${pts[i][1].toFixed(1)}`;
+  path += ` A ${R_IN} ${R_IN} 0 0 1 ${L[0].toFixed(1)} ${L[1].toFixed(1)} Z`;
+  let line = `M ${L[0].toFixed(1)} ${L[1].toFixed(1)}`;
+  for (let i = 1; i <= N; i++) line += ` L ${pts[i][0].toFixed(1)} ${pts[i][1].toFixed(1)}`;
+  const fill = gold ? '#b87214' : '#1a7fb8', top = gold ? '#ffd98a' : '#9be0ff';
+  let s = `<path d="${path}" fill="${fill}" fill-opacity="${gold ? '.82' : '.70'}"/>`;
+  s += `<path d="${path}" fill="${gold ? '#f5b942' : '#6cc4f5'}" fill-opacity=".16" transform="translate(0,14)"/>`;
+  s += `<path d="${line}" fill="none" stroke="${top}" stroke-width="2.4" stroke-linecap="round" stroke-opacity=".9"/>`;
+  for (let i = 1; i < N; i += 4){
+    const p = pts[i];
+    s += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="1.6" fill="${top}" fill-opacity=".65"/>`;
+  }
+  if (gold){
+    const ly = py + 26, lx = px - half*0.42;
+    s += `<path d="M ${lx-7} ${ly+4} Q ${lx} ${ly-6} ${lx+8} ${ly+3} Q ${lx+2} ${ly+11} ${lx-7} ${ly+4} Z" fill="#6b3610" fill-opacity=".75"/>`;
+    s += `<path d="M ${lx+26} ${ly+14} Q ${lx+33} ${ly+5} ${lx+40} ${ly+15} Q ${lx+32} ${ly+21} ${lx+26} ${ly+14} Z" fill="#8a4a16" fill-opacity=".65"/>`;
+  } else {
+    for (let i = 0; i < 5; i++){
+      const bx = px - half*0.6 + i*half*0.32, by = py + 24 + (i%3)*22;
+      s += `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${2 + i%2}" fill="#d4f4ff" fill-opacity=".48"/>`;
+    }
+  }
+  return s;
+}
+
+function render(){
+  $('svgGlass').innerHTML = cupStatic('glass') + liquid('glass');
+  $('svgGold').innerHTML = cupStatic('gold') + liquid('gold');
+  const car = (bodyDeg - baseDeg).toFixed(1) + '°';
+  const sway = (theta - (bodyDeg - baseDeg)).toFixed(1) + '°';
+  $('degGlass').textContent = car; $('degGold').textContent = car;
+  $('swayGlass').textContent = sway; $('swayGold').textContent = sway;
+}
+
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const w2 = 10*10, z = 0.25;
+  const acc = w2 * (0 - theta) - 2*z*10*omega;
+  omega += acc * dt; theta += omega * dt;
+  amp1 *= Math.exp(-dt / 0.55); amp2 *= Math.exp(-dt / 0.32);
+  phase += dt * 11;
+  prevBodyDeg = bodyDeg;
+  render();
+  requestAnimationFrame(frame);
+}
+tiltEl.oninput = e => {
+  bodyDeg = +e.target.value;
+  $('tiltVal').textContent = bodyDeg + '°';
+  omega += (bodyDeg - prevBodyDeg) * 7;
+  amp1 = Math.min(14, amp1 + Math.abs(bodyDeg - prevBodyDeg) * 0.18);
+};
+levelEl.oninput = e => { level = +e.target.value / 100; $('levelVal').textContent = e.target.value + '%'; };
+$('bump').onclick = () => { omega += (Math.random() > .5 ? 1 : -1) * 210; amp1 = Math.min(14, amp1 + 9); amp2 = Math.min(6, amp2 + 4); };
+$('cal').onclick = () => { baseDeg = bodyDeg; omega = 0; amp1 += 3; };
+$('reset').onclick = () => { baseDeg = 0; bodyDeg = 0; prevBodyDeg = 0; theta = 0; omega = 0; amp1 = 0; amp2 = 0; tiltEl.value = 0; $('tiltVal').textContent = '0°'; };
+render(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

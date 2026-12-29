@@ -1,0 +1,9 @@
+{
+  "id": "cup",
+  "name": "水杯",
+  "symbol": "CUP_APP",
+  "seed": "0xF5B942",
+  "needs": [
+    "imu"
+  ]
+}

@@ -17,6 +17,7 @@
 #include "orbit.h"
 #include "robot.h"
 #include "game24.h"
+#include "cup.h"
 
 void app_main(void)
 {
@@ -33,6 +34,7 @@ void app_main(void)
     fig_app_register(&PLAYGROUND_APP);
     fig_app_register(&ROBOT_APP);        // the robot_face dial moved out of the face picker into its own app
     fig_app_register(&GAME24_APP);       // PLAN-032: 24点扑克牌小游戏
+    fig_app_register(&CUP_APP);          // PLAN-033: 水杯（FluidBox IMU 力模型 + 混合液体）
     hyc_diag_init();
     fig_run();
 }
