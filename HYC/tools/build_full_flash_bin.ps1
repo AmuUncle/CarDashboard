@@ -41,6 +41,22 @@ function Assert-Command([string]$Name) {
     }
 }
 
+function Resolve-Esptool {
+    # In an activated shell the profile defines esptool.py as a function. When this script is launched
+    # from build_firmware.ps1 it runs in a child powershell -NoProfile process, which has no such
+    # function (only the inherited IDF_PATH/PATH), so fall back to running the script with python.
+    if (Get-Command 'esptool.py' -ErrorAction SilentlyContinue) {
+        return @{ Exe = 'esptool.py'; Prefix = @() }
+    }
+    if ($env:IDF_PATH) {
+        $py = Join-Path $env:IDF_PATH 'components\esptool_py\esptool\esptool.py'
+        if ((Test-Path -LiteralPath $py -PathType Leaf) -and (Get-Command 'python' -ErrorAction SilentlyContinue)) {
+            return @{ Exe = 'python'; Prefix = @($py) }
+        }
+    }
+    throw "Command 'esptool.py' was not found. Activate ESP-IDF first: . 'D:\Espressif\Espressif\tools\Microsoft.v5.5.6.PowerShell_profile.ps1'"
+}
+
 function Assert-File([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Required file is missing: $Path"
@@ -58,7 +74,7 @@ function Invoke-Native([string]$Label, [string]$Exe, [string[]]$NativeArgs) {
     }
 }
 
-Assert-Command 'esptool.py'
+$esptool = Resolve-Esptool
 
 if ($RegenerateAssets) {
     Assert-Command 'python'
@@ -112,7 +128,7 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $Output) -PathType Containe
 
 $mergeArgs = @('--chip', 'esp32s3', 'merge_bin', '-o', $Output) + $flashOpts
 foreach ($e in $entries) { $mergeArgs += @($e.Offset, $e.File) }
-Invoke-Native -Label 'Merge full flash image' -Exe 'esptool.py' -NativeArgs $mergeArgs
+Invoke-Native -Label 'Merge full flash image' -Exe $esptool.Exe -NativeArgs ($esptool.Prefix + $mergeArgs)
 Assert-File $Output
 
 $hash = (Get-FileHash -LiteralPath $Output -Algorithm SHA256).Hash.ToLowerInvariant()
