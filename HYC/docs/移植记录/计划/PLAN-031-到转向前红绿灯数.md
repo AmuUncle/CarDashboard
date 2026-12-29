@@ -1,7 +1,7 @@
 # PLAN-031：到转向前经过的红绿灯数（#G）
 
 - 日期：2026-12-29
-- 状态：代码完成，待 iOS / 固件编译烧录验收
+- 状态：实施完成（含实机「一闪而过」修复），待 iOS / 固件重编复验
 
 ## 需求
 
@@ -52,3 +52,10 @@ for k in curLink..<last where ls[k].isHadTrafficLights { n += 1 }
 ## 约束
 
 仅静态检查（`git diff --check`、行尾一致性、引用点核对），当前环境无 clang / gcc / swiftc，未编译、未烧录、未提交。
+
+## 实机修复：提醒「一闪而过」（T-140）
+
+- **根因**：`fig_bt_gatt.c:641` 用 `strncmp(text, "#G", 2) == 0` 前缀匹配，把 iOS 高频下发的 `#GPS,...`（`TelemetryReporter.swift`，定位变化/心跳）与 `#GM,0/1/2`（`GMotionReporter.swift`，1 Hz）以及 `#GQ`/`#GC`/`#GS` 全当成裸 `#G`；`parse_guidance_G()` 见第 3 字节非 `,` → `n = -1` → 立刻清除 `lights_to_turn`。又因 iOS `pushLightsToTurn()` 按 `lastLightsToTurn` 值去重，数量不变不再重发，所以只闪一下，直到经过红灯/换转向才再闪。
+- **固件修复**：`fig_bt_gatt.c` 收窄为精确帧 `(text[2] == '\0' || text[2] == ',')` 才进 `parse_guidance_G()`；`#GPS`/`#GM`/`#GQ`/`#GC`/`#GS` 不再被吞掉误清（`#g` 小写分支不变）。
+- **iOS 双保险**：`NaviBridge.swift` 增 `lastLightsToTurnAt`，`pushLightsToTurn()` 改「值变化立即发 + 有效计数每 3 s 心跳重发」（裸 `#G` 仍仅按变化发）；`resetState()` 一并重置时间戳；`BleLink.swift` 的 `"C"` 清屏队列清理集合补 `"#G"`，防止旧计数在清屏后残留。重复 `#G,<count>` 按 `keyOf == "#G"` 覆盖同 key 队列项，不会堆积。
+- **静态验证**：12 s 时间轴镜像（1 Hz 导航信息 + `#GPS`/`#GM`），旧逻辑仅 0 s 显示 1 次即被清、结束值 -1；新逻辑全程保持值 3、每 3 s 心跳刷新 4 次。`git diff --check` 干净、`bin/figos lint navigate` 0 errors/0 warnings。助手未编译、未烧录、未提交。

@@ -261,6 +261,13 @@ static uint8_t nm_lane_flags(uint8_t code)
         case 10: return 1 | 16;
         case 11: return 2 | 8;
         case 12: return 4 | 16;
+        case 13: return 1;
+        case 14: return 2 | 8;
+        case 16: return 1 | 2 | 8;
+        case 17: return 4 | 8;
+        case 18: return 2 | 4 | 8;
+        case 19: return 1 | 4 | 8;
+        case 20: return 2 | 16;
         default: return 1;
     }
 }

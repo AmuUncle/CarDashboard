@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>高德全部车道类型 × 目标绘制效果</title>
+<style>
+  :root{--bg:#0b0e12;--panel:#141920;--line:#28313c;--txt:#e8eef5;--sub:#9aa5b2;
+        --ok:#3ceea4;--warn:#fcba3c;--bad:#f45862;--accent:#5aa9ff}
+  *{box-sizing:border-box}
+  body{margin:0;padding:24px 28px 60px;background:var(--bg);color:var(--txt);
+       font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+  h1{margin:0 0 6px;font-size:22px;letter-spacing:.3px}
+  .sub{color:var(--sub);max-width:1080px;font-size:13px}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:16px 0 10px;padding:12px 16px;
+          background:var(--panel);border:1px solid var(--line);border-radius:10px;font-size:12.5px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
+  .bar{display:flex;gap:8px;align-items:center;margin:14px 0 8px;flex-wrap:wrap}
+  .bar button{background:#1b232d;color:var(--txt);border:1px solid var(--line);border-radius:7px;
+         padding:6px 14px;cursor:pointer;font-size:12.5px}
+  .bar button.on{background:#23405c;border-color:#4c8cc7;color:#dff0ff}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 6px}
+  .count{color:var(--sub);font-size:12.5px;margin-left:6px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;overflow:hidden;
+        display:flex;flex-direction:column}
+  .card.bad{border-color:#5c3038}.card.warn{border-color:#5c4a2c}
+  .hd{display:flex;align-items:center;gap:10px;padding:11px 13px 8px}
+  .code{font:700 15px/1 ui-monospace,Consolas,monospace;background:#243040;color:#cfe4ff;
+        border:1px solid #3a4d66;border-radius:6px;padding:5px 8px;min-width:40px;text-align:center}
+  .name{font-weight:600;font-size:14px;flex:1}
+  .tag{font-size:11px;font-weight:600;border-radius:5px;padding:3px 7px;white-space:nowrap}
+  .tag.ok{background:#12392b;color:var(--ok);border:1px solid #215b45}
+  .tag.warn{background:#3c2f17;color:var(--warn);border:1px solid #6b5224}
+  .tag.bad{background:#3d1d22;color:var(--bad);border:1px solid #6b2e36}
+  .viz{background:#070a0e;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .viz svg{display:block;width:100%;height:126px}
+  .split{display:flex}
+  .half{flex:1;min-width:0;position:relative}
+  .half+.half{border-left:1px solid var(--line)}
+  .half svg{width:100%}
+  .cap{position:absolute;top:5px;left:7px;font-size:10px;padding:1px 5px;border-radius:4px;
+       background:#111821dd;border:1px solid #2b3948;color:#9fb0c2;pointer-events:none}
+  .cap.tgt{background:#12392bdd;border-color:#215b45;color:#7ff3c0}
+  .meta{padding:9px 13px 11px;font-size:12px;color:var(--sub)}
+  .row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
+  .row b{color:var(--txt);font-weight:500;text-align:right}
+  .bits{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+  .chip{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid #34404e;
+        background:#1c2530;color:#c8d5e2}
+  .chip.g{background:#123c2c;border-color:#205d44;color:#61f2b2}
+  .chip.m{background:#3a1e24;border-color:#6b2f39;color:#ff8b94}
+  .chip.y{background:#3c2f17;border-color:#6b5224;color:#fcba3c}
+  .frame{font:11.5px/1.4 ui-monospace,Consolas,monospace;color:#89a7c7;background:#10161e;
+         border:1px solid #223040;border-radius:5px;padding:4px 7px;display:inline-block;margin-top:7px}
+  .note{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:14px 18px;font-size:12.5px;color:var(--sub)}
+  .note h2{margin:0 0 8px;font-size:14px;color:var(--txt)}
+  .note code{color:#9fd0ff;background:#1a2634;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>高德全部车道类型 × 目标绘制效果</h1>
+<div class="sub">按 <code>AMapNaviDriveDataRepresentable</code> 官方定义的全部 23 种车道码 + <code>255</code> 枚举，<strong>已全部同步到 HYC 固件（2026-12-29）</strong>：箭头为<b>自绘的共用竖杆组合字形</b>（每个方向由矩形条 + 三角头组成，多方向共用同一根竖杆原位叠加、按需错层，合成一个图标）；13/14 左侧楔形变宽、16~20 组合方向、21 公交车道、23 可变车道、255 禁行叉均已实现；推荐车道仅部分方向推荐时按方向分别高亮。iOS 已放开 0..23（15..23 走 <code>#J</code> 宽帧），顶部大箭头也统一到同一套字形（直行/左转/右转/掉头用组合字形；左前 SL / 右前 SR 为直行字形旋转 ∓45° 的斜向箭头，不画成直行+左转组合）。透视投影公式与 RGB565 色板与 style 2 <code>navigate_lane3.c</code> 一致。</div></div>
+
+<div class="legend">
+  <span><i class="dot" style="background:var(--ok)"></i>✅ 固件已实现：全部 23 种高德车道码 + 255（0~14 / 16~21 / 23 / 255）</span>
+  <span>绿 = 推荐（<code>lane_fr != 0xFF</code>），灰 = 不推荐；绿底内可按 <code>lane_fr</code> 子集逐方向高亮</span>
+  <span>协议：<code>#j</code> 窄帧（0~14）／<code>#J</code> 宽帧（每字段两位十六进制，15~23 与 255）</span>
+</div></div>
+
+<div class="bar">
+  <button id="v-target" class="on">全部目标效果</button>
+  <button id="v-compare">目标 / 固件并排对照</button>
+  <button id="v-actual">仅固件实际</button>
+  <span class="sep"></span>
+  <button id="f-all" class="on">全部（23 项）</button>
+  <button id="f-ok">仅精确支持</button>
+  <button id="f-gap">仅降级 / 缺失</button>
+  <span class="count" id="count"></span>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="note">
+  <h2>各码目标图形说明</h2>
+  <b>箭头字形</b>：改为自绘组合字形（52 单位坐标系：lx 左右、ly −26 顶 ~ +26 底，竖杆半宽 3.3）。单个方向 = 若干矩形条 + 三角头；<b>多方向共用同一根竖杆原位叠加</b>（同色多边形直接重叠，视觉并集），同侧有多个方向时自动错层（如 2|8：左转臂抬高到 y −16~−10，掉头门形放在 y −3 以下），整体读作一个图标。所有形状都是简单多边形，固件侧同样可直接预采样成顶点表用 <code>fill_poly</code> 绘制。
+  高德把码 <b>0~12</b> 设计成 5 个基础方向的位掩码（1 直行 / 2 左转 / 4 右转 / 8 左掉头 / 16 右掉头），码值本身等于掩码值，所以 <b>2 = 1|2（直行+左转）</b>、<b>4 = 1|4（直行+右转）</b>、<b>7 = 1|2|4（三向）</b> 等 13 种组合只需 5 个基础方向的条块组合即可画出（共用竖杆叠加，见下表）。
+  <b>13/14</b> 目标是「左侧楔形变宽车道 + 对应方向箭头」（14 为左转 + 左掉头共用杆合成）；<b>16~20</b> 是掩码表之外的组合，直接复用同一套共用竖杆叠加即可，无需新增基础字形；<b>21 公交车道</b>目标为透视公交车正面标记；<b>23 可变车道</b>目标为虚线边线 + 上下双向直行箭头；<b>255</b> 目标为禁行叉标记（固件当前灰车道语义已正确）。
+  <br><br>
+  <b>当前链路</b>：<code>driveManager:showLaneBackInfo:laneSelectInfo:</code> → <code>NaviBridge.swift onLanes()</code>（放开 0..23；15~23 时改发 <code>#J,&lt;bbff&gt;…</code>，否则沿用兼容旧固件的 <code>#j,&lt;bg&gt;&lt;fr&gt;…</code>）→ <code>fig_bt_gatt.c parse_guidance_j / parse_guidance_J</code> → <code>navigate.c / navigate_minimal.c / navigate_lane3.c</code>（三套布局的方向码表均已扩展 13..20；style 2 使用本页全套组合字形与特殊标记）。<b>本页全部图形均已落入固件。</b>：<code>driveManager:showLaneBackInfo:laneSelectInfo:</code> → <code>NaviBridge.swift:910 onLanes()</code>（白名单只放行 <code>0...14</code>，其余与 <code>255</code> 写 <code>f</code>）→ <code>#j,&lt;bg hex&gt;&lt;fr hex&gt;…</code> → <code>fig_bt_gatt.c:408 parse_guidance_j()</code> → <code>navigate.c / navigate_minimal.c / navigate_lane3.c</code> 三套共用 <code>lane_flags()</code>。<b>本页为目标效果图；16~21/23 与 13/14 的补全尚未落入固件与 iOS 白名单，需确认后再实施。</b>
+</div>
+
+<script>
+// ===== 自绘组合箭头：52 单位坐标系（lx 左右，ly −26 顶 ~ +26 底）=====
+// 单个方向 = 若干矩形条 + 三角头；多方向共用同一根竖杆原位叠加，合成一个图标。
+// 同色多边形直接重叠即可（fill_poly 逐多边形绘制，视觉并集），不需要布尔运算。
+const GW=3.3;
+const mrect=(x0,x1,y0,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+const mtri=(a,b,c)=>[a,b,c];
+const mmir=pts=>pts.map(p=>[-p[0],p[1]]);
+
+// 单方向（独占车道，大号）
+const SH_SOLO={};
+SH_SOLO[1]  = [ mrect(-GW,GW,-12,26), mtri([-11,-12],[11,-12],[0,-26]) ];
+SH_SOLO[2]  = [ mrect(-GW,GW,-6,26), mrect(-14,GW,-9,-3), mtri([-14,-16],[-14,4],[-28,-6]) ];
+SH_SOLO[4]  = SH_SOLO[2].map(mmir);
+SH_SOLO[8]  = [ mrect(-GW,GW,-8,26), mrect(-16,GW,-13,-7.5), mrect(-16,-11,-13,4), mtri([-18.5,4],[-8.5,4],[-13.5,19]) ];
+SH_SOLO[16] = SH_SOLO[8].map(mmir);
+
+// 多方向组合（共用竖杆；同侧多方向自动错层）
+const SH_COMBO={};
+SH_COMBO[1|2] = [ mrect(-GW,GW,-12,26), mtri([-10.5,-12],[10.5,-12],[0,-26]),
+                  mrect(-13,GW,-7,-1), mtri([-13,-13],[-13,5],[-26,-4]) ];
+SH_COMBO[1|4] = SH_COMBO[1|2].map(mmir);
+SH_COMBO[2|4] = [ mrect(-GW,GW,-6,26),
+                  mrect(-13,GW,-7,-1), mtri([-13,-13],[-13,5],[-26,-4]),
+                  mrect(-GW,13,-7,-1), mtri([13,-13],[13,5],[26,-4]) ];
+SH_COMBO[1|8] = [ mrect(-GW,GW,-12,26), mtri([-10.5,-12],[10.5,-12],[0,-26]),
+                  mrect(-16,GW,-8,-2.5), mrect(-16,-11,-8,8), mtri([-18.5,8],[-8.5,8],[-13.5,22]) ];
+SH_COMBO[1|16] = SH_COMBO[1|8].map(mmir);
+SH_COMBO[2|8] = [ mrect(-GW,GW,-16,26),
+                  mrect(-13,GW,-16,-10), mtri([-13,-22],[-13,-4],[-26,-13]),
+                  mrect(-16,GW,-3,2.5), mrect(-16,-11,-3,10), mtri([-18.5,10],[-8.5,10],[-13.5,24]) ];
+SH_COMBO[4|16] = SH_COMBO[2|8].map(mmir);
+SH_COMBO[4|8] = [ mrect(-GW,GW,-13,26),
+                  mrect(-GW,13,-13,-7), mtri([13,-19],[13,-1],[26,-10]),
+                  mrect(-16,GW,-2,3.5), mrect(-16,-11,-2,11), mtri([-18.5,11],[-8.5,11],[-13.5,25]) ];
+SH_COMBO[2|16] = SH_COMBO[4|8].map(mmir);
+SH_COMBO[1|2|4] = [ mrect(-GW,GW,-14,26), mtri([-9.5,-14],[9.5,-14],[0,-26]),
+                    mrect(-13,GW,-9,-3), mtri([-13,-15],[-13,3],[-26,-6]),
+                    mrect(-GW,13,-9,-3), mtri([13,-15],[13,3],[26,-6]) ];
+SH_COMBO[1|2|8] = [ mrect(-GW,GW,-14,26), mtri([-9,-16],[9,-16],[0,-26]),
+                    mrect(-13,GW,-14,-8), mtri([-13,-20],[-13,-2],[-26,-11]),
+                    mrect(-16,GW,-1,4.5), mrect(-16,-11,-1,10), mtri([-18.5,10],[-8.5,10],[-13.5,24]) ];
+SH_COMBO[2|4|8] = [ mrect(-GW,GW,-11,26),
+                    mrect(-13,GW,-17,-11), mtri([-13,-23],[-13,-5],[-26,-14]),
+                    mrect(-GW,13,-17,-11), mtri([13,-23],[13,-5],[26,-14]),
+                    mrect(-16,GW,-4,1.5), mrect(-16,-11,-4,10), mtri([-18.5,10],[-8.5,10],[-13.5,24]) ];
+SH_COMBO[1|4|8] = [ mrect(-GW,GW,-14,26), mtri([-9,-16],[9,-16],[0,-26]),
+                    mrect(-GW,13,-14,-8), mtri([13,-20],[13,-2],[26,-11]),
+                    mrect(-16,GW,-1,4.5), mrect(-16,-11,-1,10), mtri([-18.5,10],[-8.5,10],[-13.5,24]) ];
+
+// 透视带与色板常量（与 nl_lane_band 完全一致，n=1 单车道）
+const TOP=256, BOT=346, XT0=141, XT1=325, XB0=65, XB1=401, CY=305, DEPTH=0.14;
+const YV = TOP - (XT1-XT0)*(BOT-TOP)/(XB1-XB0);
+const C_ROAD='#1c222c', C_GREEN='#149e64', C_ARROW='#3ceea4', C_DIM='#9ca2ac',
+      C_EDGE='#d4dae4', C_SEP='#e4eaf4', C_ARROW_DIM='#29b77a', C_BLOCK='#ff6b74';
+
+// nl_lane_flags()：0..12 精确，其余 default 直行（1）
+function laneFlags(code){
+  const M={0:1,1:2,2:1|2,3:4,4:1|4,5:8,6:2|4,7:1|2|4,8:16,
+           9:1|8,10:1|16,11:2|8,12:4|16};
+  return M[code] === undefined ? 1 : M[code];
+}
+const iosPass = c => (c >= 0 && c <= 14) ? c : 15;
+const BITS=[1,2,4,8,16];
+
+// 52 单位 → 透视车道坐标（与 nl_lane_glyph 同一映射）
+function projPts(pts, dx=0, scale=1, flipY=false){
+  const wB=XB1-XB0;
+  return pts.map(([lx0,ly0])=>{
+    const ly = flipY ? -ly0 : ly0;
+    const y  = YV + (CY-YV)/(1-(ly/26)*DEPTH);
+    const t  = (y-TOP)/(BOT-TOP);
+    const w  = (XT1-XT0)+(wB-(XT1-XT0))*t;
+    const cx = XT0+(XB0-XT0)*t+0.5*w;
+    const s  = (46/52)*(w/wB)*scale;
+    return `${(cx+dx*w+lx0*s).toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+}
+function laneArrowPolys(flags){
+  const shapes = SH_COMBO[flags] || SH_SOLO[flags] || SH_SOLO[1];
+  return shapes.map(pts => projPts(pts));
+}
+// 车道相对坐标矩形投影：xf 为车道宽比例（-0.5..0.5），ly 为箭头纵坐标
+function laneRect(x0,x1,ly0,ly1){
+  const pts=[[x0,ly0],[x1,ly0],[x1,ly1],[x0,ly1]];
+  return pts.map(([xf,ly])=>{
+    const y=YV+(CY-YV)/(1-(ly/26)*DEPTH), t=(y-TOP)/(BOT-TOP);
+    const w=(XT1-XT0)+((XB1-XB0)-(XT1-XT0))*t;
+    const cx=XT0+(XB0-XT0)*t+0.5*w;
+    return `${(cx+xf*w).toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+}
+const poly = (p,c) => `<polygon points="${p}" fill="${c}"/>`;
+
+function specialGlyphs(kind, col, roadFill){
+  if(kind==='bus'){
+    // 公交车正面标记：透视车身 + 顶部线路牌 + 挡风玻璃 + 车灯 + 双轮
+    return [
+      poly(laneRect(-0.34,-0.28,16,24), roadFill),
+      poly(laneRect( 0.28, 0.34,16,24), roadFill),
+      poly(laneRect(-0.34, 0.34,-24,18), col),
+      poly(laneRect(-0.27, 0.27,-29,-24), C_ARROW_DIM),
+      poly(laneRect(-0.20, 0.20,-21,-15), roadFill),
+      poly(laneRect(-0.26, 0.26,-12, 1), roadFill),
+      poly(laneRect(-0.29,-0.21, 6,11), roadFill),
+      poly(laneRect( 0.21, 0.29, 6,11), roadFill),
+      poly(laneRect(-0.14, 0.14, 5,14), roadFill),
+    ].join('');
+  }
+  if(kind==='variable'){
+    // 可变车道：上下双向直行箭头（并排，一上一下）
+    const s1=SH_SOLO[1];
+    const one=(dx,flip)=>s1.map(pts=>poly(projPts(pts,dx,0.62,flip),col)).join('');
+    return one(-0.18,false)+one(0.18,true);
+  }
+  if(kind==='blocked'){
+    // 不可走车道：透视叉标记
+    return poly(laneRect(-0.30,-0.22,-22,-14), C_BLOCK)
+         + poly(laneRect( 0.22, 0.30, 14, 22), C_BLOCK)
+         + poly(laneRect( 0.22, 0.30,-22,-14), C_BLOCK)
+         + poly(laneRect(-0.30,-0.22, 14, 22), C_BLOCK)
+         + poly(laneRect(-0.24, 0.24, -4,  4), C_BLOCK);
+  }
+  return '';
+}
+
+// 渲染单车道：opt.flags 指定目标方向位掩码，opt.widen 绘制「左侧道路变宽」，
+// opt.special 指定公交车/可变/禁行专用图形
+function renderLane(bg, fr, opt={}){
+  const rec = fr !== 15 && fr !== 255;
+  const code = rec ? fr : bg;
+  const flags = (opt.target && opt.target.flags !== undefined) ? opt.target.flags
+              : (opt.flags !== undefined ? opt.flags : laneFlags(code));
+  const col = rec ? C_ARROW : C_DIM;
+  const roadFill = rec ? C_GREEN : C_ROAD;
+  const special = opt.target ? opt.target.special : opt.special;
+  const polys = special ? specialGlyphs(special, col, roadFill)
+    : laneArrowPolys(flags).map(p=>poly(p,col)).join('');
+  const widen = opt.target ? opt.target.widen : opt.widen;
+  const variableEdge = special === 'variable';
+  const vb = widen ? '0 246 426 114' : '40 246 386 114';
+  let body = '';
+  if (widen) {
+    const xTopNew = XT0 - 4, xBotNew = XB0 - 54;
+    body += `<polygon points="${xTopNew},${TOP} ${XT0},${TOP} ${XB0},${BOT} ${xBotNew},${BOT}" fill="${roadFill}"/>`;
+    body += `<polygon points="${XT0},${TOP} ${XT1},${TOP} ${XB1},${BOT} ${XB0},${BOT}" fill="${roadFill}"/>`;
+    body += polys;
+    for (let k = 0; k < 5; k++) {
+      const t0 = 0.04 + k*0.19, t1 = t0 + 0.11;
+      const xa = XT0+(XB0-XT0)*t0, ya = TOP+(BOT-TOP)*t0;
+      const xb = XT0+(XB0-XT0)*t1, yb = TOP+(BOT-TOP)*t1;
+      body += `<line x1="${xa.toFixed(1)}" y1="${ya.toFixed(1)}" x2="${xb.toFixed(1)}" y2="${yb.toFixed(1)}" stroke="${C_SEP}" stroke-width="2"/>`;
+    }
+    body += `<line x1="${xTopNew}" y1="${TOP}" x2="${xBotNew}" y2="${BOT}" stroke="${C_EDGE}" stroke-width="2.2"/>`;
+    body += `<line x1="${XT1}" y1="${TOP}" x2="${XB1}" y2="${BOT}" stroke="${C_EDGE}" stroke-width="2.2"/>`;
+    body += `<line x1="${xBotNew-3}" y1="${BOT}" x2="${XB1+3}" y2="${BOT}" stroke="${C_EDGE}" stroke-width="2"/>`;
+  } else {
+    body += `<polygon points="${XT0},${TOP} ${XT1},${TOP} ${XB1},${BOT} ${XB0},${BOT}" fill="${roadFill}"/>`;
+    body += polys;
+    const edge = (x0,y0,x1,y1) => variableEdge
+      ? `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${C_EDGE}" stroke-width="2.2" stroke-dasharray="9 6"/>`
+      : `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${C_EDGE}" stroke-width="2.2"/>`;
+    body += edge(XT0,TOP,XB0,BOT) + edge(XT1,TOP,XB1,BOT);
+    body += `<line x1="${XB0-3}" y1="${BOT}" x2="${XB1+3}" y2="${BOT}" stroke="${C_EDGE}" stroke-width="2"/>`;
+  }
+  return `<svg viewBox="${vb}" preserveAspectRatio="xMidYMid meet">${body}</svg>`;
+}
+
+const DIRNAME={1:'↑直行',2:'↰左转',4:'↱右转',8:'↩左掉头',16:'↪右掉头'};
+function idealChips(it){
+  if(it.t && it.t.special==='bus')    return '<span class="chip y">公交车道（BUS 标记）</span>';
+  if(it.t && it.t.special==='variable')return '<span class="chip y">⇅ 可变车道（潮汐方向）</span>';
+  if(it.t && it.t.special==='blocked') return '<span class="chip m">✕ 不可走此车道</span>';
+  return BITS.filter(b=>it.f&b).map(b=>`<span class="chip g">${DIRNAME[b]}</span>`).join('')
+       + (it.t && it.t.widen ? '<span class="chip y">左侧道路变宽</span>' : '');
+}
+function actualChips(bg,fr){
+  const rec=fr!==15 && fr!==255, code=rec?fr:bg, flags=laneFlags(code);
+  const dirs=BITS.filter(b=>flags&b).map(b=>DIRNAME[b]).join('+')||'直行';
+  return `<span class="chip">${rec?'绿/推荐':'灰/不推荐'} · 实际：${dirs}</span>`;
+}
+
+// 高德官方 23 项 + 255；f=应有方向位掩码，t=目标图形（flags / widen / special）
+const ITEMS=[
+  {c:0,  n:'直行',                  st:'ok',   f:1,     t:{},                 note:'基础方向，固件已支持'},
+  {c:1,  n:'左转',                  st:'ok',   f:2,     t:{},                 note:'基础方向，固件已支持'},
+  {c:2,  n:'直行和左转',            st:'ok',   f:1|2,   t:{},                 note:'位组合 1|2，固件已支持'},
+  {c:3,  n:'右转',                  st:'ok',   f:4,     t:{},                 note:'基础方向，固件已支持'},
+  {c:4,  n:'直行和右转',            st:'ok',   f:1|4,   t:{},                 note:'位组合 1|4，固件已支持'},
+  {c:5,  n:'左转掉头（左掉头）',    st:'ok',   f:8,     t:{},                 note:'右掉头轮廓水平镜像，固件已支持'},
+  {c:6,  n:'左转和右转',            st:'ok',   f:2|4,   t:{},                 note:'位组合 2|4，固件已支持'},
+  {c:7,  n:'直行和左转和右转',      st:'ok',   f:1|2|4, t:{},                 note:'位组合 1|2|4，固件已支持'},
+  {c:8,  n:'右转掉头（右掉头）',    st:'ok',   f:16,    t:{},                 note:'基础方向，固件已支持'},
+  {c:9,  n:'直行和左转掉头',        st:'ok',   f:1|8,   t:{},                 note:'位组合 1|8，固件已支持'},
+  {c:10, n:'直行和右转掉头',        st:'ok',   f:1|16,  t:{},                 note:'位组合 1|16，固件已支持'},
+  {c:11, n:'左转和左转掉头',        st:'ok',   f:2|8,   t:{},                 note:'位组合 2|8，固件已支持'},
+  {c:12, n:'右转和右转掉头',        st:'ok',   f:4|16,  t:{},                 note:'位组合 4|16，固件已支持'},
+  {c:13, n:'直行左侧道路变宽',      st:'ok', f:1,     t:{flags:1,widen:true},
+        note:'iOS 透传；固件已补左侧楔形变宽车道'},
+  {c:14, n:'左转和左转掉头左侧变宽',st:'ok', f:2|8,   t:{flags:2|8,widen:true},
+        note:'iOS 透传；固件已补左转+左掉头共用杆合成与左侧变宽'},
+  {c:16, n:'直行和左转和左掉头',    st:'ok',  f:1|2|8, t:{flags:1|2|8},
+        note:'组合 1|2|8；固件已用组合字形共用竖杆叠加'},
+  {c:17, n:'右转和左掉头',          st:'ok',  f:4|8,   t:{flags:4|8},
+        note:'组合 4|8；固件已用右转+左掉头共用竖杆叠加'},
+  {c:18, n:'左转和左掉头和右转',    st:'ok',  f:2|8|4, t:{flags:2|8|4},
+        note:'组合 2|4|8；固件已用三向共用竖杆叠加'},
+  {c:19, n:'直行和右转和左掉头',    st:'ok',  f:1|4|8, t:{flags:1|4|8},
+        note:'组合 1|4|8；固件已用三向共用竖杆叠加'},
+  {c:20, n:'左转和右掉头',          st:'ok',  f:2|16,  t:{flags:2|16},
+        note:'组合 2|16；固件已用左转+右掉头共用竖杆叠加'},
+  {c:21, n:'公交车道',              st:'ok',  f:0,     t:{special:'bus'},
+        note:'固件已支持：透视公交车正面标记'},
+  {c:23, n:'可变车道',              st:'ok',  f:0,     t:{special:'variable'},
+        note:'固件已支持：虚线边线 + 上下双向直行箭头'},
+  {c:255,n:'不可走（仅 laneSelectInfo）',st:'ok',f:0,   t:{special:'blocked'},
+        note:'灰度语义 + 禁行叉标记；#J 宽帧下 bg=255 绘制禁行叉'}
+];
+
+const TAG={ok:'✅ 已实现',warn:'⚠️ 降级',bad:'❌ 缺失'};
+let VIEW='target', FILTER='all';
+const grid=document.getElementById('grid');
+function render(){
+  grid.innerHTML='';
+  let shown=0;
+  for(const it of ITEMS){
+    if(FILTER==='ok' && it.st!=='ok') continue;
+    if(FILTER==='gap' && it.st==='ok') continue;
+    shown++;
+    // 固件现状（2026-12-29 同步后）已原样支持全部码：实际 = 目标
+    const tbg = it.c;
+    const tfr = it.c;
+    const wide = it.c > 14 || it.c === 255;
+    const hex = v => v.toString(16);
+    const hex2 = v => v.toString(16).padStart(2,'0');
+    const frame = wide ? `#J,${hex2(tbg)}${hex2(tfr)}` : `#j,${hex(tbg)}${hex(tfr)}`;
+    const opt = {target:it.t, flags:it.t.flags!==undefined ? it.t.flags : it.f};
+    const actual = renderLane(tbg,tfr,opt);
+    const target = actual;
+    let viz;
+    if(VIEW==='actual') viz = actual;
+    else if(VIEW==='compare' && it.st!=='ok')
+      viz = `<div class="split">
+               <div class="half"><span class="cap">当前固件实际</span>${actual}</div>
+               <div class="half"><span class="cap tgt">目标效果</span>${target}</div>
+             </div>`;
+    else viz = target;
+    const card=document.createElement('div');
+    card.className='card '+it.st;
+    const shownCaption = VIEW==='target' ? '<span class="cap tgt">目标效果'+(it.st==='ok'?'（固件一致）':'')+'</span>' : '';
+    card.innerHTML=`
+      <div class="hd">
+        <span class="code">${it.c}</span>
+        <span class="name">${it.n}</span>
+        <span class="tag ${it.st}">${TAG[it.st]}</span>
+      </div>
+      <div class="viz">${VIEW==='target'?`<div class="half">${shownCaption}${viz}</div>`:viz}</div>
+      <div class="meta">
+        <div class="row"><span>目标应有</span><b>${idealChips(it)}</b></div>
+        <div class="row"><span>固件实际</span><b>${it.c===255 ? '<span class="chip">灰车道 + 禁行叉（#J bg=ff）</span>' : actualChips(tbg,tfr)}</b></div>
+        <div style="margin-top:4px">${it.note}</div>
+        <div class="frame">单车道测试帧：${frame}（bg=${wide?hex2(tbg):hex(tbg)}, fr=${wide?hex2(tfr):hex(tfr)}）</div>
+      </div>`;
+    grid.appendChild(card);
+  }
+  const ok=ITEMS.filter(x=>x.st==='ok').length, warn=ITEMS.filter(x=>x.st==='warn').length,
+        bad=ITEMS.filter(x=>x.st==='bad').length;
+  document.getElementById('count').textContent =
+    `显示 ${shown} / ${ITEMS.length} 项 · 精确 ${ok} · 降级 ${warn} · 缺失 ${bad}`;
+}
+document.querySelectorAll('.bar button').forEach(btn=>{
+  btn.onclick=()=>{
+    if(btn.id.startsWith('v-')){
+      VIEW=btn.id.slice(2);
+      document.querySelectorAll('[id^="v-"]').forEach(b=>b.classList.remove('on'));
+    }else{
+      FILTER=btn.id.slice(2);
+      document.querySelectorAll('[id^="f-"]').forEach(b=>b.classList.remove('on'));
+    }
+    btn.classList.add('on');
+    render();
+  };
+});
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>导航 HUD · style 2 透视车道页（效果图）</title>
+<style>
+  :root { --bg:#090b10; --panel:#141821; --line:#283040; --text:#e7edf5; --dim:#8b96a8; --accent:#32e39a; --amber:#fcba3c; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:28px 34px; background:radial-gradient(1200px 700px at 20% 0%, #141a26, var(--bg));
+         color:var(--text); font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  h1 { margin:0 0 4px; font-size:22px; letter-spacing:.5px; }
+  .sub { color:var(--dim); margin-bottom:22px; font-size:13px; }
+  .wrap { display:flex; gap:34px; align-items:flex-start; flex-wrap:wrap; }
+  .stage { width:466px; height:466px; position:relative; flex:none; border-radius:50%;
+           box-shadow:0 24px 70px rgba(0,0,0,.75), 0 0 0 1px #262b33; }
+  svg { display:block; width:466px; height:466px; }
+  .panel { flex:1; min-width:320px; max-width:460px; background:rgba(20,24,33,.9);
+           border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+  .panel h2 { margin:0 0 12px; font-size:15px; color:#c9d4e4; }
+  .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+  button { background:#1c2330; color:var(--text); border:1px solid #303b4d; border-radius:9px;
+           padding:8px 10px; font-size:12.5px; cursor:pointer; transition:.15s; }
+  button:hover { border-color:#4d6280; background:#232c3c; }
+  button.on { border-color:var(--accent); color:#eafff5; background:#123629; }
+  .row { display:flex; align-items:center; gap:10px; margin:10px 0; }
+  .row label { width:112px; flex:none; color:var(--dim); font-size:12.5px; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  select, input[type=number] { background:#1c2330; color:var(--text); border:1px solid #303b4d;
+           border-radius:7px; padding:5px 8px; font-size:12.5px; }
+  .val { width:54px; text-align:right; font-variant-numeric:tabular-nums; font-size:12.5px; color:#dbe6f4; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chips button { padding:5px 10px; }
+  .note { margin-top:16px; padding:10px 12px; border-left:2px solid var(--accent);
+           background:rgba(50,227,154,.06); color:#a8b6c8; font-size:12px; border-radius:0 8px 8px 0; }
+  .hint { color:var(--dim); font-size:11.5px; margin-top:6px; }
+</style>
+</head>
+<body>
+<h1>导航 HUD · style 2「透视车道页」效果图</h1>
+<div class="sub">顶部转向区 + 中部透视车道带借参考图形态（直行/转弯均先显示距离）；取消底部三栏；限速右上、红绿灯角标左上；底部全程进度与外圈进度环沿用极简新版（style 1）。</div>
+<div class="wrap">
+  <div class="stage"><svg id="screen" viewBox="0 0 466 466"></svg></div>
+  <div class="panel">
+    <h2>预设场景</h2>
+    <div class="presets" id="presets"></div>
+    <h2>实时参数</h2>
+    <div class="row"><label>转向动作</label><select id="dir">
+      <option value="S">直行 S</option><option value="L">左转 L</option><option value="R">右转 R</option>
+      <option value="SL">左前 SL</option><option value="SR">右前 SR</option><option value="U">掉头 U</option>
+    </select><span class="val" id="dirv"></span></div>
+    <div class="row"><label>转向距离</label><input type="range" id="dist" min="0" max="800" step="10"><span class="val" id="distv"></span></div>
+    <div class="row"><label>车道数</label><div class="chips" id="lanes"></div></div>
+    <div class="row"><label>当前路名（#CN）</label><input type="text" id="road" maxlength="12" style="flex:1" placeholder="留空则不显示路名"></div>
+    <div class="row"><label>推荐车道</label><div class="chips" id="rec"></div></div>
+    <div class="row"><label>#G 转向前灯数</label><input type="range" id="lights" min="-1" max="6" step="1"><span class="val" id="lightsv"></span></div>
+    <div class="row"><label>电子眼限速</label><input type="range" id="cam" min="0" max="120" step="10"><span class="val" id="camv"></span></div>
+    <div class="row"><label>全程进度</label><input type="range" id="prog" min="0" max="100" step="1"><span class="val" id="progv"></span></div>
+    <div class="row"><label>已超速</label><div class="chips" id="over"></div></div>
+    <div class="note">左上角标：竖排红绿灯图标 + 数字（#G 到转向前灯数，未知隐藏），整体包进一个带细边框的圆角胶囊，位置较最初左移 30px / 下移 40px；右上限速：仅 #k 电子眼限速存在时显示；外圈 r=222 与极简新版一致（非转弯/&gt;500m 细灰轨，≤500m 琥珀倒计时弧，超速红带 r=230.5）；底部进度线 y=400 沿用极简新版。车道箭头逐点做透视投影（近大远小、沿车道汇聚线倾斜），数据链路支持 1~8 车道；<b>无车道信息（0 车道）时</b>保留透视路面骨架 + 居中主转向大箭头 + 「进入 路名」，路名为空则仅显示骨架与箭头。</div>
+    <div class="hint">说明：效果图允许渐变与发光；固件实施将用 RGB565 不透明预混色近似，避免半透明慢帧。</div>
+  </div>
+</div>
+<script>
+const S = { dir:'S', dist:300, lanes:3, rec:[1], lights:0, cam:0, prog:42, over:false, road:'中山大道' };
+const PRESETS = [
+  { name:'直行 300 m · 0 灯', d:{dir:'S',dist:300,lanes:3,rec:[1],lights:0,cam:0,prog:42,over:false,road:'中山大道'} },
+  { name:'左转 300 m', d:{dir:'L',dist:300,lanes:3,rec:[0],lights:1,cam:80,prog:35,over:false,road:'解放路'} },
+  { name:'直行 620 m · 双左转道', d:{dir:'S',dist:620,lanes:4,rec:[0,1],lights:3,cam:80,prog:62,over:false,road:'滨海大道'} },
+  { name:'左转 50 m · 近距', d:{dir:'L',dist:50,lanes:3,rec:[0],lights:1,cam:80,prog:78,over:true,road:'建设路'} },
+  { name:'直行 620 m · 8 车道', d:{dir:'S',dist:620,lanes:8,rec:[3,4],lights:2,cam:80,prog:55,over:false,road:'环城高速'} },
+  { name:'无车道 · 直行', d:{dir:'S',dist:300,lanes:0,rec:[],lights:0,cam:0,prog:42,over:false,road:'中山大道'} },
+  { name:'无车道 · 左转无路名', d:{dir:'L',dist:300,lanes:0,rec:[],lights:1,cam:80,prog:35,over:false,road:''} }
+];
+const $ = id => document.getElementById(id);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+
+function arc(cx, cy, r, startDeg, endDeg) {
+  const p = d => [cx + r*Math.cos(d*Math.PI/180), cy + r*Math.sin(d*Math.PI/180)];
+  const [x0,y0] = p(startDeg), [x1,y1] = p(endDeg);
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${endDeg-startDeg > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+// 大转向箭头（参考图：白灰渐变的粗直行/折弯箭头；基础转弯轮廓朝右，左转水平镜像）
+function bigArrow(dir) {
+  const straight = `<path d="M 233 112 L 288 168 L 258 168 L 258 224 L 208 224 L 208 168 L 178 168 Z" fill="url(#gArrow)"/>`;
+  if (dir === 'S') return straight;
+  if (dir === 'SL') return `<g transform="rotate(-45 233 170)">${straight}</g>`;
+  if (dir === 'SR') return `<g transform="rotate(45 233 170)">${straight}</g>`;
+  if (dir === 'U') return `<g fill="none" stroke="url(#gArrow)" stroke-width="16" stroke-linecap="round"><path d="M 257 224 L 257 158 A 24 24 0 0 1 209 158 L 209 196"/></g>
+    <path d="M 193 190 L 209 214 L 225 190 Z" fill="url(#gArrow)"/>`;
+  if (dir === 'A') return `<circle cx="233" cy="168" r="42" fill="url(#gArrow)"/><circle cx="233" cy="168" r="21" fill="#040507"/><circle cx="233" cy="168" r="10" fill="url(#gArrow)"/>`;
+  const mirror = dir === 'L' ? -0.8 : 0.8;   // 水平收窄 0.8，避开左角标胶囊
+  const t = `translate(233 170) scale(${mirror} 1)`;
+  return `<g transform="${t}">
+    <path d="M -16 58 L -16 -4 C -16 -22 -2 -34 16 -34 L 48 -34 L 48 -58 L 92 -18 L 48 22 L 48 -2 L 22 -2 C 14 -2 10 3 10 11 L 10 58 Z"
+          fill="url(#gArrow)" stroke="#e9eef4" stroke-width="0.6" stroke-linejoin="round"/>
+  </g>`;
+}
+function distText(m) {
+  if (m >= 1000) return `${(m/1000).toFixed(1)} km`;
+  return `${m} m`;
+}
+
+// 车道内方向 glyph 归一化轮廓（flag: 0=直行, 1=右转[尖在 +38], 2=左转[尖在 -38], 3=左前, 4=右前, 5=右掉头）
+// 注：固件 style 2 改为按高德方向码 lane_bg/lane_fr 逐道解析并按位叠加，见 PLAN-034 §5。
+// 逐点做透视投影：随车道梯形近大远小、沿汇聚线倾斜，与固件 fig_gfx_fill_poly 算法一致
+function cubicPts(p0, p1, p2, p3, steps = 8) {
+  const out = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    out.push([u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+              u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]]);
+  }
+  return out;
+}
+function arcPts(x0, y0, r, large, sweep, x1, y1, steps = 10) {
+  const mx = (x0+x1)/2, my = (y0+y1)/2, dx = x1-x0, dy = y1-y0;
+  const D = Math.hypot(dx, dy), h = Math.sqrt(Math.max(0, r*r - (D/2)*(D/2)));
+  const s = (large !== sweep) ? 1 : -1;
+  const cx = mx + s*h*(-dy/D), cy = my + s*h*(dx/D);
+  let a0 = Math.atan2(y0-cy, x0-cx), a1 = Math.atan2(y1-cy, x1-cx);
+  let delta = a1 - a0;
+  if (sweep === 1 && delta < 0) delta += 2*Math.PI;
+  if (sweep === 0 && delta > 0) delta -= 2*Math.PI;
+  if (large === 1 && Math.abs(delta) < Math.PI) delta += (delta >= 0 ? 2*Math.PI : -2*Math.PI);
+  const out = [];
+  for (let i = 1; i <= steps; i++) {
+    const a = a0 + delta*(i/steps);
+    out.push([cx + r*Math.cos(a), cy + r*Math.sin(a)]);
+  }
+  return out;
+}
+function glyphPoints(flag) {
+  if (flag === 0) return [[0,-26],[13,-11],[5,-11],[5,26],[-5,26],[-5,-11],[-13,-11]];
+  if (flag === 5) return [[-10,26],[-10,-4], ...arcPts(-10,-4,12,1,1,10,-4,12),
+                          [10,14],[3,14],[3,-4], ...arcPts(3,-4,5,1,0,-3,-4,8), [-3,26]];
+  let p;
+  if (flag === 3 || flag === 4) {
+    p = [[-4,26],[-4,-2],[-16,-12],[-9,-22],[8,-7],[8,26]];
+  } else {
+    p = [[-4,26],[-4,-6], ...cubicPts([-4,-6],[-4,-14],[2,-18],[10,-18],8),
+         [22,-18],[22,-28],[38,-12],[22,4],[22,-6],[12,-6],
+         ...cubicPts([12,-6],[8,-6],[6,-3],[6,2],6), [6,26]];
+  }
+  return (flag === 2 || flag === 4) ? p.map(([x,y]) => [-x,y]).reverse() : p;
+}
+function glyphSpan(flag) {
+  return ({0:13, 1:38, 2:38, 3:16, 4:16, 5:12})[flag] ?? 13;
+}
+function mainFlag(dir) {
+  return ({S:0,L:2,R:1,SL:3,SR:4,U:5})[dir] ?? 0;   // 1=右转、2=左转，与 glyphPoints 的箭头尖方向一致
+}
+
+// 无车道信息（#j lane_n=0）时的空态：保留透视路面骨架 + 居中主转向大箭头 + 路名
+function drawEmptyRoad(dir, road) {
+  const yTop = 256, yBot = 346;
+  const xTop0 = 141, xTop1 = 325, xBot0 = 65, xBot1 = 401;
+  const wTopAll = xTop1 - xTop0, wBotAll = xBot1 - xBot0;
+  const yv = yTop - wTopAll * (yBot - yTop) / (wBotAll - wTopAll);
+  const cy = 305, rDepth = 0.14, flag = mainFlag(dir);
+  let out = `<polygon points="${xTop0},${yTop} ${xTop1},${yTop} ${xBot1},${yBot} ${xBot0},${yBot}" fill="url(#gRoad)"/>`;
+  const pts = glyphPoints(flag).map(([lx, ly]) => {
+    const y = yv + (cy - yv) / (1 - (ly/26)*rDepth);
+    const t = (y - yTop) / (yBot - yTop);
+    const w = wTopAll + (wBotAll - wTopAll) * t;
+    const cx = xTop0 + (xBot0 - xTop0)*t + 0.5*w;
+    const s = Math.min(1.30 * (46/52) * (w/wBotAll), 0.34 * w / glyphSpan(flag));
+    return [cx + lx*s, y];
+  });
+  out += `<polygon points="${pts.map(p => p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="#b6bec8" opacity=".72"/>`;
+  out += `<line x1="${xTop0}" y1="${yTop}" x2="${xBot0}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".55" stroke-width="2.2"/>`;
+  out += `<line x1="${xTop1}" y1="${yTop}" x2="${xBot1}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".55" stroke-width="2.2"/>`;
+  out += `<line x1="${xBot0-3}" y1="${yBot}" x2="${xBot1+3}" y2="${yBot}" stroke="#b8c2cc" stroke-opacity=".6" stroke-width="2"/>`;
+  if (road) out += `<text x="233" y="374" text-anchor="middle" font-size="19" font-weight="500" fill="#9ba2aa">进入 ${road.slice(0,10)}</text>`;
+  return out;
+}
+
+function drawLaneBand(dir, n, rec, road) {
+  if (n <= 0) return drawEmptyRoad(dir, road);
+  const yTop = 256, yBot = 346;
+  const xTop0 = 141, xTop1 = 325, xBot0 = 65, xBot1 = 401;
+  const wTopAll = xTop1 - xTop0, wBotAll = xBot1 - xBot0;
+  const yv = yTop - wTopAll * (yBot - yTop) / (wBotAll - wTopAll); // 透视消失点 y≈147
+  const wTop = wTopAll / n, wBot = wBotAll / n;
+  let out = `<polygon points="${xTop0},${yTop} ${xTop1},${yTop} ${xBot1},${yBot} ${xBot0},${yBot}" fill="url(#gRoad)"/>`;
+  for (let i = 0; i < n; i++) {
+    const xt0 = xTop0 + i*wTop, xt1 = xt0 + wTop, xb0 = xBot0 + i*wBot, xb1 = xb0 + wBot;
+    const on = rec.includes(i);
+    if (on) {
+      out += `<polygon points="${xt0.toFixed(1)},${yTop} ${xt1.toFixed(1)},${yTop} ${xb1.toFixed(1)},${yBot} ${xb0.toFixed(1)},${yBot}" fill="url(#gGreen)" opacity=".92"/>`;
+      out += `<polygon points="${(xt0+wTop*0.14).toFixed(1)},${yTop+4} ${(xt1-wTop*0.14).toFixed(1)},${yTop+4} ${(xb1-wBot*0.12).toFixed(1)},${yBot-2} ${(xb0+wBot*0.12).toFixed(1)},${yBot-2}" fill="url(#gGreenCore)" opacity=".62"/>`;
+    }
+    const flag = on ? mainFlag(dir) : 0;
+    const cy = 305, rDepth = 0.14;
+    const pts = glyphPoints(flag).map(([lx, ly]) => {
+      const y = yv + (cy - yv) / (1 - (ly/26)*rDepth);   // 远处压缩、近处拉伸
+      const t = (y - yTop) / (yBot - yTop);
+      const w = wTop + (wBot - wTop) * t;
+      const cx = xTop0 + (xBot0 - xTop0)*t + (i + 0.5)*w; // 沿车道汇聚线倾斜
+      const s = Math.min((46/52) * (w/wBot), 0.40 * w / glyphSpan(flag));
+      return [cx + lx*s, y];
+    });
+    out += `<polygon points="${pts.map(p => p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="${on ? '#39f0a4' : '#9ba2aa'}"/>`;
+  }
+  // 分隔虚线与外实线
+  for (let i = 1; i < n; i++) {
+    const xt = xTop0 + i*wTop, xb = xBot0 + i*wBot;
+    out += `<line x1="${xt.toFixed(1)}" y1="${yTop}" x2="${xb.toFixed(1)}" y2="${yBot}" stroke="#e7edf2" stroke-opacity=".72" stroke-width="2" stroke-dasharray="12 10"/>`;
+  }
+  out += `<line x1="${xTop0}" y1="${yTop}" x2="${xBot0}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".8" stroke-width="2.2"/>`;
+  out += `<line x1="${xTop1}" y1="${yTop}" x2="${xBot1}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".8" stroke-width="2.2"/>`;
+  out += `<line x1="${xBot0-3}" y1="${yBot}" x2="${xBot1+3}" y2="${yBot}" stroke="#b8c2cc" stroke-opacity=".85" stroke-width="2"/>`;
+  return out;
+}
+
+// 左上角标：三色灯图标 + 数字统一包进一个圆角胶囊，与右上红圈限速呼应
+function trafficCorner(x, y, count) {
+  if (count < 0) return '';
+  const dots = [[8,'#f4222c'],[21,'#fcba3c'],[34,'#39d97e']];
+  let s = `<g>`;
+  s += `<rect x="${x}" y="${y}" width="78" height="46" rx="12" fill="#0d1014" stroke="#3a4452" stroke-width="1.2"/>`;
+  for (const [dy,col] of dots) s += `<circle cx="${x+12}" cy="${y+dy}" r="4.5" fill="${col}"/>`;
+  s += `<text x="${x+48}" y="${y+32}" text-anchor="middle" font-size="27" font-weight="700" fill="#f2f6fa">${count}</text>`;
+  return s + `</g>`;
+}
+
+function limitCorner(cx, cy, lim) {
+  if (!lim) return '';
+  return `<circle cx="${cx}" cy="${cy}" r="23" fill="#050608" stroke="#f4222c" stroke-width="5.5"/>
+          <text x="${cx}" y="${cy+8}" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">${lim}</text>`;
+}
+
+function progressBar(frac) {
+  const x0 = 153, y0 = 397, w = 160, h = 6;
+  const px = x0 + clamp(frac,0,1)*w;
+  return `<rect x="${x0-1.5}" y="${y0-1.5}" width="${w+3}" height="${h+3}" rx="5.5" fill="#d4d6e4"/>
+          <rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="#0cca6c"/>
+          ${px > x0+0.5 ? `<rect x="${x0}" y="${y0}" width="${(px-x0).toFixed(1)}" height="${h}" rx="4" fill="#9cb6cc"/>` : ''}
+          <circle cx="${(px-1.25).toFixed(1)}" cy="${y0+h/2}" r="8.5" fill="#6c6e6c"/>
+          <circle cx="${(px-1.25).toFixed(1)}" cy="${y0+h/2}" r="7" fill="#ffffff"/>
+          <path d="M ${(px-5).toFixed(1)} ${y0+h/2-5} L ${(px+2).toFixed(1)} ${y0+h/2} L ${(px-5).toFixed(1)} ${y0+h/2+5} Z" fill="#2462cc"/>`;
+}
+
+function render() {
+  const {dir, dist, lanes, rec, lights, cam, prog, over, road} = S;
+  const isS = dir === 'S';
+  const ringActive = !isS && dist <= 500;
+  const shown = ringActive ? (500 - dist)/500 : 0;
+  const near = !isS && dist <= 100;
+  let ring = ringActive
+    ? `<circle cx="233" cy="233" r="222" fill="none" stroke="#2c2e2c" stroke-width="6"/>
+       <path d="${arc(233,233,222,-90,-90+shown*360)}" fill="none" stroke="#fcba3c" stroke-width="${near?9:6}" stroke-linecap="butt"/>`
+    : `<circle cx="233" cy="233" r="222" fill="none" stroke="#a4a2a4" stroke-width="2.5"/>`;
+  if (over) ring += `<circle cx="233" cy="233" r="230.5" fill="none" stroke="#f4222c" stroke-width="5"/>`;
+
+  // 直行与转弯统一：顶部先显示距离，再显示大转向箭头
+  const top = `<text x="233" y="84" text-anchor="middle" font-size="44" font-weight="700" fill="#ffffff" letter-spacing="-1">${distText(dist)}</text>` + bigArrow(dir);
+
+  $('screen').innerHTML = `
+  <defs>
+    <clipPath id="clip"><circle cx="233" cy="233" r="233"/></clipPath>
+    <linearGradient id="gArrow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/><stop offset="65%" stop-color="#f0f3f7"/><stop offset="100%" stop-color="#b9c2cc"/>
+    </linearGradient>
+    <linearGradient id="gRoad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#111417"/><stop offset="100%" stop-color="#2a3036"/>
+    </linearGradient>
+    <linearGradient id="gGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0c6a48"/><stop offset="52%" stop-color="#0f9e63"/><stop offset="100%" stop-color="#18c97a"/>
+    </linearGradient>
+    <linearGradient id="gGreenCore" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#2cf098" stop-opacity=".75"/><stop offset="100%" stop-color="#2cf098" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <circle cx="233" cy="233" r="233" fill="#040507"/>
+  <g clip-path="url(#clip)">
+    ${ring}
+    ${trafficCorner(64, 106, lights)}
+    ${limitCorner(356, 92, cam)}
+    ${top}
+    ${drawLaneBand(dir, lanes, rec, road)}
+    ${progressBar(prog)}
+  </g>
+  <circle cx="233" cy="233" r="232" fill="none" stroke="#3a4048" stroke-width="2.5"/>
+  `;
+  $('distv').textContent = dist + ' m'; $('lightsv').textContent = lights < 0 ? '隐藏' : lights;
+  $('camv').textContent = cam ? cam : '无'; $('progv').textContent = prog + '%'; $('dirv').textContent = dir;
+  document.querySelectorAll('#lanes button').forEach(b => b.classList.toggle('on', +b.dataset.v === lanes));
+  document.querySelectorAll('#rec button').forEach(b => b.classList.toggle('on', rec.includes(+b.dataset.v)));
+  document.querySelectorAll('#over button').forEach(b => b.classList.toggle('on', (b.dataset.v==='1') === over));
+  document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', b.dataset.i === S._preset));
+}
+
+function buildControls() {
+  $('presets').innerHTML = PRESETS.map((p,i)=>`<button data-i="${i}">${p.name}</button>`).join('');
+  $('presets').onclick = e => { const b=e.target.closest('button'); if (!b) return;
+    S._preset = +b.dataset.i; Object.assign(S, PRESETS[S._preset].d); sync(); render(); };
+  $('lanes').innerHTML = [0,2,3,4,5,6,7,8].map(v=>`<button data-v="${v}">${v ? v+' 车道' : '无车道'}</button>`).join('');
+  $('lanes').onclick = e => { const b=e.target.closest('button'); if (!b) return;
+    S.lanes = +b.dataset.v; S.rec = S.rec.filter(i=>i<S.lanes); if (!S.rec.length) S.rec=[Math.floor(S.lanes/2)];
+    S._preset=-1; render(); };
+  $('rec').onclick = e => { const b=e.target.closest('button'); if (!b) return;
+    const v=+b.dataset.v; S.rec = S.rec.includes(v) ? S.rec.filter(x=>x!==v) : [...S.rec,v].sort();
+    S._preset=-1; render(); };
+  $('over').innerHTML = `<button data-v="0">否</button><button data-v="1">是</button>`;
+  $('over').onclick = e => { const b=e.target.closest('button'); if (!b) return; S.over = b.dataset.v==='1'; S._preset=-1; render(); };
+  $('road').oninput = () => { S.road = $('road').value; S._preset=-1; render(); };
+  ['dir','dist','lights','cam','prog'].forEach(k => {
+    $(k).oninput = () => { S[k] = k==='dir' ? $(k).value : +$(k).value; S._preset=-1; render(); };
+  });
+}
+function sync() {
+  $('dir').value = S.dir; $('dist').value = S.dist; $('lights').value = S.lights;
+  $('cam').value = S.cam; $('prog').value = S.prog; $('road').value = S.road;
+  $('rec').innerHTML = Array.from({length:S.lanes},(_,i)=>`<button data-v="${i}">${i+1}</button>`).join('');
+}
+S._preset = 0; buildControls(); sync(); render();
+</script>
+</body>
+</html>

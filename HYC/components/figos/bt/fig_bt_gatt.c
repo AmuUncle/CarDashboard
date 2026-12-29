@@ -424,6 +424,26 @@ static void parse_guidance_j(const char *p)
     fig__guidance_set_lanes(bg, fr, n);
 }
 
+static void parse_guidance_J(const char *p)
+{
+    // "#J,<bbff>..." is the wide lane board: two hex chars per field (background byte, foreground byte),
+    // 8 lanes max, so Amap codes 16..23 and 255 survive (legacy "#j" only has one hex digit per field).
+    // A bare "#J" clears it. A malformed pair drops the whole frame.
+    p += 2;
+    if (*p != ',') { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+    p++;
+    uint8_t bg[8], fr[8];
+    int n = 0;
+    while (p[0] && p[1] && p[2] && p[3] && n < 8) {
+        int b0 = hexv(p[0]), b1 = hexv(p[1]), f0 = hexv(p[2]), f1 = hexv(p[3]);
+        if (b0 < 0 || b1 < 0 || f0 < 0 || f1 < 0) { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+        bg[n] = (uint8_t)((b0 << 4) | b1); fr[n] = (uint8_t)((f0 << 4) | f1); n++;
+        p += 4;
+    }
+    if (*p || n == 0) { fig__guidance_set_lanes(NULL, NULL, 0); return; }
+    fig__guidance_set_lanes(bg, fr, n);
+}
+
 static void parse_guidance_h(const char *p)
 {
     // "#h,<min>" shows "FASTER ROUTE -Xmin"; a bare "#h" clears it.
@@ -638,8 +658,11 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     // handled in the fallthrough below.
     if (strncmp(text, "#NA,", 4) == 0) { parse_guidance_na(text); return; }
     if (strncmp(text, "#g", 2) == 0) { parse_guidance_g(text); return; }
-    if (strncmp(text, "#G", 2) == 0) { parse_guidance_G(text); return; }
+    // PLAN-031: only exact "#G" / "#G,<count>" frames. A bare "#G" prefix match would swallow
+    // iOS telemetry "#GPS,...", "#GM,..." and IMU commands "#GQ"/"#GC"/"#GS" and clear the count.
+    if (strncmp(text, "#G", 2) == 0 && (text[2] == '\0' || text[2] == ',')) { parse_guidance_G(text); return; }
     if (strncmp(text, "#j", 2) == 0) { parse_guidance_j(text); return; }
+    if (strncmp(text, "#J", 2) == 0 && (text[2] == '\0' || text[2] == ',')) { parse_guidance_J(text); return; }
     if (strncmp(text, "#y,", 3) == 0) { fig__guidance_set_reroute(text[3] != '0'); return; }
     if (strncmp(text, "#h", 2) == 0) { parse_guidance_h(text); return; }
     if (strncmp(text, "#x,", 3) == 0) { fig__guidance_set_gps(text[3] != '0'); return; }

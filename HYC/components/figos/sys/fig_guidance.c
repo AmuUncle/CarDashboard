@@ -27,13 +27,13 @@ uint32_t fig_bt_last_rx(void);
 static fig_guidance_t s_now;
 static bool s_have;
 static uint32_t s_version;
-static int s_nav_style = 1;             // 导航 HUD 默认样式：0 = MotoNav 大箭头页，1 = 极简新版
+static int s_nav_style = 1;             // 导航 HUD 默认样式：0 = MotoNav 大箭头页，1 = 极简新版，2 = 透视车道页（PLAN-034）
 
 int fig__guidance_style(void) { return s_nav_style; }
 
 bool fig__guidance_set_style(int style)
 {
-    if (style != 0 && style != 1) return false;
+    if (style < 0 || style > 2) return false;
     s_nav_style = style;
     return true;
 }
@@ -84,6 +84,72 @@ static const arrow_seq_t ARROW_SEQ[] = {
 };
 #define NARROWS ((int)(sizeof ARROW_SEQ / sizeof ARROW_SEQ[0]))
 #define ARROW_S 2.5           // each glyph holds this long before advancing
+
+// `guidance lanetest`: 车道全码走查 —— 每隔 s_lanetest_sec 秒换一屏车道快照，一次覆盖高德全部车道码
+// （0..14 / 16..21 / 23 / 255）、部分推荐（bg 给可行驶全集、fr 只给推荐子集）与 1~8 车道混排。
+// 与 demo/arrows 一样是 fig_now() 的纯函数：读取快照时惰性推进，无定时器、无阻塞；style 2 在车道带
+// 下方叠一行「序号/总数 用例名」，串口同时打 @LANE 行。正常导航不走这里，s_lanetest 为假时零影响。
+typedef struct {
+    const char *name;
+    uint8_t n;
+    uint8_t bg[8];
+    uint8_t fr[8];
+} lane_case_t;
+
+static const lane_case_t LANE_CASES[] = {
+    // ---- 单车道：高德全部车道码（推荐 = 背景码，整条车道绿底高亮）----
+    { "0 直行",                 1, { 0 },   { 0 } },
+    { "1 左转",                 1, { 1 },   { 1 } },
+    { "2 直行左转",             1, { 2 },   { 2 } },
+    { "3 右转",                 1, { 3 },   { 3 } },
+    { "4 直行右转",             1, { 4 },   { 4 } },
+    { "5 左掉头",               1, { 5 },   { 5 } },
+    { "6 左右转",               1, { 6 },   { 6 } },
+    { "7 直行左右转",           1, { 7 },   { 7 } },
+    { "8 右掉头",               1, { 8 },   { 8 } },
+    { "9 直行左掉头",           1, { 9 },   { 9 } },
+    { "10 直行右掉头",          1, { 10 },  { 10 } },
+    { "11 左转左掉头",          1, { 11 },  { 11 } },
+    { "12 右转右掉头",          1, { 12 },  { 12 } },
+    { "13 直行左变宽",          1, { 13 },  { 13 } },
+    { "14 左转左掉头左变宽",    1, { 14 },  { 14 } },
+    { "16 直行左转左掉头",      1, { 16 },  { 16 } },
+    { "17 右转左掉头",          1, { 17 },  { 17 } },
+    { "18 左转右转左掉头",      1, { 18 },  { 18 } },
+    { "19 直行右转左掉头",      1, { 19 },  { 19 } },
+    { "20 左转右掉头",          1, { 20 },  { 20 } },
+    { "21 公交车道",            1, { 21 },  { 21 } },
+    { "23 可变车道",            1, { 23 },  { 23 } },
+    { "255 不可走",             1, { 255 }, { 255 } },
+    // ---- 部分推荐：bg 是可行驶方向全集，fr 只是本次推荐的方向子集（绿箭头 / 灰箭头同框）----
+    { "2/0 直行左转只推直行",     1, { 2 },  { 0 } },
+    { "2/1 直行左转只推左转",     1, { 2 },  { 1 } },
+    { "7/0 直行左右转只推直行",   1, { 7 },  { 0 } },
+    { "11/1 左转左掉头只推左转",  1, { 11 }, { 1 } },
+    { "16/0 直行左转左掉头只推直行", 1, { 16 }, { 0 } },
+    { "17/3 右转左掉头只推右转",  1, { 17 }, { 3 } },
+    { "20/1 左转右掉头只推左转",  1, { 20 }, { 1 } },
+    { "14/1 左转左掉头只推左转变宽", 1, { 14 }, { 1 } },
+    { "2/255 直行左转不推荐",     1, { 2 },  { 255 } },
+    // ---- 多车道：空态、特殊车道、常见路口与 8 车道满槽 ----
+    { "无车道空态",             0, { 0 },   { 0 } },
+    { "3车道公交可变禁行",      3, { 21, 23, 255 }, { 21, 23, 255 } },
+    { "4车道推荐直行",          4, { 1, 0, 4, 3 },  { 255, 0, 255, 255 } },
+    { "5车道推荐直行",          5, { 5, 1, 0, 4, 3 }, { 255, 255, 0, 255, 255 } },
+    { "6车道左侧变宽",          6, { 13, 0, 2, 0, 4, 3 }, { 255, 0, 255, 255, 0, 255 } },
+    { "8车道推荐中间两条",      8, { 1, 0, 4, 3, 1, 0, 4, 3 }, { 255, 0, 255, 255, 255, 0, 255, 255 } },
+    { "8车道特殊码混排",        8, { 13, 16, 7, 21, 23, 18, 20, 255 }, { 13, 0, 7, 21, 23, 18, 1, 255 } },
+    { "8车道组合码全绿",        8, { 1, 2, 3, 4, 6, 7, 9, 10 }, { 1, 2, 3, 4, 6, 7, 9, 10 } },
+};
+#define NLANE_CASES ((int)(sizeof LANE_CASES / sizeof LANE_CASES[0]))
+#define LANETEST_S 3.0f       // 默认每个用例停留秒数（guidance lanetest <秒> 可改）
+
+static bool s_lanetest;
+static double s_lanetest_t0;
+static float s_lanetest_sec = LANETEST_S;
+static int s_lanetest_idx = -1;
+static char s_lanetest_label[64];
+static void demo_tick(void);
 
 // The recognised maneuver codes (iOS NaviBridge.iconToDir). Anything else is not a maneuver frame.
 static bool dir_known(const char *d)
@@ -139,11 +205,63 @@ static void arrows_tick(void)
     touch();
 }
 
+// Advance the lane walk-through: one LANE_CASES entry per s_lanetest_sec, pure function of fig_now().
+static void lanetest_tick(void)
+{
+    double now = fig_now();
+    double t = now - s_lanetest_t0;
+    if (t < 0) t = 0;
+    int idx = (int)(t / s_lanetest_sec) % NLANE_CASES;
+    const lane_case_t *cs = &LANE_CASES[idx];
+    if (s_have && idx == s_lanetest_idx) { s_now.rx_at = now; return; }   // same case this frame: keep fresh
+    s_lanetest_idx = idx;
+    s_have = true;
+    s_now.in_nav = true;
+    s_now.lane_n = cs->n;
+    for (int i = 0; i < cs->n; i++) { s_now.lane_bg[i] = cs->bg[i]; s_now.lane_fr[i] = cs->fr[i]; }
+    s_now.light_dist = -1;
+    s_now.lights_to_turn = -1;
+    touch();
+    snprintf(s_lanetest_label, sizeof s_lanetest_label, "%d/%d %s", idx + 1, NLANE_CASES, cs->name);
+    printf("@LANE %s\n", s_lanetest_label);       // 走查进度同步打到串口 / 模拟器终端
+}
+
+// Start the lane walk-through: style 2 (the page that draws every lane code), a fixed SL maneuver so the
+// big arrow and ring stay put, and the first case is applied on the next snapshot read.
+static void lanetest_begin(float sec)
+{
+    s_demo = false; s_demo_step = -1;
+    s_arrows = false; s_arrow_idx = -1;
+    s_lanetest = true;
+    s_lanetest_sec = sec;
+    s_lanetest_t0 = fig_now();
+    s_lanetest_idx = -1;
+    s_lanetest_label[0] = '\0';
+    fig__guidance_set_style(2);
+    fig__guidance_set_maneuver("SL", 300, NAN);
+    fig__guidance_set_trip(4800, 620, 4, 9000);
+    fig__guidance_set_light(-1);
+    fig__guidance_set_lights_to_turn(-1);
+    fig__guidance_set_reroute(false);
+    fig__guidance_set_faster(-1);
+    fig__guidance_set_gps(false);
+    fig__cruise_set_road("建国门外大街");          // 仅空态用例 / 切回其它样式时可见，复用既有路名
+    fig__app_request_open("navigate");
+}
+
+/// 走查进行中时返回当前用例标注（"序号/总数 用例名"），否则 NULL；style 2 据此在车道带下方画小字。
+const char *fig__guidance_lanetest_name(void)
+{
+    demo_tick();
+    return (s_lanetest && s_lanetest_idx >= 0) ? s_lanetest_label : NULL;
+}
+
 // Advance the nav-demo snapshot to where a session would be at fig_now(); idempotent within a frame, bumps
 // s_version once when a value moves. The read getters call it each frame (a timer-free, non-blocking feed).
 static void demo_tick(void)
 {
     if (s_arrows) { arrows_tick(); return; }
+    if (s_lanetest) { lanetest_tick(); return; }
     if (!s_demo) return;
     double now = fig_now();
     double t = now - s_demo_t0;
@@ -324,17 +442,22 @@ void fig__guidance_reset(void)
     s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
     s_arrows = false;                                     // and the calibration cycle
     s_arrow_idx = -1;
+    s_lanetest = false;                                   // and the lane walk-through
+    s_lanetest_idx = -1;
+    s_lanetest_label[0] = '\0';
     s_version++;
 }
 
 // ---- the console: read-only dump, plus a simulator feed so the HUD can be driven without a Bluetooth link ----
 //   guidance                                print the current snapshot
-//   guidance demo [on|off] [0|1]            play a looping turn-by-turn session (opens the navigate app);
+//   guidance demo [on|off] [0|1|2]          play a looping turn-by-turn session (opens the navigate app);
 //                                           optional style 0 = MotoNav big-arrow page, 1 = minimal HUD;
 //                                           also drives speed, speed limit and a periodically approaching camera
 //                                           (into fig_cruise, the same path as #v/#k) so overspeed can be seen
-//   guidance style [0|1]                    set or query the navigation HUD style (0 = MotoNav, 1 = minimal)
+//   guidance style [0|1|2]                  set or query the navigation HUD style (0 = MotoNav, 1 = minimal, 2 = lane3)
 //   guidance arrows [off]                   cycle every maneuver glyph, road line = its direction word (calibration)
+//   guidance lanetest [on|off|SECONDS]      cycle every lane case (all Amap codes, partial picks, 1..8 lanes);
+//                                           opens style 2, label under the lane band + an @LANE line per case
 //   guidance inject <dir> <dist> [angle]    one maneuver frame (dir ∈ S/L/R/SL/SR/U/A), opens the app
 //   guidance trip <remainM> <remainS> [lights] [totalM]   whole-route remaining (m, s, count) and route length (m)
 //   guidance light <dist>                   metres to the next traffic light (negative clears)
@@ -356,19 +479,19 @@ static void cmd_guidance(const char *a, const char *rest)
 
     if (!strcmp(w, "demo")) {
         char m[8] = "";
-        int st = -1;                                       // 可选样式：0 = MotoNav，1 = 极简新版
+        int st = -1;                                       // 可选样式：0 = MotoNav，1 = 极简新版，2 = 透视车道页
         sscanf(args, " %7s", m);
         if (!strcmp(m, "on") || !strcmp(m, "off") || !*m) sscanf(args, " %*s %d", &st);
-        else if (!strcmp(m, "0") || !strcmp(m, "1")) st = m[0] - '0';
-        else if (*m) { printf("@ERR guidance demo [on|off] [0|1]\n"); return; }
-        if (st >= 0 && !fig__guidance_set_style(st)) { printf("@ERR guidance style 0|1\n"); return; }
+        else if (!strcmp(m, "0") || !strcmp(m, "1") || !strcmp(m, "2")) st = m[0] - '0';
+        else if (*m) { printf("@ERR guidance demo [on|off] [0|1|2]\n"); return; }
+        if (st >= 0 && !fig__guidance_set_style(st)) { printf("@ERR guidance style 0|1|2\n"); return; }
         if (!strcmp(m, "off")) {
-            s_demo = false; s_arrows = false;
+            s_demo = false; s_arrows = false; s_lanetest = false;
             fig__cruise_set_speed(-1); fig__cruise_set_cam(false, 0, 0);   // 停掉 demo 提供的车速/电子眼
             s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
             printf("@OK guidance demo off (style %d)\n", fig__guidance_style());
         } else {
-            s_demo = true; s_arrows = false; s_demo_t0 = fig_now(); s_demo_step = -1;
+            s_demo = true; s_arrows = false; s_lanetest = false; s_demo_t0 = fig_now(); s_demo_step = -1;
             s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
             fig__app_request_open("navigate");
             printf("@OK guidance demo on (style %d)\n", fig__guidance_style());
@@ -379,7 +502,7 @@ static void cmd_guidance(const char *a, const char *rest)
         char m[8] = "";
         sscanf(args, " %7s", m);
         if (*m) {
-            if (strcmp(m, "0") && strcmp(m, "1")) { printf("@ERR guidance style 0|1\n"); return; }
+            if (strcmp(m, "0") && strcmp(m, "1") && strcmp(m, "2")) { printf("@ERR guidance style 0|1|2\n"); return; }
             fig__guidance_set_style(m[0] - '0');
         }
         printf("@OK guidance style %d\n", fig__guidance_style());
@@ -389,8 +512,25 @@ static void cmd_guidance(const char *a, const char *rest)
         char m[8] = "";
         sscanf(args, " %7s", m);
         if (!strcmp(m, "off")) { s_arrows = false; printf("@OK guidance arrows off\n"); }
-        else { s_arrows = true; s_demo = false; s_arrows_t0 = fig_now(); s_arrow_idx = -1; fig__app_request_open("navigate");
+        else { s_arrows = true; s_demo = false; s_lanetest = false; s_arrows_t0 = fig_now(); s_arrow_idx = -1; fig__app_request_open("navigate");
                printf("@OK guidance arrows on (cycle S/L/R/SL/SR/U/A, %.1fs each)\n", ARROW_S); }
+        return;
+    }
+    if (!strcmp(w, "lanetest")) {
+        char m[12] = "";
+        sscanf(args, " %11s", m);
+        if (!strcmp(m, "off") || !strcmp(m, "stop")) {
+            s_lanetest = false; s_lanetest_idx = -1; s_lanetest_label[0] = '\0';
+            printf("@OK guidance lanetest off\n");
+            return;
+        }
+        float sec = LANETEST_S;
+        if (*m && strcmp(m, "on") && (sscanf(m, "%f", &sec) != 1 || sec < 0.2f || sec > 60.0f)) {
+            printf("@ERR guidance lanetest [on|off|SECONDS 0.2..60]\n");
+            return;
+        }
+        lanetest_begin(sec);
+        printf("@OK guidance lanetest on (%d cases, %.1fs each, style 2)\n", NLANE_CASES, (double)sec);
         return;
     }
     if (!strcmp(w, "inject")) {
@@ -441,6 +581,7 @@ static void cmd_guidance(const char *a, const char *rest)
     }
     if (!strcmp(w, "lanes")) {
         while (*args == ' ') args++;
+        s_lanetest = false; s_lanetest_idx = -1; s_lanetest_label[0] = '\0';   // 手动指定车道即接管走查
         set_lanes_hex(*args ? args : NULL);
         touch();
         printf("@OK guidance lanes %d\n", (int)s_now.lane_n);

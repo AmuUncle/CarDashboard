@@ -89,7 +89,10 @@ void fig__guidance_set_gps(bool weak);
 /// 完全重置（BLE 断连 / UNPAIR）：清空快照并结束会话。
 void fig__guidance_reset(void);
 /// 导航 HUD 样式：0 = MotoNav 大箭头页（默认），1 = 极简新版（apps/navigate/navigate_minimal.c）。
-/// 由 `guidance style 0|1` / `guidance demo [0|1]` / `navstyle 0|1` 控制台命令设置，navigate.c 读取。
+/// 由 `guidance style 0|1|2` / `guidance demo [0|1|2]` / `navstyle 0|1|2` 控制台命令设置，navigate.c 读取。
 int fig__guidance_style(void);
-/// 设置导航 HUD 样式（仅接受 0 或 1，返回是否接受）。
+/// 设置导航 HUD 样式（仅接受 0/1/2，返回是否接受）。
 bool fig__guidance_set_style(int style);
+/// `guidance lanetest` 车道走查进行中时返回当前用例标注（"序号/总数 用例名"），否则 NULL。
+/// style 2 在车道带下方画一行小字；正常导航恒为 NULL，不影响画面。
+const char *fig__guidance_lanetest_name(void);

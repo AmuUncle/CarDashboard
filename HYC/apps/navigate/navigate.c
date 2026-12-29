@@ -20,28 +20,30 @@
 // 无地图、无 PSRAM 常驻图形缓冲、无动态内存分配、无独立任务。
 #include "navigate.h"
 #include "navigate_minimal.h"    // 样式 1 的极简版（独立文件，本文件只做分发）
-#include "fig_console.h"         // navstyle 0|1 运行时切换命令
+#include "navigate_lane3.h"      // 样式 2 的透视车道页（PLAN-034，独立文件，本文件只做分发）
+#include "fig_console.h"         // navstyle 0|1|2 运行时切换命令
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-// 导航样式保存在 fig_guidance 里（0 = 现有 MotoNav 大箭头页默认，1 = 极简新版），
-// 以便 `guidance demo 0|1` / `guidance style 0|1` 与 `navstyle 0|1` 共用同一个开关；
-// 每次样式变化时由 main_step 重置两套动画状态。
+// 导航样式保存在 fig_guidance 里（0 = MotoNav 大箭头页，1 = 极简新版默认，2 = 透视车道页 PLAN-034），
+// 以便 `guidance demo 0|1|2` / `guidance style 0|1|2` 与 `navstyle 0|1|2` 共用同一个开关；
+// 每次样式变化时由 main_step 重置三套动画状态。
 static bool s_console_added;
 static int s_last_style = -1;
 
 static void nav_motonav_reset(void);   // 前向声明：动画状态变量在文件中部定义
 
-/// console 命令 `navstyle 0|1`：样式开关的别名（主入口为 `guidance style` / `guidance demo`）。
+/// console 命令 `navstyle 0|1|2`：样式开关的别名（主入口为 `guidance style` / `guidance demo`）。
 static void cmd_navstyle(const char *a, const char *rest)
 {
     (void)rest;
-    if (!a || (strcmp(a, "0") && strcmp(a, "1"))) { printf("@ERR navstyle 0|1\n"); return; }   // figos-lint: allow (console 命令回显，与 guidance 命令一致)
+    if (!a || (strcmp(a, "0") && strcmp(a, "1") && strcmp(a, "2"))) { printf("@ERR navstyle 0|1|2\n"); return; }   // figos-lint: allow (console 命令回显，与 guidance 命令一致)
     fig__guidance_set_style(a[0] - '0');
     nav_motonav_reset();
     nav_minimal_reset();
+    nav_lane3_reset();
     printf("@OK navstyle %d\n", fig__guidance_style());   // figos-lint: allow (console 命令回显，与 guidance 命令一致)
 }
 
@@ -400,7 +402,14 @@ static uint8_t lane_flags(uint8_t code)
         case 10: return 1 | 16;
         case 11: return 2 | 8;
         case 12: return 4 | 16;
-        default: return 1;                                       // 未知码按直行处理
+        case 13: return 1;                                       // 直行 + 左侧道路变宽
+        case 14: return 2 | 8;                                   // 左转 + 左掉头 + 左侧变宽
+        case 16: return 1 | 2 | 8;
+        case 17: return 4 | 8;
+        case 18: return 2 | 4 | 8;
+        case 19: return 1 | 4 | 8;
+        case 20: return 2 | 16;
+        default: return 1;                                       // 未知码 / 特殊车道按直行处理
     }
 }
 
@@ -667,7 +676,9 @@ static void draw_still(const fig_xf_t *f, float a)
 /// 静止层入口：按导航会话状态分三种画面——无会话占位 / 数据中断 / 正常绘制。
 static void main_draw(const fig_xf_t *f, float a)
 {
-    if (fig__guidance_style() == 1) { nav_minimal_draw(f, a); return; }
+    int style = fig__guidance_style();
+    if (style == 1) { nav_minimal_draw(f, a); return; }
+    if (style == 2) { nav_lane3_draw(f, a); return; }
     if (!fig_guidance_ready()) {                          // 尚未收到任何导航帧：安静的占位画面
         const fig_theme_t *th = fig_theme();
         fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, fig_color_dim(th->onSurface, 0.05f), a);   // 深色圆形底
@@ -707,7 +718,9 @@ static void draw_fitted(const fig_text_style_t *base, const char *s, const fig_x
 /// 绘制约每秒变化一次的数值：车速块、到下一转向的距离、当前道路名、全程行程行。
 static void main_draw_moving(const fig_xf_t *f, float a)
 {
-    if (fig__guidance_style() == 1) { nav_minimal_draw_moving(f, a); return; }
+    int style = fig__guidance_style();
+    if (style == 1) { nav_minimal_draw_moving(f, a); return; }
+    if (style == 2) { nav_lane3_draw_moving(f, a); return; }
     const fig_theme_t *th = fig_theme();
     const fig_guidance_t *g = fig_guidance_now();
     const fig_cruise_now_t *n = fig_cruise_now();
@@ -769,7 +782,9 @@ static int add_box(int b[][4], int n, int max, float x0, float y0, float x1, flo
 // 只有收到新转向（整帧重绘）或圆环正在扫动（整帧刷新本就是预期）时才会整体重画。
 static int main_moving_boxes(int b[][4], int max)
 {
-    if (fig__guidance_style() == 1) return nav_minimal_moving_boxes(b, max);
+    int style = fig__guidance_style();
+    if (style == 1) return nav_minimal_moving_boxes(b, max);
+    if (style == 2) return nav_lane3_moving_boxes(b, max);
     const fig_guidance_t *g = fig_guidance_now();
     if (!fig_guidance_ready() || !g || fig_guidance_stale()) return 0;
     const fig_cruise_now_t *n = fig_cruise_now();
@@ -822,12 +837,14 @@ static void main_step(float dt)
     // PLAN-029：页面在栈顶且导航数据有效未断流时推进天气背景爆发（等待导航 / NO DATA 不播；息屏时爆发照常走完不重播）。
     fig_weather_fx_burst_step(dt, fig_nav_top() == &MAIN && fig_guidance_ready() && !fig_guidance_stale());
     int style = fig__guidance_style();
-    if (style != s_last_style) {                             // 样式刚切换：两套圆环插值状态都归零
+    if (style != s_last_style) {                             // 样式刚切换：三套圆环插值状态都归零
         s_last_style = style;
         nav_motonav_reset();
         nav_minimal_reset();
+        nav_lane3_reset();
     }
     if (style == 1) { nav_minimal_step(dt); return; }
+    if (style == 2) { nav_lane3_step(dt); return; }
     (void)dt;
     if (!fig_guidance_ready() || fig_guidance_stale()) return;
     nav_anim_update();
@@ -842,11 +859,22 @@ static bool main_top_press(void)
     return true;
 }
 
+/// 点击导航页任意处循环切换布局：0 → 1 → 2 → 0（与 `navstyle` 共用 RAM 变量，不写 NVS）。
+/// fig_nav 仅在手指移动未超过 slop、且未命中边缘/顶栏时才派发 .tap，滑动返回不会误触。
+static void main_tap(float x, float y)
+{
+    (void)x; (void)y;
+    int next = (fig__guidance_style() + 1) % 3;
+    if (!fig__guidance_set_style(next)) return;
+    // 三套圆环状态的重置统一由 main_step 在下一帧检测 style 变化时完成，避免两处逻辑重复。
+    fig_sfx(FIG_SFX_CLICK);
+}
+
 static const fig_screen_t MAIN = {
     .name = "navigate", .app = &NAVIGATE_APP, .time = false,
     .step = main_step,                                       // 每帧推进圆环动画（非阻塞）
     .draw = main_draw, .draw_moving = main_draw_moving, .moving_boxes = main_moving_boxes,  // 静止层 + 动态层脏矩形
-    .top_press = main_top_press,
+    .tap = main_tap, .top_press = main_top_press,
 };
 
 /// 从启动器/蓝牙打开：重置圆环动画状态，无图标放大动画地直接跳到 HUD。
@@ -854,7 +882,8 @@ static void on_open(void)
 {
     if (!s_console_added) { s_console_added = true; fig_console_add("navstyle", cmd_navstyle); }
     nav_motonav_reset();                                    // 从头开始倒计时环
-    nav_minimal_reset();                                    // 两套样式都重置，切换时不会残留旧进度
+    nav_minimal_reset();                                    // 三套样式都重置，切换时不会残留旧进度
+    nav_lane3_reset();
     s_text_held = true;                                     // 本页会扩容共享文字光栅化器，离栈时负责归还
     fig_nav_open_from(0, 0, 0);                              // 不做图标生长动画，HUD 原地出现
     fig_nav_jump(&MAIN);
