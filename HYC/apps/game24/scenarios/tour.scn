@@ -1,0 +1,20 @@
+# PLAN-032: 24点 — cards state, show solutions, back to cards, deal a new solvable hand
+seed 7
+open game24
+wait 0.5
+shot 1-cards
+tap 233 400
+wait 0.5
+expect text =24
+shot 2-solutions
+tap 233 400
+wait 0.5
+shot 3-cards-again
+# a single tap on the cards is ignored (anti-accidental-touch); a 650 ms hold deals a new hand
+tap 233 224
+wait 0.3
+hold 233 224 0.7
+wait 0.12
+shot 4a-flip-mid
+wait 0.45
+shot 4-new-hand

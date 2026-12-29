@@ -1,0 +1,4 @@
+# PLAN-032: 24点 — approved deviations from figOS's default look (user chose to reproduce docs/mockups/game24_ui.html exactly).
+# check | screen | label  # why
+neutral-tint | * | *  # 黑金效果图配色（琥珀金主按钮/高亮、红桃方块）为定稿设计，不走 fig_theme() 中性色板；代码内 fig_hex 均带 figos-lint: allow
+small-target | * | *  # 效果图底部按钮为 220x44 琥珀金胶囊、算法胶囊高 34px；按定稿尺寸 1:1 还原，触控命中区为 230x52

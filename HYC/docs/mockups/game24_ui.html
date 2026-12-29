@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>24点 app · UI 效果图</title>
+<style>
+  :root{
+    --bg:#07070a; --panel:#121216; --line:#26262d;
+    --txt:#f5f5f7; --dim:#8e8e93; --deep:#5a5a5e;
+    --red:#e8455c; --gold:#f5b942; --gold-soft:#ffd98a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);min-height:100vh;padding:30px 24px 48px;
+    font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+    display:flex;flex-direction:column;align-items:center}
+  h1{font-size:21px;font-weight:500;letter-spacing:3px;margin-bottom:7px}
+  .sub{font-size:13px;color:var(--dim);text-align:center;line-height:1.85;margin-bottom:22px}
+  .bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:28px}
+  .bar button{background:#17171c;color:var(--dim);border:1px solid var(--line);border-radius:20px;
+    padding:7px 16px;font-size:12px;cursor:pointer;font-family:inherit;transition:.18s}
+  .bar button:hover{color:var(--txt);border-color:#3b3b44}
+  .bar button.on{background:var(--gold);color:#241600;border-color:var(--gold);font-weight:500}
+  .wrap{display:flex;gap:52px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  .unit{display:flex;flex-direction:column;align-items:center;gap:13px}
+  .cap{font-size:13px;color:var(--dim);letter-spacing:1px}
+  .cap b{color:var(--gold);font-weight:500}
+  .bezel{width:486px;height:486px;border-radius:50%;padding:10px;
+    background:conic-gradient(from 210deg,#3a3a42,#151519 22%,#4a4a54 48%,#141418 72%,#3a3a42);
+    box-shadow:0 24px 64px rgba(0,0,0,.85),inset 0 0 0 1px rgba(255,255,255,.09)}
+  .screen{width:466px;height:466px;border-radius:50%;position:relative;overflow:hidden;
+    background:radial-gradient(circle at 50% 38%,#101015 0%,#050507 68%,#000 100%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 0 48px rgba(0,0,0,.9)}
+  .ring{position:absolute;inset:8px;border-radius:50%;border:1px solid rgba(255,255,255,.045)}
+  .ring2{position:absolute;inset:22px;border-radius:50%;border:1px dashed rgba(245,185,66,.07)}
+  .title{position:absolute;top:54px;left:0;width:100%;text-align:center}
+  #screenAnswer .title{top:46px}
+  .title .kicker{font-size:10px;letter-spacing:4px;color:#6f6f78;margin-bottom:5px}
+  .title h2{font-size:27px;font-weight:500;letter-spacing:5px;color:#fff;text-indent:5px}
+  .title .rule{width:66px;height:1px;margin:9px auto 0;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+  .cards-row{position:absolute;left:59px;top:168px;display:flex;gap:12px}
+  .card{width:78px;height:112px;border-radius:9px;position:relative;
+    background:linear-gradient(155deg,#ffffff 0%,#f2f2f6 100%);
+    border:1px solid rgba(0,0,0,.14);box-shadow:0 9px 20px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.95);
+    color:#1b1b20;overflow:hidden}
+  .card.red{color:var(--red)}
+  .card .corner{position:absolute;left:6px;top:5px;display:flex;flex-direction:column;align-items:center;line-height:1}
+  .card .corner .v{font-size:15px;font-weight:600;letter-spacing:-.5px}
+  .card .corner .s{width:11px;height:11px;margin-top:2px}
+  .card .corner.br{left:auto;top:auto;right:6px;bottom:5px;transform:rotate(180deg)}
+  .card .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .card .center .big-s{width:44px;height:44px;opacity:.13;position:absolute}
+  .card .center .big-v{font-size:33px;font-weight:600;position:relative;letter-spacing:-1px}
+  .card .sheen{position:absolute;inset:0;background:linear-gradient(125deg,rgba(255,255,255,.5) 0%,transparent 42%);pointer-events:none}
+  .hint{position:absolute;top:302px;left:0;width:100%;text-align:center;font-size:11px;color:#6e6e78;letter-spacing:1px}
+  .btn{position:absolute;left:123px;top:378px;width:220px;height:44px;border-radius:22px;
+    background:linear-gradient(180deg,#ffd17a 0%,#f2a92b 100%);color:#2a1900;
+    font-size:15px;font-weight:600;letter-spacing:2px;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 6px 18px rgba(245,185,66,.24),inset 0 1px 0 rgba(255,255,255,.6)}
+  .btn .dot{width:6px;height:6px;border-radius:50%;background:#2a1900;opacity:.45;margin-right:9px}
+  .mini-cards{position:absolute;left:109px;top:118px;display:flex;gap:8px}
+  .mini-card{width:56px;height:80px;border-radius:6px;position:relative;
+    background:linear-gradient(155deg,#fff 0%,#eeeef3 100%);border:1px solid rgba(0,0,0,.14);
+    box-shadow:0 5px 12px rgba(0,0,0,.55);color:#1b1b20;overflow:hidden}
+  .mini-card.red{color:var(--red)}
+  .mini-card .v{position:absolute;left:5px;top:4px;font-size:12px;font-weight:600;line-height:1}
+  .mini-card .s{position:absolute;left:6px;top:18px;width:9px;height:9px}
+  .mini-card .cv{position:absolute;right:7px;bottom:6px;font-size:22px;font-weight:600;opacity:.9}
+  .mini-card .cs{position:absolute;left:16px;top:24px;width:30px;height:30px;opacity:.12}
+  .sol-list{position:absolute;left:56px;top:212px;width:354px;display:flex;flex-direction:column;gap:6px}
+  .sol{height:34px;border-radius:17px;background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.05);display:flex;align-items:center;padding:0 14px 0 9px}
+  .sol .idx{width:20px;height:20px;border-radius:50%;background:rgba(245,185,66,.18);
+    color:var(--gold);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;margin-right:11px;flex:none}
+  .sol .expr{font-size:14px;letter-spacing:.5px;color:#f4f4f6;white-space:nowrap}
+  .sol .eq{color:var(--gold);font-weight:600;margin-left:1px}
+  .sol-empty{height:34px;border-radius:17px;background:rgba(255,255,255,.03);
+    display:flex;align-items:center;justify-content:center;font-size:12px;color:#5a5a62}
+  .legend{margin-top:36px;max-width:1030px;width:100%;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;padding:20px 24px;font-size:12.5px;color:var(--dim);line-height:2}
+  .legend h3{font-size:13px;color:var(--txt);font-weight:500;margin-bottom:8px}
+  .legend b{color:var(--gold);font-weight:500}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px -1px 12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 24px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="spade" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2C9 7 3 10 3 14.4 3 17.4 5.2 19.4 7.6 19.4c1.4 0 2.6-.6 3.4-1.6-.2 1.9-1 3.4-2.2 4.6h6.4c-1.2-1.2-2-2.7-2.2-4.6.8 1 2 1.6 3.4 1.6 2.4 0 4.6-2 4.6-5C21 10 15 7 12 2z"/></symbol>
+  <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></symbol>
+  <symbol id="club" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="12" cy="7" r="3.6"/><circle cx="7.3" cy="14" r="3.6"/><circle cx="16.7" cy="14" r="3.6"/><path d="M10.6 15.4h2.8l1.3 6.6H9.3z"/></g></symbol>
+  <symbol id="diamond" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2L22 12 12 22 2 12z"/></symbol>
+</svg>
+
+<h1>24点 · 圆屏 UI 效果图</h1>
+<div class="sub">应用中心第 6 格 · page 10 · 466×466 圆屏模拟 · 底部单按钮在「查看答案 ⇄ 返回牌面」切换<br>
+  牌面态长按牌区 650ms 换一组（单击无效，防误触；附 420ms 逐张原地 180° 翻牌动画）· 右滑返回表盘</div>
+
+<div class="bar" id="bar"></div>
+
+<div class="wrap">
+  <div class="unit">
+    <div class="cap"><b>牌面态</b> · 随机 4 张保证有解</div>
+    <div class="bezel"><div class="screen" id="screenCards">
+      <div class="ring"></div><div class="ring2"></div>
+      <div class="title"><div class="kicker">FOUR CARDS · MAKE 24</div><h2>24 点</h2><div class="rule"></div></div>
+      <div class="cards-row" id="cardsBig"></div>
+      <div class="hint">用 + − × ÷ 与括号，每数恰用一次</div>
+      <div class="btn"><span class="dot"></span>查看答案</div>
+    </div></div>
+  </div>
+
+  <div class="unit">
+    <div class="cap"><b>答案态</b> · 最多 4 条去重算法</div>
+    <div class="bezel"><div class="screen" id="screenAnswer">
+      <div class="ring"></div><div class="ring2"></div>
+      <div class="title"><div class="kicker">SOLUTIONS</div><h2>24 点</h2><div class="rule"></div></div>
+      <div class="mini-cards" id="cardsMini"></div>
+      <div class="sol-list" id="solList"></div>
+      <div class="btn"><span class="dot"></span>返回牌面</div>
+    </div></div>
+  </div>
+</div>
+
+<div class="legend">
+  <h3>设计与固件落地对照</h3>
+  <div class="grid">
+    <div><span class="sw" style="background:#f5b942"></span><b>主色琥珀金</b> ≈ RGB565 <code>0xFCA5</code>：按钮 / 算法等号 / 序号</div>
+    <div><span class="sw" style="background:#e8455c"></span><b>红桃方块</b> ≈ RGB565 <code>0xE428</code>；黑桃梅花 <code>0x1C1C</code></div>
+    <div><span class="sw" style="background:#ffffff"></span><b>牌面白</b> <code>0xFFFF</code>；屏幕纯黑 <code>0x0000</code>，细圆轮廓 <code>0x18E3</code></div>
+    <div><b>牌区坐标</b>：4 张 78×112，x=59/149/239/329，y=168，对角半径 ≈185 &lt; 233</div>
+    <div><b>按钮坐标</b>：x=123..343，y=378..422；角点半径 219 &lt; 233（不出屏）</div>
+    <div><b>字体</b>：标题/点数/算法统一 cn24 缩放；花色在固件用纯图形绘制，不占字库</div>
+    <div><b>触摸</b>：按钮与牌区命中均经 antiBurnTouchCompensate + touchVectorToCanvas</div>
+    <div><b>效果差异</b>：预览用了渐变/阴影与金属表壳，固件以 RGB565 纯色与细描边近似</div>
+  </div>
+</div>
+
+<script>
+const RED = {heart:1, diamond:1};
+const LABEL = {1:"A",11:"J",12:"Q",13:"K"};
+const ROUNDS = [
+  {name:"牌组 A · 2 3 4 6（4 条解）", cards:[[2,"spade"],[3,"heart"],[4,"club"],[6,"diamond"]],
+   sols:["3×(6+4−2)=24","(4+2)×3+6=24","6×3+2+4=24","6×4×(3−2)=24"]},
+  {name:"牌组 B · 1 2 3 4（3 条解）", cards:[[1,"heart"],[2,"club"],[3,"diamond"],[4,"spade"]],
+   sols:["(1+3)×(2+4)=24","4×(2+3+1)=24","1×2×3×4=24"]},
+  {name:"牌组 C · 3 3 8 8（分数解）", cards:[[3,"heart"],[3,"spade"],[8,"diamond"],[8,"club"]],
+   sols:["8÷(3−8÷3)=24"]}
+];
+const suit = (s, cls="s") => `<svg class="${cls}"><use href="#${s}"/></svg>`;
+const val = v => LABEL[v] || String(v);
+const cardHTML = ([v,s], small) => {
+  const red = RED[s] ? "red" : "";
+  if (small) return `<div class="mini-card ${red}"><div class="v">${val(v)}</div>${suit(s)}
+    <div class="cs">${suit(s)}</div><div class="cv">${val(v)}</div></div>`;
+  return `<div class="card ${red}"><div class="corner"><div class="v">${val(v)}</div>${suit(s)}</div>
+    <div class="center">${suit(s,"big-s")}<div class="big-v">${val(v)}</div></div>
+    <div class="corner br"><div class="v">${val(v)}</div>${suit(s)}</div><div class="sheen"></div></div>`;
+};
+function show(i){
+  const r = ROUNDS[i];
+  document.getElementById("cardsBig").innerHTML = r.cards.map(c=>cardHTML(c,false)).join("");
+  document.getElementById("cardsMini").innerHTML = r.cards.map(c=>cardHTML(c,true)).join("");
+  document.getElementById("solList").innerHTML = r.sols.map((t,k)=>
+    `<div class="sol"><div class="idx">${k+1}</div><div class="expr">${t.replace(/=24$/,'<span class="eq">=24</span>')}</div></div>`
+  ).join("") || `<div class="sol-empty">本组暂无展示解</div>`;
+  [...document.querySelectorAll("#bar button")].forEach((b,j)=>b.classList.toggle("on",i===j));
+}
+document.getElementById("bar").innerHTML = ROUNDS.map((r,i)=>`<button data-i="${i}">${r.name}</button>`).join("");
+document.getElementById("bar").onclick = e => { if(e.target.dataset.i !== undefined) show(+e.target.dataset.i); };
+show(0);
+</script>
+</body>
+</html>

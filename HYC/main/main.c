@@ -16,6 +16,7 @@
 #include "lamp.h"
 #include "orbit.h"
 #include "robot.h"
+#include "game24.h"
 
 void app_main(void)
 {
@@ -31,6 +32,7 @@ void app_main(void)
     fig_app_register(&TILTMAZE_APP);
     fig_app_register(&PLAYGROUND_APP);
     fig_app_register(&ROBOT_APP);        // the robot_face dial moved out of the face picker into its own app
+    fig_app_register(&GAME24_APP);       // PLAN-032: 24点扑克牌小游戏
     hyc_diag_init();
     fig_run();
 }
