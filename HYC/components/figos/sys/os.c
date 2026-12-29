@@ -205,7 +205,7 @@ static void lock(double tn, bool buttonsOnly)
 {
     if (locked) return;
     // whatever a finger was doing is dropped (no tap fires on wake); apps stop what shouldn't go on unseen
-    fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel();
+    fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel(); fig_call_touch_cancel();
     for (int i = 0; i < napps; i++) if (apps[i]->on_lock) { const void *b = fig__blame_push(apps[i]); apps[i]->on_lock(); fig__blame_pop(b); }
     gfx_wait_idle(100);                // both frames sent before the panel sleeps
     // no finger on the glass as it locks (the timer's lock, two presses): the next touch wakes it; one still down must
@@ -315,7 +315,7 @@ void fig__screen_lock(bool on)
     if (screenLock == on) return;
     screenLock = on;
     if (on) {                                   // drop what a finger or a sheet was doing, then freeze interaction
-        fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel();
+        fig_nav_touch_cancel(); fig_dialog_touch_cancel(); fig_notify_touch_cancel(); fig_call_touch_cancel();
         fig_dialogs_close_now(); if (fig_menu_up()) fig_menu_close();
         top.was = board_top(); bot.was = board_bottom();
         bot.held = false; bot.presses = 0;
@@ -540,6 +540,12 @@ static void buttons(double tn)
         if (b && !bot.was) { bot.t0 = tn; bot.held = false; }
         if (b && !bot.held && tn - bot.t0 >= BOTTOM_HOLD) { bot.held = true; fig_sfx(FIG_SFX_CLICK); fig__screen_lock(false); }
         top.was = board_top(); bot.was = b;
+        return;
+    }
+    if (fig_call_up()) {                         // PLAN-029: an incoming call owns both buttons (mute on press)
+        bool t = board_top(), b = board_bottom();
+        if ((t && !top.was) || (b && !bot.was)) { fig_call_dismiss(); bot.presses = 0; }
+        top.was = t; bot.was = b;
         return;
     }
     // top
@@ -833,6 +839,7 @@ static void draw_all(void)
     }
     if (fig_notify_showing()) fig_notify_draw();
     if (fig_tour_on()) fig_tour_draw();
+    fig_call_draw();                             // PLAN-029: incoming call over everything else
     voiceDraw();                                 // PLAN-019: speech result capsule, over notifications
     fig__mic_draw();                             // the live-mic indicator, over everything (fig_perm.h)
     if (screenLock) {                            // the lock badge at 12 o'clock, over every layer (the 童锁)
@@ -928,7 +935,7 @@ static void frame(float dt, double tn)
     if (on && !was_on) { extern volatile int64_t gfx_mark_t0; gfx_mark_t0 = esp_timer_get_time(); }   // touch-to-photon: this frame's send is timed
     was_on = on;
     phase = "input";
-    bool taken = locked || screenLock || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
+    bool taken = locked || screenLock || fig_call_touch(on, px, py) || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
                  fig__menu_touch(on, px, py, tn);
     if (taken && !locked) fig_nav_touch_cancel();                       // a layer over the screens took the finger: its gesture ends
     if (!taken) {
@@ -985,10 +992,12 @@ static void frame(float dt, double tn)
     }
     phase = "step";
     { extern void fig__rotary_step_begin(void); fig__rotary_step_begin(); }   // what steps now offers itself to the knob
+    if (fig_call_up() && locked && !screenLock) wake(tn);   // PLAN-029: an important call wakes the screen
     nav_step(dt);
     fig__menu_step(dt);
     fig_dialog_step(dt);
     fig_notify_step(dt);
+    fig_call_step(dt);
     fig_tour_step(dt);
     if (wokeAt >= 0 && tn - wokeAt > 0.15) { gfx_invalidate(); wokeAt = -1; }
     skippedLast = false;
