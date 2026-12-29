@@ -129,21 +129,8 @@ $(foreach d,$(APP_DIRS),$(eval $(call app_rules,$(d))))
 
 OBJS = $(addprefix $(B)/os/,$(notdir $(OS_SRCS:.c=.o))) $(APP_OBJS) $(EXT_OBJS) $(MAIN_OBJS) \
        $(addprefix $(B)/,$(notdir $(HOST_SRCS:.c=.o))) $(B)/embed.o
-# Installed apps (sys/wasm_apps.c, design/os/installable-apps.md): WAMR built from components/wamr with the board's
-# options (its wamr.mk); src/wasm_test.c is the install path's power-cut test. Windows: not yet (sys/wasm_none.c).
-WAMR_DIR := $(FIGOS)/components/wamr
-ifeq ($(WIN),)
-include $(WAMR_DIR)/wamr.mk
-OS_SRCS += sys/wasm_apps.c
-HOST_SRCS += src/wasm_test.c
-INC_OS += -I$(WAMR_CORE)/iwasm/include
-OBJS += $(patsubst $(WAMR_DIR)/%,$(B)/wamr/%.o,$(WAMR_SRCS) $(WAMR_INVOKE))
-$(B)/wamr/%.o: $(WAMR_DIR)/%
-	@mkdir -p $(@D)
-	$(CC) $(WAMR_CFLAGS) -c $< -o $@
-else
+# Installed apps disabled: no WASM/WAMR in this build (sys/wasm_none.c), matching the board firmware.
 OS_SRCS += sys/wasm_none.c
-endif
 
 all: $(B)/figos-host$(EXE)
 
@@ -226,7 +213,6 @@ test: $(TB)/figos-host
 	@$(PYTHON) $(FIGOS)/tools/check-sensors.py
 	$(TB)/figos-host textview-test
 	$(TB)/figos-host sys-test
-	@if [ -z "$(WIN)" ]; then FIGOS=$(FIGOS) $(TB)/figos-host wasm-test; fi   # installed apps: the install path through power cuts
 	@$(MAKE) -s fuzz
 	@$(PYTHON) $(FIGOS)/tools/board/test_migrate.py
 	@$(PYTHON) -I $(FIGOS)/tools/board/test_tools.py

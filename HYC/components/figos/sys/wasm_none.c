@@ -1,4 +1,4 @@
-// Installed apps where WAMR isn't built yet (the Windows simulator): none, and the console says so (sys/wasm_apps.c).
+// Installed apps disabled (no WAMR in this build): none, and the console says so.
 #include <stdio.h>
 #include "figos.h"
 #include "fig_wasm.h"
