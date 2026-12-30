@@ -76,3 +76,26 @@
 - **点击**：`mf_tap()` 仍发青色水波纹并沿贝塞尔快速游向触点，结束后回到慢巡，同时把下一次自主冲刺推迟 7~13 s。
 - **摆尾状态**：慢巡时 `dur=0` → `wave=1.0`（尾鳍 1.42 Hz、体节 1.25 Hz 轻摆，胸鳍固定 2°）；冲刺/点击段 `wave=2.5`（尾鳍 3.54 Hz、体节 3.13 Hz、胸鳍 33.5 Hz）。
 - 静态：`bin/figos lint magicfish` 0 errors / 0 warnings；60 s 状态机模拟验证 6 次冲刺、慢巡速度 11~26 px/s、最大活动半径 167 px 不越界。未编译、未烧录、未提交。
+
+## 8. 2026-12-30 双鱼：橙红小鱼 + 金色锦鲤（用户反馈）
+
+用户确认「保留橙红小鱼 + 新增金色锦鲤，只换金色配色，形态/尺寸/摆尾不变」。
+
+- 状态由单条 `static mf_st_t st` 改为 `static mf_st_t fish[2]`，全部运动/绘制函数改为按 `mf_st_t *s` 操作；水波纹 `rip[3]` 保持全局共享。
+- 鱼 0 橙红 `#F45C47`（原版），鱼 1 金色锦鲤 `#F2C14E`（鳍同为半透明金色，alpha 0.47）；造型、缩放 `MF_SCALE=0.5`、摆尾相位与绘制顺序完全一致，仅颜色不同。
+- 两条鱼各有独立确定性 LCG（`0x1a2b3c4d` / `0x5e7a19c3`）、不同起点与朝向、错开的首次冲刺（4.5~7 s / 6.5~9.5 s）及独立 7~13 s 冲刺节拍。
+- 柔和避让：`MF_SEPARATE = 68 px`（约 1 个鱼身长），慢巡航向在靠近另一条鱼时按接近程度最多 70% 权重向外偏；自发冲刺候选点也要求离另一条鱼 ≥ 68 px，避免叠成一团。
+- 点击由距触点较近的一条鱼应答（波纹 + 快速贝塞尔游向触点），另一条继续慢巡，同时顺延应答鱼的下一次自主冲刺。
+- 验证：`bin/figos lint magicfish` 0 errors / 0 warnings，全量 lint 3E/28W baseline，`git diff --check` 干净；`bin/figos sim magicfish` 实机模拟窗口运行 ~30 fps、内存稳定，截图确认橙红与金色两条鱼清晰分离且在圆屏内。
+
+## 9. 2026-12-30 默认一条红鱼 + 长按选择 1~3 条（红/绿/黄）（用户反馈）
+
+用户最终定稿：进界面默认仍是一条橙红鱼；**长按屏幕**弹出选择项，可选 1、2、3 条，颜色依次为红、绿、黄（沿用原鱼造型与慢巡/冲刺逻辑，仅配色不同）。
+
+- **容量与默认**：`fish[MF_MAX=3]`，`n_fish` 默认 1（`fig_store` 键 `count` 记忆上次选择，范围 1~3，读不到回落 1）；`mf_color(0..2)` = 红 `#F45C47`（原版）、绿 `#3ED47C`、黄 `#F2C14E`。
+- **长按手势**：`fig_screen_t.press` 记录按下时刻，`mf_step(dt)` 计时 `MF_LONG_PRESS = 0.55 s` 后触发 `mf_menu_open()`；不拦截 `.drag`，左滑返回不受影响。长按抬手产生的 `tap` 用 `ignore_tap_at = fig_now() + 1.0` 吞掉，不会误触发鱼游动。参考 Talk bar 的 `press` 按下即响应 + `tap` 收尾方式。
+- **选择弹窗**：按 `docs/components.md` 的 **AlertDialog with its own buttons**（即 playground 的 “Dialog, own buttons”，与关机菜单 `sys/power.c` 同款）：`.app = &MAGICFISH_APP, .icon = -1, .content_h = 3*76+2*8, .dismiss_only = true, .draw_content, .on_content_tap`；三行 `fig_button_draw`（340×76 胶囊，x 63，y 64/148/232），当前条数用 `FIG_BTN_FILLED` + `FIG_TRAIL_CHECK`，其余 `FIG_BTN_TONAL`；行内右侧按数量画 1~3 个红/绿/黄小圆点；底部为系统 EdgeButton「取消」。
+- **防误触**：弹窗打开后 0.55 s 内的内容点击忽略（长按抬手的位置正好可能落在第 3 行按钮上），`menu_opened_at` 计时；实测中心长按 0.95 s 弹窗保持打开。
+- **条数切换**：`mf_init_fish(idx)` 对新增的鱼按独立种子/起点/朝向初始化（鱼 0 红、鱼 1 绿、鱼 2 黄），已有鱼保持当前状态不瞬移；`fig_store_put("count")` 持久化；选完 `fig_alert_close()` 带收回动效关闭。
+- **多鱼避让与点击**：`mf_other(idx)` 在 `n_fish > 1` 时取下一只做 68 px 柔和避让与冲刺候选排除；点击由距触点最近的鱼应答（波纹 + 贝塞尔冲刺），其余鱼继续慢巡。
+- **实测**：`figos dev hold 233 233 0.95` 弹窗正常且不误选；分别选 1/2/3 条截图确认为 红 / 红+绿 / 红+绿+黄；普通点击红鱼触发水波纹并游向触点；`bin/figos lint magicfish` 0E/0W，全量 3E/28W baseline。模拟器已恢复为默认 1 条红鱼。

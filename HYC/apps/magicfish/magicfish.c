@@ -7,10 +7,11 @@
 // round bezel. Ripples are allowed near the rim: the OS only sends the chord inside the glass, so they fade out at the
 // edge naturally.
 //
-// Motion: a 180 s looping phase clock drives the tail/body/fin wave. Most of the time the fish cruises continuously
-// around the glass like a fish in a bowl — constant slow speed, smooth bounded turn rate, no stopping at waypoints.
-// Every 7-13 s it suddenly dashes to a random distant point along a cubic Bezier (wave=2.5, fins fluttering), then
-// eases back into the calm cruise without pausing. Tapping sends a cyan ripple and triggers the same quick dash.
+// One to three fish share the bowl (default 1 red): a long press opens an AlertDialog with its own buttons
+// ("Dialog, own buttons") to pick 1 / 2 / 3 fish — red, green, yellow in that order, all with the same silhouette and
+// motion, only the palette differs. Each has its own state machine — a 180 s looping phase clock drives the
+// tail/body/fin wave, calm continuous bowl-like cruising most of the time, an occasional sudden dash to a distant
+// point, and a cyan ripple + quick dash on tap. A soft separation rule keeps them from overlapping.
 // All drawing uses fig_gfx_* in the 466 reference space, through the screen transform f at alpha a.
 //
 // Angle convention: figOS screen coordinates have y down and +angle clockwise. MagicFish's Qt calcPoint() used
@@ -19,11 +20,20 @@
 #include "magicfish.h"
 
 #include <math.h>
+#include "fig_widgets.h"
 
-// ---- palette (figos-lint: allow — ported from MagicFish's own colours, see allow.txt) ----
-#define MF_FISH      fig_hex(0xf45c47)   // figos-lint: allow (鱼身橙红 #F45C47)
-#define MF_FIN       fig_hex(0xf45c47)   // figos-lint: allow (鱼鳍半透明橙红)
-#define MF_RIPPLE    fig_hex(0x14cbe8)   // figos-lint: allow (水波纹青色 #14CBE8)
+// ---- palette (figos-lint: allow — MagicFish's own colours + green/yellow koi, see allow.txt) ----
+#define MF_COL_RED      fig_hex(0xf45c47)   // figos-lint: allow (原版橙红 #F45C47)
+#define MF_COL_GREEN    fig_hex(0x3ed47c)   // figos-lint: allow (翠绿 #3ED47C)
+#define MF_COL_YELLOW   fig_hex(0xf2c14e)   // figos-lint: allow (锦鲤金/黄 #F2C14E)
+#define MF_RIPPLE       fig_hex(0x14cbe8)   // figos-lint: allow (水波纹青色 #14CBE8)
+
+static fig_color_t mf_color(int i)
+{
+    if (i == 1) return MF_COL_GREEN;
+    if (i == 2) return MF_COL_YELLOW;
+    return MF_COL_RED;
+}
 
 // ---- round glass & fish geometry, in the 466 reference space ----
 #define MF_C         233.0f              // glass centre
@@ -43,6 +53,7 @@
 #define MF_TAU       6.28318531f
 #define MF_DEG       0.0174532925f
 #define MF_CUR_RATE  300.0f            // Qt: 180 s animation 0 -> 54000, m_curValue units per second
+#define MF_MAX       3                 // up to 3 fish (red, green, yellow)
 #define MF_RIPPLE_N  3
 #define MF_RIPPLE_LIFE 1.0f
 
@@ -52,8 +63,8 @@
 #define MF_RIM_TURN     55.0f          // deg/s when heading outward near the glass, to curve back gently
 #define MF_CRUISE_REACH 24.0f          // swap to the next waypoint without stopping within this radius
 #define MF_DASH_DIST    130.0f         // a dash always aims at a point at least this far away
-#define MF_MODE_CRUISE  0
-#define MF_MODE_DASH    1
+#define MF_SEPARATE     68.0f          // soft personal space between fish (~1 fish length)
+#define MF_LONG_PRESS   0.55f          // seconds held before the fish-count dialog opens
 
 typedef struct { float x, y; } mf_pt_t;
 
@@ -65,18 +76,30 @@ typedef struct {
     mf_pt_t p0, p1, p2, p3;               // cubic Bezier control points for a dash
     mf_pt_t goal;                         // current cruise waypoint (continuous, never paused at)
     float dash_due;                       // next spontaneous dash, on t
-    int mode;                             // MF_MODE_CRUISE / MF_MODE_DASH
     int turn;                             // +1 / -1, alternating curve direction
-    float rip[MF_RIPPLE_N][3];            // x, y, age (age < 0: unused)
     uint32_t rng;
 } mf_st_t;
 
-static mf_st_t st;
+static mf_st_t fish[MF_MAX];
+static float rip[MF_RIPPLE_N][3];         // x, y, age (age < 0: unused); shared by all fish
+static int n_fish = 1;                    // default: one red fish (saved in the app's store)
+static bool pressed;                      // a finger is down on the fish screen
+static float press_t;                     // how long it has been held
+static bool long_fired;                   // the long press already opened the dialog
+static double ignore_tap_at;              // swallow the tap that ends a long press
+static double menu_opened_at;             // ignore the finger-up that opened the dialog
 
-static float mf_rand(void)
+static void mf_menu_open(void);
+
+// ---- drawing helpers: reference coordinates -> screen through f, sizes scaled by f->k ----
+#define MF_X(x) FIG_X(f, (x))
+#define MF_Y(y) FIG_Y(f, (y))
+#define MF_K   (f->k)
+
+static float mf_rand(mf_st_t *s)
 {
-    st.rng = st.rng * 1664525u + 1013904223u;
-    return (float)(st.rng >> 8) / 16777216.0f;
+    s->rng = s->rng * 1664525u + 1013904223u;
+    return (float)(s->rng >> 8) / 16777216.0f;
 }
 
 /// Clamp a point to the circle centred on the glass, radius rmax (all in reference space).
@@ -114,14 +137,14 @@ static void mf_ripple(float x, float y)
 {
     int slot = 0, oldest = 0;
     for (int i = 0; i < MF_RIPPLE_N; i++) {
-        if (st.rip[i][2] < 0) { slot = i; break; }
-        if (st.rip[i][2] > st.rip[oldest][2]) oldest = i;
+        if (rip[i][2] < 0) { slot = i; break; }
+        if (rip[i][2] > rip[oldest][2]) oldest = i;
         slot = oldest;
     }
     mf_pt_t c = mf_clamp(mf_pt(x, y), MF_GLASS_R - 4.0f);
-    st.rip[slot][0] = c.x;
-    st.rip[slot][1] = c.y;
-    st.rip[slot][2] = 0;
+    rip[slot][0] = c.x;
+    rip[slot][1] = c.y;
+    rip[slot][2] = 0;
 }
 
 static float mf_wrap(float a)
@@ -133,135 +156,257 @@ static float mf_wrap(float a)
 }
 
 /// Pick the next cruise waypoint gently ahead of the current heading: broad arcs, no abrupt U-turns.
-static void mf_pick_goal(void)
+static void mf_pick_goal(mf_st_t *s)
 {
     for (int i = 0; i < 8; i++) {
-        float ang = st.heading + (mf_rand() * 2.0f - 1.0f) * 45.0f * MF_DEG;
-        float len = 90.0f + mf_rand() * 80.0f;
-        mf_pt_t g = mf_clamp(mf_add(st.pos, mf_pt(cosf(ang) * len, sinf(ang) * len)), MF_SWIM_R * 0.88f);
-        mf_pt_t d = mf_sub(g, st.pos);
-        if (d.x * d.x + d.y * d.y > 30.0f * 30.0f) { st.goal = g; return; }
+        float ang = s->heading + (mf_rand(s) * 2.0f - 1.0f) * 45.0f * MF_DEG;
+        float len = 90.0f + mf_rand(s) * 80.0f;
+        mf_pt_t g = mf_clamp(mf_add(s->pos, mf_pt(cosf(ang) * len, sinf(ang) * len)), MF_SWIM_R * 0.88f);
+        mf_pt_t d = mf_sub(g, s->pos);
+        if (d.x * d.x + d.y * d.y > 30.0f * 30.0f) { s->goal = g; return; }
     }
     // Cornered near the rim: aim back towards the middle of the bowl.
-    st.goal = mf_clamp(mf_pt(MF_C + (mf_rand() - 0.5f) * 60.0f,
-                             MF_C + (mf_rand() - 0.5f) * 60.0f), MF_SWIM_R * 0.88f);
+    s->goal = mf_clamp(mf_pt(MF_C + (mf_rand(s) - 0.5f) * 60.0f,
+                             MF_C + (mf_rand(s) - 0.5f) * 60.0f), MF_SWIM_R * 0.88f);
 }
 
 /// Send the fish along a cubic Bezier to a point inside the round glass; tapped adds a ripple.
-static void mf_swim_to(float tx, float ty, bool tapped)
+static void mf_swim_to(mf_st_t *s, float tx, float ty, bool tapped)
 {
     mf_pt_t goal = mf_clamp(mf_pt(tx, ty), MF_SWIM_R);
-    mf_pt_t d = mf_pt(cosf(st.heading), sinf(st.heading));
-    mf_pt_t n = mf_pt(-d.y * (float)st.turn, d.x * (float)st.turn);
-    mf_pt_t delta = mf_sub(goal, st.pos);
+    mf_pt_t d = mf_pt(cosf(s->heading), sinf(s->heading));
+    mf_pt_t n = mf_pt(-d.y * (float)s->turn, d.x * (float)s->turn);
+    mf_pt_t delta = mf_sub(goal, s->pos);
     float dist = sqrtf(delta.x * delta.x + delta.y * delta.y);
 
-    st.p0 = st.pos;
-    st.p3 = goal;
-    st.p1 = mf_clamp(mf_add(st.pos, mf_mul(d, dist * 0.45f + 22.0f)), MF_SWIM_R);
-    st.p2 = mf_clamp(mf_add(mf_sub(goal, mf_mul(delta, 0.3f)), mf_mul(n, dist * 0.22f + 8.0f)), MF_SWIM_R);
-    st.u = 0;
-    st.dur = 0.60f + dist / 300.0f;
-    st.mode = MF_MODE_DASH;
-    st.turn = -st.turn;
+    s->p0 = s->pos;
+    s->p3 = goal;
+    s->p1 = mf_clamp(mf_add(s->pos, mf_mul(d, dist * 0.45f + 22.0f)), MF_SWIM_R);
+    s->p2 = mf_clamp(mf_add(mf_sub(goal, mf_mul(delta, 0.3f)), mf_mul(n, dist * 0.22f + 8.0f)), MF_SWIM_R);
+    s->u = 0;
+    s->dur = 0.60f + dist / 300.0f;
+    s->turn = -s->turn;
     if (tapped) mf_ripple(tx, ty);
 }
 
-/// Sudden burst to a distant point; afterwards the fish resumes the calm cruise with no pause.
-static void mf_dash(void)
+/// The next fish in the bowl, or NULL when swimming alone.
+static mf_st_t *mf_other(int idx)
 {
-    mf_pt_t goal = st.pos;
-    for (int i = 0; i < 12; i++) {
-        float ang = mf_rand() * MF_TAU;
-        float rad = MF_SWIM_R * (0.45f + 0.50f * mf_rand());
-        mf_pt_t g = mf_pt(MF_C + cosf(ang) * rad, MF_C + sinf(ang) * rad);
-        mf_pt_t d = mf_sub(g, st.pos);
-        if (d.x * d.x + d.y * d.y >= MF_DASH_DIST * MF_DASH_DIST) { goal = g; break; }
-    }
-    if (goal.x == st.pos.x && goal.y == st.pos.y)
-        goal = mf_clamp(mf_pt(2.0f * MF_C - st.pos.x, 2.0f * MF_C - st.pos.y), MF_SWIM_R);
-    mf_swim_to(goal.x, goal.y, false);
-    st.dash_due = st.t + 7.0f + mf_rand() * 6.0f;
+    return n_fish > 1 ? &fish[(idx + 1) % n_fish] : NULL;
 }
 
-/// Continuous, slow bowl-like cruise: bounded turn rate, constant speed, smooth waypoint handover.
-static void mf_cruise(float dt)
+/// Sudden burst to a distant point; afterwards the fish resumes the calm cruise with no pause.
+static void mf_dash(mf_st_t *s, int idx)
 {
-    mf_pt_t d = mf_sub(st.goal, st.pos);
-    if (d.x * d.x + d.y * d.y < MF_CRUISE_REACH * MF_CRUISE_REACH) mf_pick_goal();
+    mf_st_t *other = mf_other(idx);
+    mf_pt_t goal = s->pos;
+    for (int i = 0; i < 12; i++) {
+        float ang = mf_rand(s) * MF_TAU;
+        float rad = MF_SWIM_R * (0.45f + 0.50f * mf_rand(s));
+        mf_pt_t g = mf_pt(MF_C + cosf(ang) * rad, MF_C + sinf(ang) * rad);
+        mf_pt_t d = mf_sub(g, s->pos);
+        bool far = d.x * d.x + d.y * d.y >= MF_DASH_DIST * MF_DASH_DIST;
+        bool clear = true;
+        if (other) {
+            mf_pt_t o = mf_sub(g, other->pos);
+            clear = o.x * o.x + o.y * o.y >= MF_SEPARATE * MF_SEPARATE;
+        }
+        if (far && clear) { goal = g; break; }
+    }
+    if (goal.x == s->pos.x && goal.y == s->pos.y)
+        goal = mf_clamp(mf_pt(2.0f * MF_C - s->pos.x, 2.0f * MF_C - s->pos.y), MF_SWIM_R);
+    mf_swim_to(s, goal.x, goal.y, false);
+    s->dash_due = s->t + 7.0f + mf_rand(s) * 6.0f;
+}
+
+/// Continuous, slow bowl-like cruise: bounded turn rate, constant speed, soft separation, smooth waypoint handover.
+static void mf_cruise(mf_st_t *s, int idx, float dt)
+{
+    mf_pt_t d = mf_sub(s->goal, s->pos);
+    if (d.x * d.x + d.y * d.y < MF_CRUISE_REACH * MF_CRUISE_REACH) mf_pick_goal(s);
 
     float rate = MF_CRUISE_TURN * MF_DEG;
-    float rx = st.pos.x - MF_C, ry = st.pos.y - MF_C;
+    float rx = s->pos.x - MF_C, ry = s->pos.y - MF_C;
     float rr = sqrtf(rx * rx + ry * ry);
     if (rr > MF_SWIM_R * 0.80f) {
-        float outward = (rx * cosf(st.heading) + ry * sinf(st.heading)) / (rr + 0.001f);
+        float outward = (rx * cosf(s->heading) + ry * sinf(s->heading)) / (rr + 0.001f);
         if (outward > 0.2f) rate = MF_RIM_TURN * MF_DEG;
     }
-    float want = atan2f(st.goal.y - st.pos.y, st.goal.x - st.pos.x);
-    float diff = mf_wrap(want - st.heading);
+    float want = atan2f(s->goal.y - s->pos.y, s->goal.x - s->pos.x);
+    mf_st_t *other = mf_other(idx);
+    if (other) {
+        float ox = s->pos.x - other->pos.x, oy = s->pos.y - other->pos.y;
+        float od = sqrtf(ox * ox + oy * oy);
+        if (od < MF_SEPARATE && od > 0.001f) {
+            float w = (1.0f - od / MF_SEPARATE) * 0.7f;
+            float sx = cosf(want) * (1.0f - w) + (ox / od) * w;
+            float sy = sinf(want) * (1.0f - w) + (oy / od) * w;
+            want = atan2f(sy, sx);
+        }
+    }
+    float diff = mf_wrap(want - s->heading);
     float max_d = rate * dt;
     if (diff > max_d) diff = max_d;
     if (diff < -max_d) diff = -max_d;
-    st.heading += diff;
+    s->heading += diff;
 
-    mf_pt_t dir = mf_pt(cosf(st.heading), sinf(st.heading));
-    st.pos = mf_clamp(mf_add(st.pos, mf_mul(dir, MF_CRUISE_SPEED * dt)), MF_SWIM_R);
+    mf_pt_t dir = mf_pt(cosf(s->heading), sinf(s->heading));
+    s->pos = mf_clamp(mf_add(s->pos, mf_mul(dir, MF_CRUISE_SPEED * dt)), MF_SWIM_R);
+}
+
+/// Start each fish at a distinct corner, with its own deterministic LCG and staggered first dash.
+static void mf_init_fish(int idx)
+{
+    static const uint32_t seed[MF_MAX] = { 0x1a2b3c4du, 0x5e7a19c3u, 0x7d3b91a5u };
+    static const mf_pt_t home[MF_MAX]  = {
+        { MF_C + 24.0f, MF_C - 18.0f }, { MF_C - 36.0f, MF_C + 26.0f }, { MF_C - 22.0f, MF_C - 40.0f }
+    };
+    static const float head[MF_MAX]    = { -0.6f, 2.4f, 0.7f };
+    mf_st_t *s = &fish[idx];
+    s->rng = seed[idx];
+    s->turn = 1;
+    s->t = 0;
+    s->u = 0;
+    s->dur = 0;
+    s->heading = head[idx];
+    s->pos = mf_clamp(home[idx], MF_SWIM_R);
+    s->dash_due = (4.5f + idx * 1.5f) + mf_rand(s) * (2.5f + idx * 0.5f);
+    mf_pick_goal(s);
 }
 
 static void mf_enter(void)
 {
-    st.rng = 0x1a2b3c4du;
-    st.turn = 1;
-    st.t = 0;
-    st.u = 0;
-    st.dur = 0;
-    st.mode = MF_MODE_CRUISE;
-    st.heading = -0.6f;
-    st.pos = mf_clamp(mf_pt(MF_C + 24.0f, MF_C - 18.0f), MF_SWIM_R);
-    for (int i = 0; i < MF_RIPPLE_N; i++) st.rip[i][2] = -1;
-    st.dash_due = 4.5f + mf_rand() * 2.5f;
-    mf_pick_goal();
+    int saved = 1;
+    int len = 0;
+    if (fig_store_get(&MAGICFISH_APP, "count", &saved, sizeof saved, &len) == FIG_OK && len == sizeof saved &&
+        saved >= 1 && saved <= MF_MAX) n_fish = saved;
+    else n_fish = 1;
+    for (int i = 0; i < n_fish; i++) mf_init_fish(i);
+    for (int i = 0; i < MF_RIPPLE_N; i++) rip[i][2] = -1;
+    pressed = false;
+    long_fired = false;
+    ignore_tap_at = 0;
+    menu_opened_at = 0;
 }
 
 static void mf_step(float dt)
 {
     if (dt > 0.05f) dt = 0.05f;
-    st.t += dt;
-    for (int i = 0; i < MF_RIPPLE_N; i++)
-        if (st.rip[i][2] >= 0) { st.rip[i][2] += dt; if (st.rip[i][2] > MF_RIPPLE_LIFE) st.rip[i][2] = -1; }
-
-    if (st.dur > 0) {
-        float u = st.u + dt / st.dur;
-        st.u = u > 1.0f ? 1.0f : u;
-        // Fast at the start, easing into the target (the Qt updateMove() profile).
-        float e = 1.0f - (1.0f - st.u) * (1.0f - st.u);
-        mf_pt_t p = mf_clamp(mf_bezier(st.p0, st.p1, st.p2, st.p3, e), MF_SWIM_R);
-        float e2 = e + 0.01f > 1.0f ? 1.0f : e + 0.01f;
-        mf_pt_t q = mf_clamp(mf_bezier(st.p0, st.p1, st.p2, st.p3, e2), MF_SWIM_R);
-        mf_pt_t v = mf_sub(q, p);
-        if (v.x * v.x + v.y * v.y > 0.0001f) st.heading = atan2f(v.y, v.x);
-        st.pos = p;
-        if (st.u >= 1.0f) {
-            st.dur = 0;
-            st.mode = MF_MODE_CRUISE;
-            mf_pick_goal();
+    if (pressed && !long_fired) {
+        press_t += dt;
+        if (press_t >= MF_LONG_PRESS) {
+            long_fired = true;
+            pressed = false;
+            ignore_tap_at = fig_now() + 1.0f;
+            mf_menu_open();
         }
-    } else {
-        if (st.t >= st.dash_due) mf_dash();
-        else mf_cruise(dt);
     }
+    for (int i = 0; i < MF_RIPPLE_N; i++)
+        if (rip[i][2] >= 0) { rip[i][2] += dt; if (rip[i][2] > MF_RIPPLE_LIFE) rip[i][2] = -1; }
+
+    for (int i = 0; i < n_fish; i++) {
+        mf_st_t *s = &fish[i];
+        s->t += dt;
+        if (s->dur > 0) {
+            float u = s->u + dt / s->dur;
+            s->u = u > 1.0f ? 1.0f : u;
+            // Fast at the start, easing into the target (the Qt updateMove() profile).
+            float e = 1.0f - (1.0f - s->u) * (1.0f - s->u);
+            mf_pt_t p = mf_clamp(mf_bezier(s->p0, s->p1, s->p2, s->p3, e), MF_SWIM_R);
+            float e2 = e + 0.01f > 1.0f ? 1.0f : e + 0.01f;
+            mf_pt_t q = mf_clamp(mf_bezier(s->p0, s->p1, s->p2, s->p3, e2), MF_SWIM_R);
+            mf_pt_t v = mf_sub(q, p);
+            if (v.x * v.x + v.y * v.y > 0.0001f) s->heading = atan2f(v.y, v.x);
+            s->pos = p;
+            if (s->u >= 1.0f) {
+                s->dur = 0;
+                mf_pick_goal(s);
+            }
+        } else {
+            if (s->t >= s->dash_due) mf_dash(s, i);
+            else mf_cruise(s, i, dt);
+        }
+    }
+}
+
+static void mf_press(float x, float y, bool down)
+{
+    (void)x; (void)y;
+    if (down) { pressed = true; press_t = 0; long_fired = false; }
+    else { pressed = false; long_fired = false; }
 }
 
 static void mf_tap(float x, float y)
 {
-    mf_swim_to(x, y, true);
-    st.dash_due = st.t + 7.0f + mf_rand() * 6.0f;
+    if (fig_now() < ignore_tap_at) return;
+    // The nearer fish answers the tap; the others keep cruising undisturbed.
+    int best = 0;
+    float bd = (fish[0].pos.x - x) * (fish[0].pos.x - x) + (fish[0].pos.y - y) * (fish[0].pos.y - y);
+    for (int i = 1; i < n_fish; i++) {
+        float d = (fish[i].pos.x - x) * (fish[i].pos.x - x) + (fish[i].pos.y - y) * (fish[i].pos.y - y);
+        if (d < bd) { bd = d; best = i; }
+    }
+    mf_swim_to(&fish[best], x, y, true);
+    fish[best].dash_due = fish[best].t + 7.0f + mf_rand(&fish[best]) * 6.0f;
 }
 
-// ---- drawing helpers: reference coordinates -> screen through f, sizes scaled by f->k ----
-#define MF_X(x) FIG_X(f, (x))
-#define MF_Y(y) FIG_Y(f, (y))
-#define MF_K   (f->k)
+// ---- "Dialog, own buttons": long press picks 1 / 2 / 3 fish (red, green, yellow) ----
+#define MF_BX 63
+#define MF_BW 340
+#define MF_BH 76
+#define MF_BGAP 8
+static float mf_btn_y(int i) { return 64 + i * (MF_BH + MF_BGAP); }
+static int mf_btn_at(float x, float y)
+{
+    for (int i = 0; i < MF_MAX; i++)
+        if (x >= MF_BX && x < MF_BX + MF_BW && y >= mf_btn_y(i) && y < mf_btn_y(i) + MF_BH) return i;
+    return -1;
+}
+
+static void mf_menu_draw(const fig_xf_t *f, float a, float top, float scroll, void *ctx)
+{
+    (void)top; (void)scroll; (void)ctx;
+    float px, py;
+    int down = fig_alert_pressed(&px, &py) ? mf_btn_at(px, py) : -1;
+    static const char *const labels[MF_MAX] = { "1 条", "2 条", "3 条" };
+    for (int i = 0; i < MF_MAX; i++) {
+        fig_button_t b = { .icon = -1, .label = labels[i], .label_style = &FIG_TYPE_CN_LABEL_MEDIUM,
+                           .kind = i + 1 == n_fish ? FIG_BTN_FILLED : FIG_BTN_TONAL,
+                           .trailing = i + 1 == n_fish ? FIG_TRAIL_CHECK : FIG_TRAIL_NONE };
+        fig_button_draw(f, a, &b, MF_BX, mf_btn_y(i), MF_BW, MF_BH, MF_BH / 2, 1, down == i);
+        for (int j = 0; j <= i; j++) {
+            float cx = MF_X(MF_BX + 223 + j * 20), cy = MF_Y(mf_btn_y(i) + MF_BH / 2);
+            fig_gfx_fill_circle(cx, cy, 7.0f * MF_K, mf_color(j), a);                    // figos-lint: allow
+        }
+    }
+}
+
+static void mf_menu_tap(float x, float y, void *ctx)
+{
+    (void)ctx;
+    if (fig_now() < menu_opened_at + 0.55) return;   // the lifting finger of the long press is not a choice
+    int i = mf_btn_at(x, y);
+    if (i < 0) return;
+    fig_sfx(FIG_SFX_CLICK);
+    int n = i + 1;
+    if (n != n_fish) {
+        int old = n_fish;
+        n_fish = n;
+        for (int j = old; j < n; j++) mf_init_fish(j);
+        fig_store_put(&MAGICFISH_APP, "count", &n_fish, sizeof n_fish);
+    }
+    fig_alert_close();
+}
+
+static void mf_menu_open(void)
+{
+    fig_sfx(FIG_SFX_CLICK);
+    menu_opened_at = fig_now();
+    fig_alert_open(&(fig_alert_t){ .app = &MAGICFISH_APP, .icon = -1,
+                                   .content_h = MF_MAX * MF_BH + (MF_MAX - 1) * MF_BGAP,
+                                   .draw_content = mf_menu_draw, .dismiss_only = true,
+                                   .on_content_tap = mf_menu_tap });
+}
 
 static void mf_poly(const fig_xf_t *f, float a, const mf_pt_t *v, int n, fig_color_t c, float alpha)
 {
@@ -302,10 +447,10 @@ static void mf_outline(const fig_xf_t *f, float a, mf_pt_t head, mf_pt_t d, mf_p
 
 /// The tail: MagicFish::paintMyTail()'s two overlapping triangles from the second joint to e1/e2.
 static void mf_tail(const fig_xf_t *f, float a, mf_pt_t base, float ang, float len, float max_w,
-                    float wave, fig_color_t c, float alpha)
+                    float wave, fig_color_t c, float alpha, mf_st_t *s)
 {
     mf_pt_t d = mf_pt(cosf(ang), sinf(ang)), n = mf_pt(-d.y, d.x);
-    float cur = st.t * MF_CUR_RATE;
+    float cur = s->t * MF_CUR_RATE;
     float w = fabsf(sinf(cur * 1.7f * wave * MF_DEG) * max_w + MF_FR * 0.6f);
     float w2 = w - MF_FR / 1.5f;
     mf_pt_t e1 = mf_add(base, mf_mul(d, -len));
@@ -319,18 +464,19 @@ static void mf_tail(const fig_xf_t *f, float a, mf_pt_t base, float ang, float l
 }
 
 /// Two segmented body joints plus the tail, each swinging with an increasing phase lag (paintMyBody / paintMyBody2).
-static void mf_body(const fig_xf_t *f, float a, mf_pt_t p, float seg_r, float mp, float father_ang, float wave)
+static void mf_body(const fig_xf_t *f, float a, mf_pt_t p, float seg_r, float mp, float father_ang,
+                    float wave, fig_color_t c, mf_st_t *s)
 {
-    float cur = st.t * MF_CUR_RATE;
+    float cur = s->t * MF_CUR_RATE;
     float ang = father_ang + cosf(cur * 1.5f * wave * MF_DEG) * 15.0f * MF_DEG;
     mf_pt_t d = mf_pt(cosf(ang), sinf(ang)), n = mf_pt(-d.y, d.x);
     mf_pt_t end = mf_add(p, mf_mul(d, -seg_r * (mp + 1.0f)));
     mf_pt_t v[4] = { mf_add(p, mf_mul(n, seg_r)), mf_add(end, mf_mul(n, seg_r * mp)),
                      mf_add(end, mf_mul(n, -seg_r * mp)), mf_add(p, mf_mul(n, -seg_r)) };
 
-    fig_gfx_fill_circle(MF_X(p.x), MF_Y(p.y), seg_r * MF_K, MF_FISH, 0.784f * a);          // figos-lint: allow
-    fig_gfx_fill_circle(MF_X(end.x), MF_Y(end.y), seg_r * mp * MF_K, MF_FISH, 0.784f * a); // figos-lint: allow
-    mf_poly(f, a, v, 4, MF_FISH, 0.784f);                                                    // figos-lint: allow
+    fig_gfx_fill_circle(MF_X(p.x), MF_Y(p.y), seg_r * MF_K, c, 0.784f * a);                 // figos-lint: allow
+    fig_gfx_fill_circle(MF_X(end.x), MF_Y(end.y), seg_r * mp * MF_K, c, 0.784f * a);        // figos-lint: allow
+    mf_poly(f, a, v, 4, c, 0.784f);                                                          // figos-lint: allow
 
     float ang2 = ang + sinf(cur * 1.5f * wave * MF_DEG) * 35.0f * MF_DEG;
     mf_pt_t d2 = mf_pt(cosf(ang2), sinf(ang2)), n2 = mf_pt(-d2.y, d2.x);
@@ -339,17 +485,18 @@ static void mf_body(const fig_xf_t *f, float a, mf_pt_t p, float seg_r, float mp
     mf_pt_t end2 = mf_add(end, mf_mul(d2, -len2));
     mf_pt_t v2[4] = { mf_add(end, mf_mul(n2, r2)), mf_add(end2, mf_mul(n2, r2 * mp2)),
                       mf_add(end2, mf_mul(n2, -r2 * mp2)), mf_add(end, mf_mul(n2, -r2)) };
-    mf_tail(f, a, end, ang2, len2, r2, wave, MF_FISH, 0.784f);                              // figos-lint: allow
-    fig_gfx_fill_circle(MF_X(end2.x), MF_Y(end2.y), r2 * mp2 * MF_K, MF_FISH, 0.784f * a); // figos-lint: allow
-    mf_poly(f, a, v2, 4, MF_FISH, 0.784f);                                                   // figos-lint: allow
+    mf_tail(f, a, end, ang2, len2, r2, wave, c, 0.784f, s);
+    fig_gfx_fill_circle(MF_X(end2.x), MF_Y(end2.y), r2 * mp2 * MF_K, c, 0.784f * a);       // figos-lint: allow
+    mf_poly(f, a, v2, 4, c, 0.784f);                                                         // figos-lint: allow
 }
 
-/// One pectoral fin: translucent quadratic curve closed back to its root. Flutter only while swimming.
+/// One pectoral fin: translucent quadratic curve closed back to its root. Flutter only while dashing.
 /// MagicFish::paintMyFishFins(): tip at angle ±(180+fin), control bowed outward at ±(115+fin); both point backward
 /// away from the body, so the fins never cross into the silhouette.
-static void mf_fin(const fig_xf_t *f, float a, mf_pt_t pos, bool upper, float father_ang, float wave, bool start_fin)
+static void mf_fin(const fig_xf_t *f, float a, mf_pt_t pos, bool upper, float father_ang,
+                   float wave, bool start_fin, fig_color_t c, mf_st_t *s)
 {
-    float cur = st.t * MF_CUR_RATE;
+    float cur = s->t * MF_CUR_RATE;
     float fin_deg = start_fin ? sinf(cur * 16.1f * wave * MF_DEG) * 12.0f : 2.0f;
     mf_pt_t d = mf_pt(cosf(father_ang), sinf(father_ang));
     float sgn = upper ? -1.0f : 1.0f;
@@ -358,40 +505,40 @@ static void mf_fin(const fig_xf_t *f, float a, mf_pt_t pos, bool upper, float fa
     mf_pt_t v[10];
     int nv = 0;
     mf_quad_pts(v, &nv, pos, ctrl, end, false);
-    mf_poly(f, a, v, nv, MF_FIN, 0.47f);                                                     // figos-lint: allow
+    mf_poly(f, a, v, nv, c, 0.47f);                                                          // figos-lint: allow
 }
 
-static void mf_fish(const fig_xf_t *f, float a)
+static void mf_fish(const fig_xf_t *f, float a, mf_st_t *s, fig_color_t c)
 {
     // MagicPool: moveFish sets wave=2.5 & fin animation on; after 85% of the step, wave=1.0 & fins stop.
-    bool start_fin = st.dur > 0 && st.u < 0.85f;
+    bool start_fin = s->dur > 0 && s->u < 0.85f;
     float wave = start_fin ? 2.5f : 1.0f;
-    float cur = st.t * MF_CUR_RATE;
-    mf_pt_t d = mf_pt(cosf(st.heading), sinf(st.heading));
-    mf_pt_t head = mf_add(st.pos, mf_mul(d, MF_HEAD_OFF));
-    float ang = st.heading + sinf(cur * 1.2f * wave * MF_DEG) * 2.0f * MF_DEG;
+    float cur = s->t * MF_CUR_RATE;
+    mf_pt_t d = mf_pt(cosf(s->heading), sinf(s->heading));
+    mf_pt_t head = mf_add(s->pos, mf_mul(d, MF_HEAD_OFF));
+    float ang = s->heading + sinf(cur * 1.2f * wave * MF_DEG) * 2.0f * MF_DEG;
     mf_pt_t d1 = mf_pt(cosf(ang), sinf(ang)), n1 = mf_pt(-d1.y, d1.x);
 
     // Same paint order as MagicFish::paint(): head ellipse, body path, tail segments, then translucent fins.
-    fig_gfx_fill_circle(MF_X(head.x), MF_Y(head.y), MF_FR * MF_K, MF_FISH, 0.784f * a);      // figos-lint: allow
-    mf_outline(f, a, head, d1, n1, MF_FISH);
+    fig_gfx_fill_circle(MF_X(head.x), MF_Y(head.y), MF_FR * MF_K, c, 0.784f * a);           // figos-lint: allow
+    mf_outline(f, a, head, d1, n1, c);
     mf_pt_t tail_base = mf_add(head, mf_mul(d1, -MF_BODY_H));
-    mf_body(f, a, tail_base, MF_SEG1_R, MF_SEG1_MP, ang, wave);
+    mf_body(f, a, tail_base, MF_SEG1_R, MF_SEG1_MP, ang, wave, c, s);
 
     mf_pt_t upper = mf_add(head, mf_mul(mf_rot(d1, -110.0f), MF_FR * 0.9f));
     mf_pt_t lower = mf_add(head, mf_mul(mf_rot(d1,  110.0f), MF_FR * 0.9f));
-    mf_fin(f, a, upper, true, ang, wave, start_fin);
-    mf_fin(f, a, lower, false, ang, wave, start_fin);
+    mf_fin(f, a, upper, true, ang, wave, start_fin, c, s);
+    mf_fin(f, a, lower, false, ang, wave, start_fin, c, s);
 }
 
 static void mf_ripples(const fig_xf_t *f, float a)
 {
     for (int i = 0; i < MF_RIPPLE_N; i++) {
-        float age = st.rip[i][2];
+        float age = rip[i][2];
         if (age < 0) continue;
         float r = (4.0f + age * 70.0f) * MF_K;
         float alpha = 0.588f * (1.0f - age) * a;
-        float cx = MF_X(st.rip[i][0]), cy = MF_Y(st.rip[i][1]);
+        float cx = MF_X(rip[i][0]), cy = MF_Y(rip[i][1]);
         for (int k = 0; k < 4; k++) {
             float rk = r - 15.0f * k * MF_K;
             if (rk > 2.0f) fig_gfx_arc(cx, cy, rk, 3.0f * MF_K, 0, MF_TAU, MF_RIPPLE, alpha);  // figos-lint: allow
@@ -402,12 +549,12 @@ static void mf_ripples(const fig_xf_t *f, float a)
 static void mf_draw(const fig_xf_t *f, float a)
 {
     mf_ripples(f, a);
-    mf_fish(f, a);
+    for (int i = 0; i < n_fish; i++) mf_fish(f, a, &fish[i], mf_color(i));
 }
 
 static const fig_screen_t MAIN = {
     .name = "magicfish", .app = &MAGICFISH_APP, .time = false, .field = 0,
-    .enter = mf_enter, .step = mf_step, .draw = mf_draw, .tap = mf_tap,
+    .enter = mf_enter, .step = mf_step, .draw = mf_draw, .press = mf_press, .tap = mf_tap,
 };
 
 static void mf_on_open(void)
