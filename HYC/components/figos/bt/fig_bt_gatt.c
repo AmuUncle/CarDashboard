@@ -467,7 +467,8 @@ static bool parse_guidance_maneuver(const char *text)
     if (!fig__guidance_set_maneuver(dir, dist, angle)) return false;   // not a known code: not ours
     const fig_guidance_t *g = fig_guidance_now();
     if (g && g->in_nav) { if (!was) fig__app_request_open("navigate"); }
-    else fig__app_request_close("navigate");            // arrived ("A"): leave the HUD
+    // 到达 "A"（in_nav=false）：不再立即退出导航页；设备端保持到达画面并显示「导航结束」提示，
+    // 默认 10 s 后由导航页倒计时自动退出（fig_guidance_arrived / navigate.c）。新导航帧会清除该状态。
     return true;
 }
 
@@ -608,6 +609,9 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     if (len == 1 && data[0] == 'P') return;             // heartbeat: last_rx was updated on enqueue
 
     if (len == 1 && data[0] == 'C') {                   // PLAN-025: phone cleared the screen / ended navigation
+        // 到达 "A" 后手机约 4 s 主动补发清屏 "C"（NaviBridge.finish）：此时设备端「导航结束」提示及其倒计时
+        // 仍在进行，忽略该帧，保留到达画面直到设备端自动退出/主动退出时复位，避免 10 s 提示被提前关掉。
+        if (fig_guidance_arrived()) return;
         fig__guidance_reset();
         fig__app_request_close("navigate");             // manual end sends only "C", never "A,0"
         return;

@@ -77,7 +77,7 @@ iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 ## 5. 进入/退出
 
 - 手动：`apps/navigate` 注册后从启动器可开；`on_open` 走 `fig_nav_jump(&MAIN)`（无转场）。
-- **自动（本阶段已实现）**：`fig_bt_gatt.c` 的 `parse_guidance_maneuver` 首次置 in_nav 时 `fig__app_request_open("navigate")`，到达("A"/in_nav=false) 时 `fig__app_request_close("navigate")`（延迟到帧循环，不在 BLE 回调里阻塞，同 cruise `#z`）。顶键 `top_press` 手动 `fig_nav_back()` 离开（不通知手机）。
+- **自动（本阶段已实现）**：`fig_bt_gatt.c` 的 `parse_guidance_maneuver` 首次置 in_nav 时 `fig__app_request_open("navigate")`，到达("A"/in_nav=false) 时不再立即关闭，改为设备端显示「导航结束」提示并默认 10 s 倒计时后自动退出（见 §9）；新导航帧或用户主动退出会取消倒计时。顶键 `top_press` 手动 `fig_nav_back()` 离开（不通知手机）。
 
 ## 6. 构建/集成清单
 
@@ -101,3 +101,32 @@ iOS（`NaviBridge.swift`）新增（极小、纯追加）：
 - 2026-12-24：`#NA` 扩展第 5 段 `totalM`（高德 `AMapNaviRoute.routeLength`），固件删除 `prog_done/prog_last_rm/prog_last_at` 本地累加与 HUD 只进不退钳制，进度直接由 `(total_m - remain_m) / total_m` 算出；旧 4 段 `#NA` 仍兼容但无进度。
 - 2026-12-24：iOS `BleLink` 增加编译时间版本号 `appBuildTag`，蓝牙链路就绪后首包发 `#VER,<tag>`；固件解析并记入 `s_app_ver`，`ESP_LOGI` 与 `ble` 控制台可查。另：结束导航裸 `C` 帧、断链/解绑主动退出巡航与导航页；圆环取消逐帧插值以恢复 retained 小框重绘。
 - 2026-12-24：语音新增「关闭导航」→ 固件只发 `T,NE` 请求手机结束导航，不自行退页面；iOS `NavigationCoordinator.stopNavigationByDevice()` 结束当前引擎并回发 `C`，固件收到 `C` 才真正清快照并关闭导航页。
+
+## 9. 2026-12-29 到达后的结束提示与 10 秒倒计时退出（T-151）
+
+需求：导航结束后增加提示，默认 10 s 后再退出导航界面；期间若有新导航或用户主动退出，则取消 10 s 倒计时。
+
+- **到达状态**（`fig_guidance.c`）：新增 `s_arrived` / `s_arrived_at` / `s_arrive_wait`（默认 10 s，0.5..120 可调），
+  对外暴露 `fig_guidance_arrived()` 与 `fig_guidance_arrive_left()`（剩余秒数向上取整，到点 0，非提示态 -1）。
+  - `fig__guidance_set_maneuver("A", …)` 首次置真并记录时刻（重复 A 帧不重置倒计时）；任何非 A 转向帧（新导航）清除并继续导航；
+    `fig__guidance_reset()` / `fig__guidance_init()` 一并清除；`guidance demo/arrows/lanetest` 启动时清除。
+  - 到达提示期间 `fig_guidance_stale()` 返回 false：到达后手机不再推送转向帧，静默是预期状态，不显示 NO DATA。
+- **BLE 侧**（`fig_bt_gatt.c`）：
+  - `parse_guidance_maneuver` 收到 "A" 后不再 `fig__app_request_close("navigate")`，到达画面保留在屏幕上；
+  - 手机在到达后约 4 s 会按原有逻辑补发清屏 `C`（iOS `NaviBridge.finish`），此时以 `fig_guidance_arrived()` 识别为
+    到达收尾而非手动退出：**忽略该帧**，避免把 10 s 提示提前关掉；清屏/复位交由设备端倒计时结束或主动退出时完成。
+  - 非到达状态下 `C` 行为不变（手动结束导航 → 复位快照并立即关闭导航页）；断链/UNPAIR 仍复位并退出。
+- **界面与倒计时**（`navigate.c`，三套 HUD 样式共用）：
+  - `nav_arrive_overlay()`：屏幕正中深色胶囊卡片，第一行 cn24「导航结束」、第二行「N 秒后退出」（每秒刷新），
+    仅在 `fig_guidance_arrived()` 时绘制；`main_draw` 与 `main_draw_moving` 末尾各调一次，保证压在三套样式内容之上；
+    N 每秒变化使静止层哈希变化，触发整帧重绘。
+  - `main_step()`：`fig_guidance_arrived() && fig_guidance_arrive_left() <= 0` 时调用 `fig__app_request_close("navigate")`
+    （下一帧由系统从栈顶退出）。
+  - `on_frame()`：`fig_guidance_arrived() && !fig_nav_on_stack(&MAIN)` → `fig__guidance_reset()`：
+    用户主动退出（顶键/返回手势/回表盘）即取消倒计时并清掉到达快照；倒计时到点自动关闭后也由这里收尾。
+    正常导航中离开导航页仍不复位（手机仍是会话所有者，数据后台继续更新）。
+  - 新导航：非 A 转向帧清除 `s_arrived`，提示立即消失、倒计时取消、页面继续显示新导航（`parse_guidance_maneuver` 无需重开）。
+- **调试**：控制台 `guidance arrive [SECONDS]` 查询/设置提示停留秒数（默认 10 s，RAM 生效）；`guidance inject A 0` 触发到达；
+  `guidance` 快照末尾新增 `arrived=… left=…`。模拟器可先 `guidance arrive 3` 缩短验证，再到点自动返回表盘。
+- **静态**：提示文案汉字（导航结束/秒/后/退/出）与数字均在 cn24 字符集内；`bin/figos lint navigate` 0 errors / 0 warnings；
+  全量 lint 维持既有 baseline（3 errors / 28 warnings）；`git diff --check` 干净。按铁律未编译、未烧录、未提交。

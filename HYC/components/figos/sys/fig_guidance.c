@@ -15,6 +15,7 @@
 #include "fig_cruise.h"                              // demo: the HUD reads the next road name from cruise's #CN
 #include "fig_clock.h"                               // arrival: the wall clock + remaining seconds
 #include "fig_os.h"
+#include "settings.h"                                // nav.style：导航 HUD 样式的持久化（用户选择开机沿用）
 
 #ifndef HOST
 #include "fig_bt.h"                                  // fig_bt_last_rx: the link heartbeat the phone's P frames feed
@@ -27,14 +28,39 @@ uint32_t fig_bt_last_rx(void);
 static fig_guidance_t s_now;
 static bool s_have;
 static uint32_t s_version;
-static int s_nav_style = 1;             // 导航 HUD 默认样式：0 = MotoNav 大箭头页，1 = 极简新版，2 = 透视车道页（PLAN-034）
+static int s_nav_style = 1;             // 导航 HUD 样式：0 = MotoNav 大箭头页，1 = 极简新版，2 = 透视车道页（PLAN-034）
+#define NAV_STYLE_DEF 1                 // 从未保存过时的默认样式
+#define NAV_STYLE_KEY "nav.style"       // settings/NVS 键：用户上次选择的样式，fig__guidance_init 开机读回
+
+// ---- 到达后的结束提示 ----
+// 到达 "A" 是终止回调：in_nav 置 false，但设备端不立刻退出导航页，而是保持到达画面并显示「导航结束」
+// 提示，默认 10 s 后由 navigate.c 的 main_step 请求关闭；期间收到新的非 A 转向帧（新导航）清除本状态
+// 并继续导航；用户主动退出导航页（页面离开导航栈）由 navigate.c on_frame 复位快照。
+// 到达后手机约 4 s 补发的清屏 "C" 由 fig_bt_gatt.c 据 fig_guidance_arrived() 识别并忽略，避免提前关页。
+static bool s_arrived;
+static double s_arrived_at;
+static float s_arrive_wait = 10.0f;
+#define ARRIVE_WAIT_DEF 10.0f
+#define ARRIVE_WAIT_MIN 0.5f
+#define ARRIVE_WAIT_MAX 120.0f
 
 int fig__guidance_style(void) { return s_nav_style; }
 
-bool fig__guidance_set_style(int style)
+/// 只改 RAM（预览用）：`guidance demo [0|1|2]` 与 `guidance lanetest` 临时切样式，不覆盖用户保存的选择。
+static bool style_set_ram(int style)
 {
     if (style < 0 || style > 2) return false;
     s_nav_style = style;
+    return true;
+}
+
+/// 切换并持久化（用户点击导航页 / `navstyle` / `guidance style`）：合法则写 settings，下次开机沿用。
+bool fig__guidance_set_style(int style)
+{
+    if (!style_set_ram(style)) return false;
+    char v[4];
+    snprintf(v, sizeof v, "%d", style);
+    settings_set(NAV_STYLE_KEY, v);
     return true;
 }
 
@@ -233,11 +259,12 @@ static void lanetest_begin(float sec)
     s_demo = false; s_demo_step = -1;
     s_arrows = false; s_arrow_idx = -1;
     s_lanetest = true;
+    s_arrived = false; s_arrived_at = 0;
     s_lanetest_sec = sec;
     s_lanetest_t0 = fig_now();
     s_lanetest_idx = -1;
     s_lanetest_label[0] = '\0';
-    fig__guidance_set_style(2);
+    style_set_ram(2);                                // 预览用，不改用户保存的 nav.style
     fig__guidance_set_maneuver("SL", 300, NAN);
     fig__guidance_set_trip(4800, 620, 4, 9000);
     fig__guidance_set_light(-1);
@@ -321,6 +348,7 @@ bool fig_guidance_stale(void)
 {
     demo_tick();
     if (!s_have) return false;
+    if (s_arrived) return false;           // 到达后手机不再推送转向帧：静默是预期状态，不显示 NO DATA
     double now = fig_now();
     if (now - s_now.rx_at <= FIG_GUIDANCE_STALE_S) return false;
     // MotoNav's red ring means the data feed stopped. A still car is not that: Amap pushes the maneuver frame
@@ -335,6 +363,17 @@ bool fig_guidance_stale(void)
 bool fig_guidance_active(void)
 {
     return s_have && s_now.in_nav && !fig_guidance_stale();
+}
+
+bool fig_guidance_arrived(void) { return s_arrived; }
+
+int fig_guidance_arrive_left(void)
+{
+    if (!s_arrived) return -1;
+    double left = (double)s_arrive_wait - (fig_now() - s_arrived_at);
+    if (left <= 0.0) return 0;
+    int s = (int)ceil(left);
+    return s;
 }
 
 // 全程进度由手机侧高德 routeLength 与 routeRemainDistance 决定，设备端只做一次减法，不累加。
@@ -360,7 +399,13 @@ bool fig__guidance_set_maneuver(const char *dir, int dist, float angle)
 {
     if (!dir || !dir_known(dir)) return false;         // not a maneuver frame: let the caller fall through
     // MotoNav CommandReceiver: a fresh nav started after an arrive recounts the trip ring from zero.
-    if (!strcmp(dir, "A")) { s_now.lane_n = 0; }       // lanes are gone at the destination
+    if (!strcmp(dir, "A")) {
+        s_now.lane_n = 0;                              // lanes are gone at the destination
+        if (!s_arrived) { s_arrived = true; s_arrived_at = fig_now(); }   // 重复的 A 帧不重置倒计时
+    } else {
+        s_arrived = false;                             // 新导航（非 A 转向帧）：取消结束提示与倒计时
+        s_arrived_at = 0;
+    }
     s_have = true;
     snprintf(s_now.dir, sizeof s_now.dir, "%s", dir);
     s_now.dist = dist < 0 ? 0 : (dist > 999999 ? 999999 : dist);
@@ -445,6 +490,8 @@ void fig__guidance_reset(void)
     s_lanetest = false;                                   // and the lane walk-through
     s_lanetest_idx = -1;
     s_lanetest_label[0] = '\0';
+    s_arrived = false;                                    // 结束提示与倒计时一并取消
+    s_arrived_at = 0;
     s_version++;
 }
 
@@ -458,6 +505,8 @@ void fig__guidance_reset(void)
 //   guidance arrows [off]                   cycle every maneuver glyph, road line = its direction word (calibration)
 //   guidance lanetest [on|off|SECONDS]      cycle every lane case (all Amap codes, partial picks, 1..8 lanes);
 //                                           opens style 2, label under the lane band + an @LANE line per case
+//   guidance arrive [SECONDS]               query/set the post-arrival hint wait (default 10 s, 0.5..120); the hint
+//                                           starts on an "A" maneuver frame (guidance inject A 0) and auto-closes the page
 //   guidance inject <dir> <dist> [angle]    one maneuver frame (dir ∈ S/L/R/SL/SR/U/A), opens the app
 //   guidance trip <remainM> <remainS> [lights] [totalM]   whole-route remaining (m, s, count) and route length (m)
 //   guidance light <dist>                   metres to the next traffic light (negative clears)
@@ -484,7 +533,7 @@ static void cmd_guidance(const char *a, const char *rest)
         if (!strcmp(m, "on") || !strcmp(m, "off") || !*m) sscanf(args, " %*s %d", &st);
         else if (!strcmp(m, "0") || !strcmp(m, "1") || !strcmp(m, "2")) st = m[0] - '0';
         else if (*m) { printf("@ERR guidance demo [on|off] [0|1|2]\n"); return; }
-        if (st >= 0 && !fig__guidance_set_style(st)) { printf("@ERR guidance style 0|1|2\n"); return; }
+        if (st >= 0 && !style_set_ram(st)) { printf("@ERR guidance style 0|1|2\n"); return; }   // demo 预览不写 nav.style
         if (!strcmp(m, "off")) {
             s_demo = false; s_arrows = false; s_lanetest = false;
             fig__cruise_set_speed(-1); fig__cruise_set_cam(false, 0, 0);   // 停掉 demo 提供的车速/电子眼
@@ -493,6 +542,7 @@ static void cmd_guidance(const char *a, const char *rest)
         } else {
             s_demo = true; s_arrows = false; s_lanetest = false; s_demo_t0 = fig_now(); s_demo_step = -1;
             s_demo_speed = -1; s_demo_cam = false; s_demo_cam_limit = -1; s_demo_cam_dist = -1;
+            s_arrived = false; s_arrived_at = 0;          // 预览不叠到达提示
             fig__app_request_open("navigate");
             printf("@OK guidance demo on (style %d)\n", fig__guidance_style());
         }
@@ -512,7 +562,8 @@ static void cmd_guidance(const char *a, const char *rest)
         char m[8] = "";
         sscanf(args, " %7s", m);
         if (!strcmp(m, "off")) { s_arrows = false; printf("@OK guidance arrows off\n"); }
-        else { s_arrows = true; s_demo = false; s_lanetest = false; s_arrows_t0 = fig_now(); s_arrow_idx = -1; fig__app_request_open("navigate");
+        else { s_arrows = true; s_demo = false; s_lanetest = false; s_arrows_t0 = fig_now(); s_arrow_idx = -1;
+               s_arrived = false; s_arrived_at = 0; fig__app_request_open("navigate");
                printf("@OK guidance arrows on (cycle S/L/R/SL/SR/U/A, %.1fs each)\n", ARROW_S); }
         return;
     }
@@ -531,6 +582,21 @@ static void cmd_guidance(const char *a, const char *rest)
         }
         lanetest_begin(sec);
         printf("@OK guidance lanetest on (%d cases, %.1fs each, style 2)\n", NLANE_CASES, (double)sec);
+        return;
+    }
+    if (!strcmp(w, "arrive")) {
+        char m[16] = "";
+        sscanf(args, " %15s", m);
+        if (*m) {
+            float sec = 0;
+            if (sscanf(m, "%f", &sec) != 1 || sec < ARRIVE_WAIT_MIN || sec > ARRIVE_WAIT_MAX) {
+                printf("@ERR guidance arrive [SECONDS 0.5..120]\n");
+                return;
+            }
+            s_arrive_wait = sec;
+        }
+        printf("@OK guidance arrive wait=%.1fs arrived=%d left=%d\n",
+               (double)s_arrive_wait, (int)s_arrived, fig_guidance_arrive_left());
         return;
     }
     if (!strcmp(w, "inject")) {
@@ -604,14 +670,15 @@ static void cmd_guidance(const char *a, const char *rest)
 
     if (!s_have) { printf("@OK guidance no data\n"); return; }
     printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d turnlights=%d lanes=%d hints=%d%d%d"
-           " total=%d trip=%.2f stale=%d rx=%.1f ver=%u\n",
+           " total=%d trip=%.2f stale=%d rx=%.1f ver=%u arrived=%d left=%d\n",
            s_demo ? " DEMO" : "", s_arrows ? " ARROWS" : "", fig__guidance_style(),
            (int)s_now.in_nav, s_now.dir, s_now.dist, isnan(s_now.angle) ? -999.0 : (double)s_now.angle,
            s_now.remain_m, s_now.remain_s, s_now.lights, s_now.light_dist, s_now.lights_to_turn, (int)s_now.lane_n,
            (int)(s_now.rerouting && fig_now() - s_now.reroute_at < 20.0),
            (int)(s_now.faster_at && fig_now() - s_now.faster_at < 30.0), (int)s_now.gps_weak,
            s_now.total_m, (double)fig_guidance_trip_frac(),
-           (int)fig_guidance_stale(), fig_now() - s_now.rx_at, (unsigned)s_version);
+           (int)fig_guidance_stale(), fig_now() - s_now.rx_at, (unsigned)s_version,
+           (int)s_arrived, fig_guidance_arrive_left());
 }
 
 void fig__guidance_init(void)
@@ -628,5 +695,11 @@ void fig__guidance_init(void)
     s_demo_step = -1;
     s_arrows = false;
     s_arrow_idx = -1;
+    s_arrive_wait = ARRIVE_WAIT_DEF;
+    s_arrived = false;
+    s_arrived_at = 0;
+    s_nav_style = NAV_STYLE_DEF;
+    char sv[4] = "";
+    if (settings_get(NAV_STYLE_KEY, sv, sizeof sv) && sv[0] >= '0' && sv[0] <= '2' && !sv[1]) s_nav_style = sv[0] - '0';
     fig_console_add("guidance", cmd_guidance);
 }

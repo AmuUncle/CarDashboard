@@ -24,14 +24,13 @@ static const fig_color_t NL_AMBER      = NL_HEX(0xfcba3c);   // figos-lint: allo
 static const fig_color_t NL_RED        = NL_HEX(0xf4222c);   // figos-lint: allow (限速/超速/红灯)
 static const fig_color_t NL_GREEN      = NL_HEX(0x39d97e);   // figos-lint: allow (绿灯)
 static const fig_color_t NL_TRACK      = NL_HEX(0x2c2e2c);   // figos-lint: allow (外圈底轨)
-static const fig_color_t NL_OUTLINE    = NL_HEX(0xa4a2a4);   // figos-lint: allow (细灰轨)
+static const fig_color_t NL_OUTLINE    = NL_HEX(0xa4a2a4);   // figos-lint: allow (进度圆点外圈 / 空态图标与文字)
 static const fig_color_t NL_CAPSULE    = NL_HEX(0x0c1214);   // figos-lint: allow (左角标胶囊暗底)
 static const fig_color_t NL_CORNER     = NL_HEX(0x3c464c);   // figos-lint: allow (左角标胶囊细边框)
 static const fig_color_t NL_ROAD       = NL_HEX(0x1c222c);   // figos-lint: allow (透视路面深灰)
 static const fig_color_t NL_LANE_GREEN = NL_HEX(0x149e64);   // figos-lint: allow (推荐车道绿底)
 static const fig_color_t NL_LANE_ARROW = NL_HEX(0x3ceea4);   // figos-lint: allow (推荐车道绿箭头)
-static const fig_color_t NL_LANE_DIM   = NL_HEX(0x9ca2ac);   // figos-lint: allow (非推荐车道灰箭头 / 空态主转向箭头与路名)
-static const fig_color_t NL_LANE_ARROW_DIM = NL_HEX(0x29b77a); // figos-lint: allow (公交车道线路牌暗绿)
+static const fig_color_t NL_LANE_DIM   = NL_HEX(0x9ca2ac);   // figos-lint: allow (非推荐车道灰箭头 / 空态主转向箭头)
 static const fig_color_t NL_BLOCK      = NL_HEX(0xff6b74);   // figos-lint: allow (不可走车道禁行叉红)
 static const fig_color_t NL_EMPTY_EDGE = NL_HEX(0x7c8284);   // figos-lint: allow (无车道时空态路面外实线)
 static const fig_color_t NL_SEP        = NL_HEX(0xe4eaf4);   // figos-lint: allow (车道虚线)
@@ -470,19 +469,20 @@ static void nl_lane_rect(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, i
     fig_gfx_fill_poly(q, 4, c, a);   // figos-lint: allow (顶点已经 FIG_X/FIG_Y 变换)
 }
 
-/// 高德码 21 公交车道：透视公交车正面标记（车身 + 线路牌 + 挡风玻璃 + 车灯 + 双轮）。
-static void nl_bus_marker(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, int lane,
-                          fig_color_t col, fig_color_t roadFill)
+/// 高德码 21 公交车道 / 23 可变车道：车道内直接写两字标签（「公交」/「可变」）。
+/// 居中于车道中心纵深处，按该处车道宽自动缩字（1 车道约 22px 字高，8 车道缩到约 12px 仍留边）。
+/// 文字用 cn24（FIG_TYPE_CN_BODY_SMALL）：推荐车道白字叠绿底，非推荐灰字叠深灰路面。
+static void nl_lane_label(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, int lane,
+                          const char *text, fig_color_t c)
 {
-    nl_lane_rect(f, a, geo, lane, -0.34f, -0.28f,  16.0f,  24.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane,  0.28f,  0.34f,  16.0f,  24.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane, -0.34f,  0.34f, -24.0f,  18.0f, col);
-    nl_lane_rect(f, a, geo, lane, -0.27f,  0.27f, -29.0f, -24.0f, NL_LANE_ARROW_DIM);
-    nl_lane_rect(f, a, geo, lane, -0.20f,  0.20f, -21.0f, -15.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane, -0.26f,  0.26f, -12.0f,   1.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane, -0.29f, -0.21f,   6.0f,  11.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane,  0.21f,  0.29f,   6.0f,  11.0f, roadFill);
-    nl_lane_rect(f, a, geo, lane, -0.14f,  0.14f,   5.0f,  14.0f, roadFill);
+    const fig_text_style_t *base = &FIG_TYPE_CN_BODY_SMALL;
+    float t = (NL_GLYPH_CY - NL_LANE_TOP) / (NL_LANE_BOT - NL_LANE_TOP);
+    float w = geo->wTop + (geo->wBot - geo->wTop) * t;
+    float cx = NL_LANE_XT0 + (NL_LANE_XB0 - NL_LANE_XT0) * t + (lane + 0.5f) * w;
+    float k = (w * 0.78f) / fig_text_width(base, text);
+    if (k > 0.95f) k = 0.95f;                           // 字高上限约 23px（同车道箭头主体高度）
+    fig_text_style_t st = fig_text_scaled(base, k);
+    fig_text_mid(&st, text, f, cx, NL_GLYPH_CY, c, a);
 }
 
 /// 高德码 255 不可走：透视禁行叉（四角斜臂 + 中心块）。
@@ -521,9 +521,9 @@ static uint8_t nl_dir_flags(const char *dir)
     return 1;
 }
 
-/// 空态（lane_n == 0）：保留透视路面骨架 + 居中主转向大箭头 + 「进入 路名」，
-/// 避免中部整块纯黑；全在静止层 .draw，不透明平涂、不增加脏矩形。
-static void nl_empty_road(const fig_xf_t *f, float a, const fig_guidance_t *g, const fig_cruise_now_t *n)
+/// 空态（lane_n == 0）：保留透视路面骨架 + 居中主转向大箭头，避免中部整块纯黑；
+/// 全在静止层 .draw，不透明平涂、不增加脏矩形。
+static void nl_empty_road(const fig_xf_t *f, float a, const fig_guidance_t *g)
 {
     const float road[8] = { NL_LANE_XT0, NL_LANE_TOP, NL_LANE_XT1, NL_LANE_TOP,
                             NL_LANE_XB1, NL_LANE_BOT, NL_LANE_XB0, NL_LANE_BOT };
@@ -535,30 +535,37 @@ static void nl_empty_road(const fig_xf_t *f, float a, const fig_guidance_t *g, c
     nl_line(f, a, NL_LANE_XT0, NL_LANE_TOP, NL_LANE_XB0, NL_LANE_BOT, 2.2f, NL_EMPTY_EDGE);
     nl_line(f, a, NL_LANE_XT1, NL_LANE_TOP, NL_LANE_XB1, NL_LANE_BOT, 2.2f, NL_EMPTY_EDGE);
     nl_line(f, a, NL_LANE_XB0 - 3.0f, NL_LANE_BOT, NL_LANE_XB1 + 3.0f, NL_LANE_BOT, 2.0f, NL_EMPTY_EDGE);
-    if (n && n->road[0] && !fig__guidance_lanetest_name()) {   // 走查时该行让位给用例标注
-        char name[40];
-        int len = 0, chars = 0;
-        const char *s = n->road;
-        while (*s && chars < 10) {
-            size_t rem = strlen(s);
-            int step = ((*s & 0xE0) == 0xE0) ? (((*s & 0xF0) == 0xF0) ? 4 : 3)
-                     : ((*s & 0x80) ? 2 : 1);
-            if ((size_t)step > rem || len + step >= (int)sizeof(name) - 1) break;
-            memcpy(name + len, s, step);
-            len += step; s += step; chars++;
-        }
-        name[len] = '\0';
-        char text[64];
-        snprintf(text, sizeof text, "进入  %s", name);
-        fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, 0.85f);
-        fig_text_mid(&st, text, f, NL_CX, 368.0f, NL_LANE_DIM, a);
+}
+
+/// `#CN` 引导原句（已含「进入 XX」等，固件不再拼前缀），有/无车道信息都显示（T-156）：
+/// 位于车道带底边 y346 与全程进度 y400 之间的 y368 槽位，UTF-8 安全截断 14 字符；
+/// cn24 亮度用 `NL_SEP`（0xe4eaf4）、字号由 0.85 提到 1.0（超宽自动缩到 340px 内不越圆屏）；
+/// 走查时该行让位给用例标注。静止层 .draw，随 `#CN` 变化触发静止层重绘。
+static void nl_road_line(const fig_xf_t *f, float a, const fig_cruise_now_t *n)
+{
+    if (!n || !n->road[0] || fig__guidance_lanetest_name()) return;
+    char name[64];
+    int len = 0, chars = 0;
+    const char *s = n->road;
+    while (*s && chars < 14) {
+        size_t rem = strlen(s);
+        int step = ((*s & 0xE0) == 0xE0) ? (((*s & 0xF0) == 0xF0) ? 4 : 3)
+                 : ((*s & 0x80) ? 2 : 1);
+        if ((size_t)step > rem || len + step >= (int)sizeof(name) - 1) break;
+        memcpy(name + len, s, step);
+        len += step; s += step; chars++;
     }
+    name[len] = '\0';
+    float w = fig_text_width(&FIG_TYPE_CN_BODY_SMALL, name);
+    float k = w > 340.0f ? 340.0f / w : 1.0f;       // 默认 1.0 倍（约 24px），长句自适应不越过 y368 处圆弦
+    fig_text_style_t st = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, k);
+    fig_text_mid(&st, name, f, NL_CX, 368.0f, NL_SEP, a);
 }
 
 static void nl_lane_band(const fig_xf_t *f, float a, const fig_guidance_t *g, const fig_cruise_now_t *cruise)
 {
     int n = g->lane_n;
-    if (n <= 0) { nl_empty_road(f, a, g, cruise); return; }
+    if (n <= 0) { nl_empty_road(f, a, g); return; }
     if (n > 8) n = 8;                                   // 车道协议上限
     nl_lane_geo_t geo;
     nl_geo_init(&geo, n);
@@ -603,11 +610,10 @@ static void nl_lane_band(const fig_xf_t *f, float a, const fig_guidance_t *g, co
         }
         if (blocked) {
             nl_block_cross(f, a, &geo, i);
-        } else if (bus) {
-            nl_bus_marker(f, a, &geo, i, on, roadFill);
-        } else if (var) {                               // 可变车道：上下双向直行箭头并排
-            nl_draw_shape(f, a, &geo, i, 1, 0.62f, -0.18f, false, on, on, 0xFF);
-            nl_draw_shape(f, a, &geo, i, 1, 0.62f, 0.18f, true, on, on, 0xFF);
+        } else if (bus) {                               // 公交车道：车道内写「公交」
+            nl_lane_label(f, a, &geo, i, "公交", rec ? NL_WHITE : NL_LANE_DIM);
+        } else if (var) {                               // 可变车道：虚线边线 + 车道内写「可变」
+            nl_lane_label(f, a, &geo, i, "可变", rec ? NL_WHITE : NL_LANE_DIM);
         } else {
             // 背景 bg 给出可行驶方向全集；前景 fr 给出本次推荐的方向子集：
             // 推荐车道绿底，命中的方向绿箭头、同车道其余方向灰箭头；非推荐车道整体灰。
@@ -710,7 +716,8 @@ static void nl_progress(const fig_xf_t *f, float a, float frac)
     nl_head(f, a, px - 3.0f, NL_PROG_Y, 90.0f, 6.0f, NL_PROG_MARK);
 }
 
-/// 外圈：倒计时环（含底轨）或细灰底轨，超速时最外侧再叠红色警示带。
+/// 外圈：仅倒计时环生效（非直行、未到达、距离 ≤500m）时画底轨 + 琥珀弧；其余时刻不画外圈（T-152）。
+/// 超速红带始终独立叠加；与 style 1 一致，全程进度由底部横向进度条承担。
 static void nl_rings(const fig_xf_t *f, float a, const fig_guidance_t *g, const fig_cruise_now_t *n,
                      float ringShown, bool ringActive)
 {
@@ -719,8 +726,6 @@ static void nl_rings(const fig_xf_t *f, float a, const fig_guidance_t *g, const 
     if (ringActive) {
         nl_ring_full(f, a, NL_RING_R, 6.0f, NL_TRACK);
         nl_arc(f, a, ringShown, NL_RING_R, near ? 9.0f : 6.0f, NL_AMBER);
-    } else {
-        nl_ring_full(f, a, NL_RING_R, 2.5f, NL_OUTLINE);
     }
     if (over) nl_ring_full(f, a, NL_OVER_R, 5.0f, NL_RED);
 }
@@ -744,7 +749,7 @@ static void nl_anim_update(void)
     if (!g || !fig_guidance_ready()) return;
     uint32_t v = fig_guidance_version();
     bool isS = !strcmp(g->dir, "S");
-    bool ringActive = !isS && g->dist <= NL_FAR_M;
+    bool ringActive = !isS && g->dist <= NL_FAR_M && !fig_guidance_arrived();   // 到达提示期间不画外圈
     s_ring_active = ringActive;
     if (v == s_anim_ver) return;
     s_anim_ver = v;
@@ -783,6 +788,7 @@ void nav_lane3_draw(const fig_xf_t *f, float a)
     nl_rings(f, a, g, n, s_ring_shown, s_ring_active);
     nl_big_arrow(f, a, g->dir, near ? NL_AMBER : NL_WHITE);
     nl_lane_band(f, a, g, n);
+    nl_road_line(f, a, n);   // T-156: 有/无车道都显示 #CN 引导原句（走查时让位给用例标注）
     nl_lanetest_caption(f, a);
 }
 

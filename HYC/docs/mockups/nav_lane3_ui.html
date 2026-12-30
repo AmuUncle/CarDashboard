@@ -50,25 +50,25 @@
     </select><span class="val" id="dirv"></span></div>
     <div class="row"><label>转向距离</label><input type="range" id="dist" min="0" max="800" step="10"><span class="val" id="distv"></span></div>
     <div class="row"><label>车道数</label><div class="chips" id="lanes"></div></div>
-    <div class="row"><label>当前路名（#CN）</label><input type="text" id="road" maxlength="12" style="flex:1" placeholder="留空则不显示路名"></div>
+    <div class="row"><label>引导原句（#CN）</label><input type="text" id="road" maxlength="20" style="flex:1" placeholder="如 进入 中山大道，留空则不显示"></div>
     <div class="row"><label>推荐车道</label><div class="chips" id="rec"></div></div>
     <div class="row"><label>#G 转向前灯数</label><input type="range" id="lights" min="-1" max="6" step="1"><span class="val" id="lightsv"></span></div>
     <div class="row"><label>电子眼限速</label><input type="range" id="cam" min="0" max="120" step="10"><span class="val" id="camv"></span></div>
     <div class="row"><label>全程进度</label><input type="range" id="prog" min="0" max="100" step="1"><span class="val" id="progv"></span></div>
     <div class="row"><label>已超速</label><div class="chips" id="over"></div></div>
-    <div class="note">左上角标：竖排红绿灯图标 + 数字（#G 到转向前灯数，未知隐藏），整体包进一个带细边框的圆角胶囊，位置较最初左移 30px / 下移 40px；右上限速：仅 #k 电子眼限速存在时显示；外圈 r=222 与极简新版一致（非转弯/&gt;500m 细灰轨，≤500m 琥珀倒计时弧，超速红带 r=230.5）；底部进度线 y=400 沿用极简新版。车道箭头逐点做透视投影（近大远小、沿车道汇聚线倾斜），数据链路支持 1~8 车道；<b>无车道信息（0 车道）时</b>保留透视路面骨架 + 居中主转向大箭头 + 「进入 路名」，路名为空则仅显示骨架与箭头。</div>
+    <div class="note">左上角标：竖排红绿灯图标 + 数字（#G 到转向前灯数，未知隐藏），整体包进一个带细边框的圆角胶囊，位置较最初左移 30px / 下移 40px；右上限速：仅 #k 电子眼限速存在时显示；外圈 r=222 与极简新版一致（仅非直行且 ≤500m 时画底轨+琥珀倒计时弧，其余时刻不画外圈，超速红带 r=230.5 独立叠加）；底部进度线 y=400 沿用极简新版。车道箭头逐点做透视投影（近大远小、沿车道汇聚线倾斜），数据链路支持 1~8 车道；<b>无车道信息（0 车道）时</b>保留透视路面骨架 + 居中主转向大箭头 + 「进入 路名」，路名为空则仅显示骨架与箭头。</div>
     <div class="hint">说明：效果图允许渐变与发光；固件实施将用 RGB565 不透明预混色近似，避免半透明慢帧。</div>
   </div>
 </div>
 <script>
-const S = { dir:'S', dist:300, lanes:3, rec:[1], lights:0, cam:0, prog:42, over:false, road:'中山大道' };
+const S = { dir:'S', dist:300, lanes:3, rec:[1], lights:0, cam:0, prog:42, over:false, road:'进入 中山大道' };
 const PRESETS = [
-  { name:'直行 300 m · 0 灯', d:{dir:'S',dist:300,lanes:3,rec:[1],lights:0,cam:0,prog:42,over:false,road:'中山大道'} },
-  { name:'左转 300 m', d:{dir:'L',dist:300,lanes:3,rec:[0],lights:1,cam:80,prog:35,over:false,road:'解放路'} },
-  { name:'直行 620 m · 双左转道', d:{dir:'S',dist:620,lanes:4,rec:[0,1],lights:3,cam:80,prog:62,over:false,road:'滨海大道'} },
-  { name:'左转 50 m · 近距', d:{dir:'L',dist:50,lanes:3,rec:[0],lights:1,cam:80,prog:78,over:true,road:'建设路'} },
-  { name:'直行 620 m · 8 车道', d:{dir:'S',dist:620,lanes:8,rec:[3,4],lights:2,cam:80,prog:55,over:false,road:'环城高速'} },
-  { name:'无车道 · 直行', d:{dir:'S',dist:300,lanes:0,rec:[],lights:0,cam:0,prog:42,over:false,road:'中山大道'} },
+  { name:'直行 300 m · 0 灯', d:{dir:'S',dist:300,lanes:3,rec:[1],lights:0,cam:0,prog:42,over:false,road:'进入 中山大道'} },
+  { name:'左转 300 m', d:{dir:'L',dist:300,lanes:3,rec:[0],lights:1,cam:80,prog:35,over:false,road:'进入 解放路'} },
+  { name:'直行 620 m · 双左转道', d:{dir:'S',dist:620,lanes:4,rec:[0,1],lights:3,cam:80,prog:62,over:false,road:'进入 滨海大道'} },
+  { name:'左转 50 m · 近距', d:{dir:'L',dist:50,lanes:3,rec:[0],lights:1,cam:80,prog:78,over:true,road:'进入 建设路'} },
+  { name:'直行 620 m · 8 车道', d:{dir:'S',dist:620,lanes:8,rec:[3,4],lights:2,cam:80,prog:55,over:false,road:'沿 环城高速 直行'} },
+  { name:'无车道 · 直行', d:{dir:'S',dist:300,lanes:0,rec:[],lights:0,cam:0,prog:42,over:false,road:'进入 中山大道'} },
   { name:'无车道 · 左转无路名', d:{dir:'L',dist:300,lanes:0,rec:[],lights:1,cam:80,prog:35,over:false,road:''} }
 ];
 const $ = id => document.getElementById(id);
@@ -151,8 +151,8 @@ function mainFlag(dir) {
   return ({S:0,L:2,R:1,SL:3,SR:4,U:5})[dir] ?? 0;   // 1=右转、2=左转，与 glyphPoints 的箭头尖方向一致
 }
 
-// 无车道信息（#j lane_n=0）时的空态：保留透视路面骨架 + 居中主转向大箭头 + 路名
-function drawEmptyRoad(dir, road) {
+// 无车道信息（#j lane_n=0）时的空态：保留透视路面骨架 + 居中主转向大箭头
+function drawEmptyRoad(dir) {
   const yTop = 256, yBot = 346;
   const xTop0 = 141, xTop1 = 325, xBot0 = 65, xBot1 = 401;
   const wTopAll = xTop1 - xTop0, wBotAll = xBot1 - xBot0;
@@ -171,12 +171,17 @@ function drawEmptyRoad(dir, road) {
   out += `<line x1="${xTop0}" y1="${yTop}" x2="${xBot0}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".55" stroke-width="2.2"/>`;
   out += `<line x1="${xTop1}" y1="${yTop}" x2="${xBot1}" y2="${yBot}" stroke="#d2dbe2" stroke-opacity=".55" stroke-width="2.2"/>`;
   out += `<line x1="${xBot0-3}" y1="${yBot}" x2="${xBot1+3}" y2="${yBot}" stroke="#b8c2cc" stroke-opacity=".6" stroke-width="2"/>`;
-  if (road) out += `<text x="233" y="374" text-anchor="middle" font-size="19" font-weight="500" fill="#9ba2aa">进入 ${road.slice(0,10)}</text>`;
   return out;
 }
 
-function drawLaneBand(dir, n, rec, road) {
-  if (n <= 0) return drawEmptyRoad(dir, road);
+// #CN 引导原句（已含「进入 XX」等，固件不再拼前缀）：有/无车道都显示（T-156）
+function roadLine(road) {
+  if (!road) return '';
+  return `<text x="233" y="375" text-anchor="middle" font-size="22" font-weight="500" fill="#e4eaf4">${road.slice(0,14)}</text>`;
+}
+
+function drawLaneBand(dir, n, rec) {
+  if (n <= 0) return drawEmptyRoad(dir);
   const yTop = 256, yBot = 346;
   const xTop0 = 141, xTop1 = 325, xBot0 = 65, xBot1 = 401;
   const wTopAll = xTop1 - xTop0, wBotAll = xBot1 - xBot0;
@@ -250,7 +255,7 @@ function render() {
   let ring = ringActive
     ? `<circle cx="233" cy="233" r="222" fill="none" stroke="#2c2e2c" stroke-width="6"/>
        <path d="${arc(233,233,222,-90,-90+shown*360)}" fill="none" stroke="#fcba3c" stroke-width="${near?9:6}" stroke-linecap="butt"/>`
-    : `<circle cx="233" cy="233" r="222" fill="none" stroke="#a4a2a4" stroke-width="2.5"/>`;
+    : '';
   if (over) ring += `<circle cx="233" cy="233" r="230.5" fill="none" stroke="#f4222c" stroke-width="5"/>`;
 
   // 直行与转弯统一：顶部先显示距离，再显示大转向箭头
@@ -278,7 +283,8 @@ function render() {
     ${trafficCorner(64, 106, lights)}
     ${limitCorner(356, 92, cam)}
     ${top}
-    ${drawLaneBand(dir, lanes, rec, road)}
+    ${drawLaneBand(dir, lanes, rec)}
+    ${roadLine(road)}
     ${progressBar(prog)}
   </g>
   <circle cx="233" cy="233" r="232" fill="none" stroke="#3a4048" stroke-width="2.5"/>

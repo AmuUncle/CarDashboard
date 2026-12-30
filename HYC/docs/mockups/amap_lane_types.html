@@ -86,7 +86,7 @@
   <h2>各码目标图形说明</h2>
   <b>箭头字形</b>：改为自绘组合字形（52 单位坐标系：lx 左右、ly −26 顶 ~ +26 底，竖杆半宽 3.3）。单个方向 = 若干矩形条 + 三角头；<b>多方向共用同一根竖杆原位叠加</b>（同色多边形直接重叠，视觉并集），同侧有多个方向时自动错层（如 2|8：左转臂抬高到 y −16~−10，掉头门形放在 y −3 以下），整体读作一个图标。所有形状都是简单多边形，固件侧同样可直接预采样成顶点表用 <code>fill_poly</code> 绘制。
   高德把码 <b>0~12</b> 设计成 5 个基础方向的位掩码（1 直行 / 2 左转 / 4 右转 / 8 左掉头 / 16 右掉头），码值本身等于掩码值，所以 <b>2 = 1|2（直行+左转）</b>、<b>4 = 1|4（直行+右转）</b>、<b>7 = 1|2|4（三向）</b> 等 13 种组合只需 5 个基础方向的条块组合即可画出（共用竖杆叠加，见下表）。
-  <b>13/14</b> 目标是「左侧楔形变宽车道 + 对应方向箭头」（14 为左转 + 左掉头共用杆合成）；<b>16~20</b> 是掩码表之外的组合，直接复用同一套共用竖杆叠加即可，无需新增基础字形；<b>21 公交车道</b>目标为透视公交车正面标记；<b>23 可变车道</b>目标为虚线边线 + 上下双向直行箭头；<b>255</b> 目标为禁行叉标记（固件当前灰车道语义已正确）。
+  <b>13/14</b> 目标是「左侧楔形变宽车道 + 对应方向箭头」（14 为左转 + 左掉头共用杆合成）；<b>16~20</b> 是掩码表之外的组合，直接复用同一套共用竖杆叠加即可，无需新增基础字形；<b>21 公交车道</b>车道内直接写「公交」文字；<b>23 可变车道</b>为虚线边线 + 车道内写「可变」文字（文字均按车道宽自动缩放，推荐绿底白字、非推荐灰字）；<b>255</b> 目标为禁行叉标记（固件当前灰车道语义已正确）。
   <br><br>
   <b>当前链路</b>：<code>driveManager:showLaneBackInfo:laneSelectInfo:</code> → <code>NaviBridge.swift onLanes()</code>（放开 0..23；15~23 时改发 <code>#J,&lt;bbff&gt;…</code>，否则沿用兼容旧固件的 <code>#j,&lt;bg&gt;&lt;fr&gt;…</code>）→ <code>fig_bt_gatt.c parse_guidance_j / parse_guidance_J</code> → <code>navigate.c / navigate_minimal.c / navigate_lane3.c</code>（三套布局的方向码表均已扩展 13..20；style 2 使用本页全套组合字形与特殊标记）。<b>本页全部图形均已落入固件。</b>：<code>driveManager:showLaneBackInfo:laneSelectInfo:</code> → <code>NaviBridge.swift:910 onLanes()</code>（白名单只放行 <code>0...14</code>，其余与 <code>255</code> 写 <code>f</code>）→ <code>#j,&lt;bg hex&gt;&lt;fr hex&gt;…</code> → <code>fig_bt_gatt.c:408 parse_guidance_j()</code> → <code>navigate.c / navigate_minimal.c / navigate_lane3.c</code> 三套共用 <code>lane_flags()</code>。<b>本页为目标效果图；16~21/23 与 13/14 的补全尚未落入固件与 iOS 白名单，需确认后再实施。</b>
 </div>
@@ -186,25 +186,13 @@ function laneRect(x0,x1,ly0,ly1){
 const poly = (p,c) => `<polygon points="${p}" fill="${c}"/>`;
 
 function specialGlyphs(kind, col, roadFill){
-  if(kind==='bus'){
-    // 公交车正面标记：透视车身 + 顶部线路牌 + 挡风玻璃 + 车灯 + 双轮
-    return [
-      poly(laneRect(-0.34,-0.28,16,24), roadFill),
-      poly(laneRect( 0.28, 0.34,16,24), roadFill),
-      poly(laneRect(-0.34, 0.34,-24,18), col),
-      poly(laneRect(-0.27, 0.27,-29,-24), C_ARROW_DIM),
-      poly(laneRect(-0.20, 0.20,-21,-15), roadFill),
-      poly(laneRect(-0.26, 0.26,-12, 1), roadFill),
-      poly(laneRect(-0.29,-0.21, 6,11), roadFill),
-      poly(laneRect( 0.21, 0.29, 6,11), roadFill),
-      poly(laneRect(-0.14, 0.14, 5,14), roadFill),
-    ].join('');
-  }
-  if(kind==='variable'){
-    // 可变车道：上下双向直行箭头（并排，一上一下）
-    const s1=SH_SOLO[1];
-    const one=(dx,flip)=>s1.map(pts=>poly(projPts(pts,dx,0.62,flip),col)).join('');
-    return one(-0.18,false)+one(0.18,true);
+  if(kind==='bus' || kind==='variable'){
+    // 公交/可变车道：车道内直接写两字标签（同固件 nl_lane_label：cn24 字，按车道宽缩放，上限 0.95 倍 ≈ 23px）
+    const txt = kind==='bus' ? '公交' : '可变';
+    const t=(CY-TOP)/(BOT-TOP), w=(XT1-XT0)+((XB1-XB0)-(XT1-XT0))*t;
+    const cx=XT0+(XB0-XT0)*t+0.5*w;
+    const k=Math.min(0.95, (w*0.78)/(2.05*24));
+    return `<text x="${cx.toFixed(1)}" y="${CY+1}" text-anchor="middle" dominant-baseline="central" font-family="'Noto Sans SC','Microsoft YaHei',sans-serif" font-weight="600" font-size="${(24*k).toFixed(1)}" fill="${col}">${txt}</text>`;
   }
   if(kind==='blocked'){
     // 不可走车道：透视叉标记
@@ -227,7 +215,7 @@ function renderLane(bg, fr, opt={}){
   const col = rec ? C_ARROW : C_DIM;
   const roadFill = rec ? C_GREEN : C_ROAD;
   const special = opt.target ? opt.target.special : opt.special;
-  const polys = special ? specialGlyphs(special, col, roadFill)
+  const polys = special ? specialGlyphs(special, rec ? '#ffffff' : C_DIM, roadFill)
     : laneArrowPolys(flags).map(p=>poly(p,col)).join('');
   const widen = opt.target ? opt.target.widen : opt.widen;
   const variableEdge = special === 'variable';
@@ -261,8 +249,8 @@ function renderLane(bg, fr, opt={}){
 
 const DIRNAME={1:'↑直行',2:'↰左转',4:'↱右转',8:'↩左掉头',16:'↪右掉头'};
 function idealChips(it){
-  if(it.t && it.t.special==='bus')    return '<span class="chip y">公交车道（BUS 标记）</span>';
-  if(it.t && it.t.special==='variable')return '<span class="chip y">⇅ 可变车道（潮汐方向）</span>';
+  if(it.t && it.t.special==='bus')    return '<span class="chip y">公交车道（车道内写「公交」）</span>';
+  if(it.t && it.t.special==='variable')return '<span class="chip y">可变车道（虚线边线 + 写「可变」）</span>';
   if(it.t && it.t.special==='blocked') return '<span class="chip m">✕ 不可走此车道</span>';
   return BITS.filter(b=>it.f&b).map(b=>`<span class="chip g">${DIRNAME[b]}</span>`).join('')
        + (it.t && it.t.widen ? '<span class="chip y">左侧道路变宽</span>' : '');
@@ -303,9 +291,9 @@ const ITEMS=[
   {c:20, n:'左转和右掉头',          st:'ok',  f:2|16,  t:{flags:2|16},
         note:'组合 2|16；固件已用左转+右掉头共用竖杆叠加'},
   {c:21, n:'公交车道',              st:'ok',  f:0,     t:{special:'bus'},
-        note:'固件已支持：透视公交车正面标记'},
+        note:'固件已支持：车道内直接写「公交」文字（cn24，按车道宽缩放，绿底白字/非推荐灰字）'},
   {c:23, n:'可变车道',              st:'ok',  f:0,     t:{special:'variable'},
-        note:'固件已支持：虚线边线 + 上下双向直行箭头'},
+        note:'固件已支持：虚线边线 + 车道内直接写「可变」文字'},
   {c:255,n:'不可走（仅 laneSelectInfo）',st:'ok',f:0,   t:{special:'blocked'},
         note:'灰度语义 + 禁行叉标记；#J 宽帧下 bg=255 绘制禁行叉'}
 ];

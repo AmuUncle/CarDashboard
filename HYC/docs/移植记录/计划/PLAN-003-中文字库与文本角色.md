@@ -96,3 +96,4 @@
 - 2026-12-17：主机兼容确认——`embed.sh` 从文件名生成的符号 `_binary_HarmonyOSSansSC_24_ttf_start` 与 `text_fonts.c` 的 asm 声明一致，字体已进 host `FONTS` 列表。
 - 2026-12-17：未编译、未烧录、未 git 提交。等待用户本地 build/flash 后用 `FIG_TYPE_CN_24` 实测中文显示。
 - 注意：`鑫`、`蛰` 不在 3500+symbols.txt 基础字集内（MotoNav 是额外追加的）；本次按用户指定字集不追加，若后续文案需要再单列处理。
+- 2026-12-30（PLAN-037 / T-158）：导航路名大量缺字，按用户确认将字集扩至 CJK 基本区全量——`3500+symbols.txt` 3,734 → 21,113 码点（+17,379 汉字），`HarmonyOSSansSC-24.ttf` 838,820 → 5,780,112 B（21,114 glyphs，cmap 21,113/21,113、0 缺失，loca long / cmap fmt4 兼容 stb_truetype），MANIFEST 同步；字体角色与 C 代码不变，配合 PLAN-036 的 23.125 MiB `ota_0` 分区。未编译/未烧录/未提交。

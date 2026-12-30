@@ -181,6 +181,13 @@ void fig_wake_at(const struct fig_app *app, double t);
 void fig_screen_keep_on(const struct fig_app *app, bool on);
 /// The power menu (the bottom button's hold): Change face, Restart, Turn off, Cancel.
 void fig_power_menu(void);
+/// Start the 1.8 s shutdown / restart transition (PLAN-035); callable from the loop task or the console task.
+/// The frame loop plays it and then calls board_power_off() or esp_restart().
+void fig_power_begin(bool off);
+/// True while that transition is running: the OS swallows input and covers every layer with the animation.
+bool fig_power_anim_up(void);
+/// Draw that transition last in draw_all(): black veil, progress ring, icon and cn24 label.
+void fig_power_draw(void);
 /// OS-internal: ask the frame loop to open the app with this id (deferred like the console's `open`). Only call
 /// from the loop task. Used by the BLE cruise command to enter the Cruise app on #z,1 (PLAN-015).
 void fig__app_request_open(const char *id);

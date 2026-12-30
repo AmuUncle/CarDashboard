@@ -1,17 +1,19 @@
 # Name,   Type, SubType,  Offset,    Size
 # figOS single-OTA layout for 32 MiB flash.
 # PLAN-022: removed ota_1 (A/B not needed); OTA 16 MiB, storage 10 MiB, model/figstore keep original offsets.
+# PLAN-036: storage 10.125 MiB -> 3 MiB, the freed 7.125 MiB goes to ota_0 (16 -> 23.125 MiB);
+#           nvs/otadata/nvs_keys/sysrec/updmeta/model/figstore keep original offsets.
 nvs,      data, nvs,      0x9000,    0x6000
 otadata,  data, ota,      0xf000,    0x2000
 nvs_keys, data, nvs_keys, 0x12000,   0x1000
 sysrec,   data, 0x41,     0x13000,   0x2000
 updmeta,  data, 0x42,     0x15000,   0x2000
-# firmware, 16 MiB (single slot, no A/B)
-ota_0,    app,  ota_0,    0x20000,   0x1000000
+# firmware, 23.125 MiB (single slot, no A/B)
+ota_0,    app,  ota_0,    0x20000,   0x1720000
 # core dump
-coredump, data, coredump, 0x1020000, 0x40000
-# apps' data (transactional store), 10 MiB
-storage,  data, 0x44,     0x1060000, 0xA20000
+coredump, data, coredump, 0x1740000, 0x40000
+# apps' data (transactional store), 3 MiB
+storage,  data, 0x44,     0x1780000, 0x300000
 # offline speech models (WakeNet9 + MultiNet7), 3.5 MiB
 model,    data, spiffs,   0x1A80000, 0x380000
 # user images (fig_userbg): cruise background at 0 (32 B header + 466x466 RGB888), PLAN-023A boot splash at 1 MiB

@@ -29,6 +29,7 @@
 
 // 导航样式保存在 fig_guidance 里（0 = MotoNav 大箭头页，1 = 极简新版默认，2 = 透视车道页 PLAN-034），
 // 以便 `guidance demo 0|1|2` / `guidance style 0|1|2` 与 `navstyle 0|1|2` 共用同一个开关；
+// 用户切换（点击 / navstyle / guidance style）由 fig__guidance_set_style 落 settings（键 nav.style），开机读回；
 // 每次样式变化时由 main_step 重置三套动画状态。
 static bool s_console_added;
 static int s_last_style = -1;
@@ -673,29 +674,59 @@ static void draw_still(const fig_xf_t *f, float a)
     draw_hints(f, a, g, NAV_BANNER_Y, orange, green, red, ink, white);
 }
 
+/// 到达后的结束提示浮层（三套 HUD 样式共用）：居中深色胶囊卡片，第一行「导航结束」，第二行「N 秒后退出」。
+/// 仅在 fig_guidance_arrived() 为真（收到到达 "A" 后、倒计时尚未结束/未被取消）时绘制；
+/// 静止层与动态层末尾各调一次，保证压在样式自己的内容之上；N 每秒变化一次，由静止层帧哈希触发整帧重绘。
+static void nav_arrive_overlay(const fig_xf_t *f, float a)
+{
+    if (!fig_guidance_arrived()) return;
+    int left = fig_guidance_arrive_left();
+    if (left < 1) left = 1;                               // 到点那一帧仍显示 1，下一帧页面即被关闭
+    const fig_theme_t *th = fig_theme();
+    fig_text_style_t ts = fig_text_scaled(&FIG_TYPE_CN_TITLE_SMALL, 1.0f);
+    fig_text_style_t ss = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, 1.0f);
+    const char *title = "导航结束";
+    char sub[32];
+    snprintf(sub, sizeof sub, "%d 秒后退出", left);
+    float tw = fig_text_width(&ts, title), sw = fig_text_width(&ss, sub);
+    float tcap = fig_text_cap_height(&ts), scap = fig_text_cap_height(&ss);
+    const float gap = 12.0f, padx = 28.0f, pady = 16.0f;
+    float w = (tw > sw ? tw : sw) + padx * 2.0f;
+    float h = tcap + gap + scap + pady * 2.0f;
+    float cy = FIG_REF_C;                                 // 屏幕正中
+    fig_color_t card = fig_color_dim(th->onSurface, 0.10f);
+    fig_color_t subc = fig_color_dim(th->onSurface, 0.64f);
+    fig_rrect(f, NAV_CX - w / 2.0f, cy - h / 2.0f, w, h, FIG_RADIUS_FULL(26.0f), card, a * 0.94f);   // figos-lint: allow (胶囊形状通过 FIG_RADIUS_FULL)
+    fig_text_mid(&ts, title, f, NAV_CX, cy - (gap + scap) / 2.0f, th->onSurface, a);
+    fig_text_mid(&ss, sub, f, NAV_CX, cy + (gap + tcap) / 2.0f, subc, a);
+}
+
 /// 静止层入口：按导航会话状态分三种画面——无会话占位 / 数据中断 / 正常绘制。
 static void main_draw(const fig_xf_t *f, float a)
 {
     int style = fig__guidance_style();
-    if (style == 1) { nav_minimal_draw(f, a); return; }
-    if (style == 2) { nav_lane3_draw(f, a); return; }
-    if (!fig_guidance_ready()) {                          // 尚未收到任何导航帧：安静的占位画面
+    if (style == 1) {
+        nav_minimal_draw(f, a);
+    } else if (style == 2) {
+        nav_lane3_draw(f, a);
+    } else if (!fig_guidance_ready()) {                   // 尚未收到任何导航帧：安静的占位画面
         const fig_theme_t *th = fig_theme();
         fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, fig_color_dim(th->onSurface, 0.05f), a);   // 深色圆形底
         fig_icon(f, FIG_ICON_LOCATION, FIG_REF_C, 150, FIG_ICON_SIZE_XL, th->onSurfaceVariant, a * 0.5f);
         fig_text_mid(&FIG_TYPE_CN_TITLE_MEDIUM, "等待导航", f, FIG_REF_C, 250, th->onSurfaceVariant, a * 0.7f);
-        return;
+    } else {
+        fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, fig_color_dim(fig_theme()->onSurface, 0.0f), a);   // 页面纯黑底
+        fig_weather_fx_burst_draw(f, a);                  // PLAN-029：天气背景叠在黑底上（爆发时由淡入淡出控制）
+        if (fig_guidance_stale()) {                       // 导航数据与链路都超时：保留上一帧内容，叠红环与 NO DATA
+            const fig_theme_t *th = fig_theme();
+            ring_full(f, a, NAV_RED_R, NAV_RED_W, th->error);
+            fig_text_style_t st = fig_text_scaled(&FIG_TYPE_DISPLAY_MEDIUM, 0.85f);
+            fig_text_mid(&st, "NO DATA", f, NAV_CX, 300, th->error, a);
+        } else {
+            draw_still(f, a);
+        }
     }
-    fig_circle(f, FIG_REF_C, FIG_REF_C, FIG_REF_C, fig_color_dim(fig_theme()->onSurface, 0.0f), a);   // 页面纯黑底
-    fig_weather_fx_burst_draw(f, a);                      // PLAN-029：天气背景叠在黑底上（爆发时由淡入淡出控制）
-    if (fig_guidance_stale()) {                           // 导航数据与链路都超时：保留上一帧内容，叠红环与 NO DATA
-        const fig_theme_t *th = fig_theme();
-        ring_full(f, a, NAV_RED_R, NAV_RED_W, th->error);
-        fig_text_style_t st = fig_text_scaled(&FIG_TYPE_DISPLAY_MEDIUM, 0.85f);
-        fig_text_mid(&st, "NO DATA", f, NAV_CX, 300, th->error, a);
-        return;
-    }
-    draw_still(f, a);
+    nav_arrive_overlay(f, a);                             // 到达后的「导航结束」提示盖在三套样式之上
 }
 
 // ---------- 动态层：随手机数据变化的文本，以及各自的局部刷新框 ----------
@@ -719,50 +750,56 @@ static void draw_fitted(const fig_text_style_t *base, const char *s, const fig_x
 static void main_draw_moving(const fig_xf_t *f, float a)
 {
     int style = fig__guidance_style();
-    if (style == 1) { nav_minimal_draw_moving(f, a); return; }
-    if (style == 2) { nav_lane3_draw_moving(f, a); return; }
-    const fig_theme_t *th = fig_theme();
-    const fig_guidance_t *g = fig_guidance_now();
-    const fig_cruise_now_t *n = fig_cruise_now();
-    if (!g) return;
-    fig_color_t white = th->onSurface;
-    fig_color_t ink = fig_color_dim(white, 0.0f);
-    fig_color_t orange = th->warning;
-    fig_color_t red = th->error;
-    fig_color_t grey = fig_color_dim(white, 0.42f);
+    if (style == 1) {
+        nav_minimal_draw_moving(f, a);
+    } else if (style == 2) {
+        nav_lane3_draw_moving(f, a);
+    } else {
+        const fig_theme_t *th = fig_theme();
+        const fig_guidance_t *g = fig_guidance_now();
+        const fig_cruise_now_t *n = fig_cruise_now();
+        if (g) {
+            fig_color_t white = th->onSurface;
+            fig_color_t ink = fig_color_dim(white, 0.0f);
+            fig_color_t orange = th->warning;
+            fig_color_t red = th->error;
+            fig_color_t grey = fig_color_dim(white, 0.42f);
 
-    bool lanes = g->lane_n > 0;
-    bool over = n && n->has_cam && n->cam_limit > 0 && n->speed > n->cam_limit;
-    draw_speed_block(f, a, n, over, white, red, grey, red);
+            bool lanes = g->lane_n > 0;
+            bool over = n && n->has_cam && n->cam_limit > 0 && n->speed > n->cam_limit;
+            draw_speed_block(f, a, n, over, white, red, grey, red);
 
-    char dt[16];
-    dist_text(g->dist, dt, sizeof dt);
-    fig_text_style_t ds = fig_text_scaled(lanes ? &FIG_TYPE_DISPLAY_SMALL : &FIG_TYPE_DISPLAY_MEDIUM, lanes ? 1.0f : 1.0f);
-    fig_text_mid(&ds, dt, f, NAV_CX, (lanes ? NAV_DIST_Y_LANE : NAV_DIST_Y) + fig_text_cap_height(&ds) / 2.0f, white, a);
+            char dt[16];
+            dist_text(g->dist, dt, sizeof dt);
+            fig_text_style_t ds = fig_text_scaled(lanes ? &FIG_TYPE_DISPLAY_SMALL : &FIG_TYPE_DISPLAY_MEDIUM, lanes ? 1.0f : 1.0f);
+            fig_text_mid(&ds, dt, f, NAV_CX, (lanes ? NAV_DIST_Y_LANE : NAV_DIST_Y) + fig_text_cap_height(&ds) / 2.0f, white, a);
 
-    if (n && n->road[0])
-        draw_fitted(&FIG_TYPE_CN_BODY_MEDIUM, n->road, f, NAV_ROAD_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_MEDIUM) / 2.0f,
-                    orange, a, chord_half(NAV_ROAD_Y) * 2 * 0.86f);
+            if (n && n->road[0])
+                draw_fitted(&FIG_TYPE_CN_BODY_MEDIUM, n->road, f, NAV_ROAD_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_MEDIUM) / 2.0f,
+                            orange, a, chord_half(NAV_ROAD_Y) * 2 * 0.86f);
 
-    if (g->remain_m > 0 || g->remain_s > 0) {
-        char trip[64];
-        char hm[8];
-        if (fig_guidance_arrival(hm, sizeof hm))
-            snprintf(trip, sizeof trip, "剩%.1fkm · %s到达 · %d灯", g->remain_m / 1000.0, hm, g->lights);
-        else
-            snprintf(trip, sizeof trip, "剩%.1fkm · %d分 · %d灯", g->remain_m / 1000.0, (int)(g->remain_s / 60), g->lights);
-        draw_fitted(&FIG_TYPE_CN_BODY_SMALL, trip, f, NAV_BOTTOM_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_SMALL) / 2.0f,
-                    grey, a, chord_half(NAV_BOTTOM_Y) * 2 * 0.9f);
+            if (g->remain_m > 0 || g->remain_s > 0) {
+                char trip[64];
+                char hm[8];
+                if (fig_guidance_arrival(hm, sizeof hm))
+                    snprintf(trip, sizeof trip, "剩%.1fkm · %s到达 · %d灯", g->remain_m / 1000.0, hm, g->lights);
+                else
+                    snprintf(trip, sizeof trip, "剩%.1fkm · %d分 · %d灯", g->remain_m / 1000.0, (int)(g->remain_s / 60), g->lights);
+                draw_fitted(&FIG_TYPE_CN_BODY_SMALL, trip, f, NAV_BOTTOM_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_SMALL) / 2.0f,
+                            grey, a, chord_half(NAV_BOTTOM_Y) * 2 * 0.9f);
+            }
+            if (g->lights_to_turn >= 0) {
+                char tl[40];
+                if (g->lights_to_turn == 0) snprintf(tl, sizeof tl, "前方路口直接转弯");
+                else snprintf(tl, sizeof tl, "还差 %d 个红绿灯转弯", g->lights_to_turn);
+                draw_fitted(&FIG_TYPE_CN_BODY_EXTRA_SMALL, tl, f,
+                            NAV_TURNLIGHTS_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_EXTRA_SMALL) / 2.0f,
+                            orange, a, chord_half(NAV_TURNLIGHTS_Y) * 2 * 0.9f);
+            }
+            (void)ink;
+        }
     }
-    if (g->lights_to_turn >= 0) {
-        char tl[40];
-        if (g->lights_to_turn == 0) snprintf(tl, sizeof tl, "前方路口直接转弯");
-        else snprintf(tl, sizeof tl, "还差 %d 个红绿灯转弯", g->lights_to_turn);
-        draw_fitted(&FIG_TYPE_CN_BODY_EXTRA_SMALL, tl, f,
-                    NAV_TURNLIGHTS_Y + fig_text_cap_height(&FIG_TYPE_CN_BODY_EXTRA_SMALL) / 2.0f,
-                    orange, a, chord_half(NAV_TURNLIGHTS_Y) * 2 * 0.9f);
-    }
-    (void)ink;
+    nav_arrive_overlay(f, a);                             // 结束提示画在动态层之上，避免被数值文字盖住
 }
 
 /// 把一个参考坐标下的脏矩形裁剪到 466×466 屏幕范围内并追加到列表；非法/空框忽略。
@@ -834,6 +871,9 @@ static void nav_anim_update(void)
 /// OS 每帧在绘制前调用：仅在会话有效且未断流时推进动画状态。
 static void main_step(float dt)
 {
+    // 到达后的「导航结束」提示倒计时到点：请求关闭本页（下一帧由系统从栈顶退出；离开后 on_frame 复位快照）。
+    // 期间若来了新导航（fig__guidance_set_maneuver 非 A）或用户主动退出（页面离开栈），arrived 已被清除，不再触发。
+    if (fig_guidance_arrived() && fig_guidance_arrive_left() <= 0) fig__app_request_close("navigate");
     // PLAN-029：页面在栈顶且导航数据有效未断流时推进天气背景爆发（等待导航 / NO DATA 不播；息屏时爆发照常走完不重播）。
     fig_weather_fx_burst_step(dt, fig_nav_top() == &MAIN && fig_guidance_ready() && !fig_guidance_stale());
     int style = fig__guidance_style();
@@ -853,13 +893,15 @@ static void main_step(float dt)
 // ---------- 屏幕与应用生命周期 ----------
 
 /// 顶部按键：退出 HUD 回到表盘；手机端的导航会话不结束，数据仍在后台更新。
+/// 到达后的结束提示期间按顶键同样立即退出，并取消 10 s 倒计时（on_frame 检测离栈后复位）。
 static bool main_top_press(void)
 {
     fig_nav_back();                                          // leave the HUD; the phone still owns the nav session
     return true;
 }
 
-/// 点击导航页任意处循环切换布局：0 → 1 → 2 → 0（与 `navstyle` 共用 RAM 变量，不写 NVS）。
+/// 点击导航页任意处循环切换布局：0 → 1 → 2 → 0。
+/// 选择由 fig__guidance_set_style 写 settings/NVS（键 `nav.style`），重启后沿用上次布局。
 /// fig_nav 仅在手指移动未超过 slop、且未命中边缘/顶栏时才派发 .tap，滑动返回不会误触。
 static void main_tap(float x, float y)
 {
@@ -897,6 +939,10 @@ static void on_open(void)
 static void on_frame(float dt)
 {
     (void)dt;
+    // 到达提示期间一旦离开导航页（用户主动退出：顶键/返回手势/回表盘，或倒计时到点被系统关闭），
+    // 取消结束提示并复位快照（手机到达后 4 s 的清屏 C 在提示期间被忽略，由这里补做收尾）。
+    // 正常导航中离开本页不复位：手机仍是导航会话的所有者，数据继续在后台更新。
+    if (fig_guidance_arrived() && !fig_nav_on_stack(&MAIN)) fig__guidance_reset();
     if (!s_text_held) return;
     if (!fig_nav_on_stack(&MAIN)) { s_text_held = false; fig_text_release(); }
 }

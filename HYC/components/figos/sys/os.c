@@ -514,6 +514,7 @@ static void screen_timer(double tn, bool input)
 
 static void buttons(double tn)
 {
+    if (fig_power_anim_up()) return;                  // PLAN-035: swallow all input once shutdown / restart has begun
     if (fig_resetting()) {                            // a reset runs: a press only turns the screen on
         bool t = board_top(), b = board_bottom();
         if (((t && !top.was) || (b && !bot.was)) && locked) wake(tn);
@@ -848,6 +849,7 @@ static void draw_all(void)
         fig_rrect(&f, 233 - 26 + 10, 10, 32, 32, 16, th->onPrimary, 1);
         fig_icon(&f, FIG_ICON_LOCK, 233, 26, 22, th->onSurfaceVariant, 1);
     }
+    fig_power_draw();                            // PLAN-035: shutdown / restart transition over everything else
     nav_prof_add("over", tc);                    // (the slow-frame log: menus, dialogs, TimeText, the card, the mic)
 }
 
@@ -916,8 +918,9 @@ static void frame(float dt, double tn)
 {
     if (os_prof) os_prof[0] = 0;
     { extern void fig__nav_deferred(void); fig__nav_deferred(); }   // screen changes other tasks asked for (nav.c: logged)
+    bool pwAnim = fig_power_anim_up();                // PLAN-035: shutdown / restart transition swallows all input
     int tpx = 0, tpy = 0;
-    bool on = lockedButtonsOnly ? false : board_touch(&tpx, &tpy);  // (active screen off: touch disabled)
+    bool on = pwAnim || lockedButtonsOnly ? false : board_touch(&tpx, &tpy);  // (active screen off: touch disabled)
 #if GFX_SCALED
     // the panel's pixel to the 466 reference space every screen reads touches in (fig_gfx.h): its centre, mapped
     float px = gfx_ref(tpx + 0.5f) - 0.5f, py = gfx_ref(tpy + 0.5f) - 0.5f;
@@ -935,7 +938,7 @@ static void frame(float dt, double tn)
     if (on && !was_on) { extern volatile int64_t gfx_mark_t0; gfx_mark_t0 = esp_timer_get_time(); }   // touch-to-photon: this frame's send is timed
     was_on = on;
     phase = "input";
-    bool taken = locked || screenLock || fig_call_touch(on, px, py) || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
+    bool taken = pwAnim || locked || screenLock || fig_call_touch(on, px, py) || fig_tour_touch(on, px, py) || fig_notify_touch(on, px, py) || fig_dialog_touch(on, px, py, tn) ||
                  fig__menu_touch(on, px, py, tn);
     if (taken && !locked) fig_nav_touch_cancel();                       // a layer over the screens took the finger: its gesture ends
     if (!taken) {
@@ -943,18 +946,18 @@ static void frame(float dt, double tn)
         if (fig_tour_handover(&hx, &hy)) nav_touch(true, hx, hy, tn - 1.0 / 30);   // where the finger went down
         nav_touch(on, px, py, tn);
     }
-    buttons(tn);
+    if (!pwAnim) buttons(tn);
     // the knob (fig_hw.h): a turn with the screen off turns it on and is used up; else to whoever takes it (rotary.c)
-    int detents = board_knob_take();
+    int detents = pwAnim ? 0 : board_knob_take();
     if (detents && locked && !lockedButtonsOnly) { wake(tn); detents = 0; }
     { extern void fig__rotary_input(int d); if (!locked) fig__rotary_input(detents); }
-    if ((on && !was_on_led) || (board_top() && !top.was) || detents) { extern void fig__leds_input(void); fig__leds_input(); }
+    if (!pwAnim && ((on && !was_on_led) || (board_top() && !top.was) || detents)) { extern void fig__leds_input(void); fig__leds_input(); }
     { extern void fig__touch_finger(bool on); fig__touch_finger(on && !taken); }   // (a pager's light: rotary.c)
     was_on_led = on;
-    screen_timer(tn, on || board_top() || board_bottom() || detents || screenLock);   // a lock keeps the display lit
+    if (!pwAnim) screen_timer(tn, on || board_top() || board_bottom() || detents || screenLock);   // a lock keeps the display lit
     // 机器人表情屏保:停留在时钟表盘且配置时间无输入,自动打开机器人 app(随机表情 8 秒后自行返回)
     int saverSec = fig_robot_saver_after();
-    if (saverSec > 0 && !locked && !screenLock && !saverPending && !fig_dialog_any() && !fig_tour_on() &&
+    if (!pwAnim && saverSec > 0 && !locked && !screenLock && !saverPending && !fig_dialog_any() && !fig_tour_on() &&
         fig_nav_depth() == 1 && is_home(fig_nav_top()) && tn - lastInput >= saverSec) {
         for (int i = 0; i < napps; i++) if (!strcmp(apps[i]->id, "robot")) {
             saverPending = true;
@@ -962,7 +965,7 @@ static void frame(float dt, double tn)
             break;
         }
     }
-    dev_requests(tn);
+    if (!pwAnim) dev_requests(tn);
     if (lockButtonsReq || lockReq) {
         bool buttonsOnly = lockButtonsReq;
         lockButtonsReq = false; lockReq = false;

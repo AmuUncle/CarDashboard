@@ -65,10 +65,15 @@ bool fig_guidance_stale(void);
 float fig_guidance_trip_frac(void);
 /// 预计到达时间 "HH:MM"（系统时间 + 剩余秒数）；任一不可用时返回 false。
 bool fig_guidance_arrival(char *out, size_t n);
+/// 到达 "A" 后的结束提示状态：收到到达帧后置真，新导航帧 / 复位时清除。
+/// 为真期间引导页显示「导航结束」提示与倒计时，默认 10 s 后自动退出导航界面（由 navigate.c 驱动）。
+bool fig_guidance_arrived(void);
+/// 结束提示剩余秒数（向上取整；1..等待秒数）；已到点返回 0，未处于结束提示返回 -1。
+int fig_guidance_arrive_left(void);
 
 // 系统内部写入接口。生产环境中唯一的调用方是 BLE 解析器。
 void fig__guidance_init(void);
-/// 裸转向帧 "<dir>,<dist>[,<angle>]"：置 in_nav 为真（到达 "A" 结束会话），对 dist 做限幅。
+/// 裸转向帧 "<dir>,<dist>[,<angle>]"：置 in_nav 为真（到达 "A" 结束会话并置结束提示状态），对 dist 做限幅。
 /// 返回 dir 是否为已识别的方向码（供解析器区分裸帧与未知帧）。
 bool fig__guidance_set_maneuver(const char *dir, int dist, float angle);
 /// "#NA,<remainM>,<remainS>,<lights>[,<totalM>]"：全程剩余距离（米）、剩余时间（秒）、红绿灯数、
@@ -86,12 +91,14 @@ void fig__guidance_set_reroute(bool on);
 void fig__guidance_set_faster(int minutes);
 /// "#x,0/1"：弱 GPS 标记。
 void fig__guidance_set_gps(bool weak);
-/// 完全重置（BLE 断连 / UNPAIR）：清空快照并结束会话。
+/// 完全重置（BLE 断连 / UNPAIR / 手机 "C" / 结束提示收尾）：清空快照并结束会话（含结束提示状态）。
 void fig__guidance_reset(void);
-/// 导航 HUD 样式：0 = MotoNav 大箭头页（默认），1 = 极简新版（apps/navigate/navigate_minimal.c）。
-/// 由 `guidance style 0|1|2` / `guidance demo [0|1|2]` / `navstyle 0|1|2` 控制台命令设置，navigate.c 读取。
+/// 导航 HUD 样式：0 = MotoNav 大箭头页，1 = 极简新版（默认，apps/navigate/navigate_minimal.c），2 = 透视车道页。
+/// 由导航页点击循环 / `navstyle 0|1|2` / `guidance style 0|1|2` 控制台命令设置，navigate.c 读取；
+/// 选择写入 settings 键 `nav.style`，开机由 fig__guidance_init 读回沿用。
 int fig__guidance_style(void);
-/// 设置导航 HUD 样式（仅接受 0/1/2，返回是否接受）。
+/// 设置并持久化导航 HUD 样式（仅接受 0/1/2，返回是否接受）；写 NVS（settings），下次开机沿用。
+/// `guidance demo [0|1|2]` / `guidance lanetest` 的预览式切换不走这里，只改 RAM，不覆盖用户选择。
 bool fig__guidance_set_style(int style);
 /// `guidance lanetest` 车道走查进行中时返回当前用例标注（"序号/总数 用例名"），否则 NULL。
 /// style 2 在车道带下方画一行小字；正常导航恒为 NULL，不影响画面。

@@ -11,7 +11,7 @@
 //   动作行：两行居中——第一行中文动作词（白），第二行「进入 道路名」（灰）
 //   底部三栏：定位图标 + 剩余距离 / 时钟图标 + 剩余分钟 / 红绿灯图标 + 红灯数（由 NM_SHOW_STATS 控制）
 //   最底部：横向行程进度线（未走完绿色 / 已走完浅蓝灰 / 浅色边框 + 蓝色三角当前位置标记）
-//   外缘：底轨、倒计时环、超速红带、断流红环（全程行程进度已由底部进度条承担）
+//   外缘：倒计时环（仅非直行且 ≤500m 时出现）、超速红带、断流红环（全程行程进度已由底部进度条承担）
 //
 // 数据源仍只有 fig_guidance 与 fig_cruise 两块 RAM 快照；无地图、无 PSRAM 图形缓冲、无动态内存分配、无任务或阻塞。
 // 配色是本页独立色板，不读 fig_theme()、不改 OS 主题；逐行以 figos-lint: allow 显式豁免 AGENTS.md 规则 1。
@@ -30,7 +30,7 @@ static const fig_color_t NM_INK     = NM_HEX(0x000000);   // figos-lint: allow (
 static const fig_color_t NM_GREY    = NM_HEX(0x6c6e6c);   // figos-lint: allow (弱文字 / 远距灰转预览)
 static const fig_color_t NM_CAPSULE = NM_HEX(0x141214);   // figos-lint: allow (车道胶囊与横幅暗底)
 static const fig_color_t NM_TRACK   = NM_HEX(0x2c2e2c);   // figos-lint: allow (外圈底轨)
-static const fig_color_t NM_OUTLINE = NM_HEX(0xa4a2a4);   // figos-lint: allow (细灰轨 / GPS 徽标外圈)
+static const fig_color_t NM_OUTLINE = NM_HEX(0xa4a2a4);   // figos-lint: allow (GPS 徽标外圈)
 static const fig_color_t NM_AMBER   = NM_HEX(0xfcba3c);   // figos-lint: allow (近距提醒 / 倒计时环 / 横幅)
 static const fig_color_t NM_GREEN   = NM_HEX(0x9cd694);   // figos-lint: allow (到达 / 绿灯)
 static const fig_color_t NM_RED     = NM_HEX(0xf4222c);   // figos-lint: allow (限速牌 / 超速 / 断流 / 红灯)
@@ -503,19 +503,17 @@ static void nm_value_unit(const fig_xf_t *f, float a, float cx, float cy,
 }
 #endif  // NM_SHOW_STATS
 
-/// 外圈：倒计时环（含底轨）或细灰底轨，超速时最外侧再叠红色警示带。
-/// 全程行程进度由底部横向进度条承担，外圈不再画全程环。
+/// 外圈：仅倒计时环生效（非直行、未到达、距离 ≤500m）时画底轨 + 琥珀弧；其余时刻不画外圈（T-152）。
+/// 超速红带始终独立叠加；全程行程进度由底部横向进度条承担，外圈不画全程环。
 static void nm_rings(const fig_xf_t *f, float a, const fig_guidance_t *g, const fig_cruise_now_t *n,
                      float ringShown, bool ringActive,
-                     fig_color_t amber, fig_color_t track, fig_color_t outline, fig_color_t red)
+                     fig_color_t amber, fig_color_t track, fig_color_t red)
 {
     bool near = !strcmp(g->dir, "S") ? false : g->dist <= NM_NEAR_M;
     bool over = n && n->has_cam && n->cam_limit > 0 && n->speed > n->cam_limit;
     if (ringActive) {
         nm_ring_full(f, a, NM_RING_R, 6.0f, track);
         nm_arc(f, a, ringShown, NM_RING_R, near ? 9.0f : 6.0f, amber);
-    } else {
-        nm_ring_full(f, a, NM_RING_R, 2.5f, outline);           // 细灰底轨
     }
     if (over) nm_ring_full(f, a, NM_OVER_R, 5.0f, red);
 }
@@ -541,7 +539,7 @@ static void nm_anim_update(void)
     if (!g || !fig_guidance_ready()) return;
     uint32_t v = fig_guidance_version();
     bool isS = !strcmp(g->dir, "S");
-    bool ringActive = !isS && g->dist <= NM_FAR_M;
+    bool ringActive = !isS && g->dist <= NM_FAR_M && !fig_guidance_arrived();   // 到达提示期间不画外圈
     s_ring_active = ringActive;
     if (v == s_anim_ver) return;
     s_anim_ver = v;
@@ -587,7 +585,7 @@ void nav_minimal_draw(const fig_xf_t *f, float a)
     bool lanes = g->lane_n > 0;
 
     nm_rings(f, a, g, n, s_ring_shown, s_ring_active,
-             NM_AMBER, NM_TRACK, NM_OUTLINE, NM_RED);
+             NM_AMBER, NM_TRACK, NM_RED);
 #if NM_SHOW_LIMIT
     nm_limit_sign(f, a, n, white, NM_RED, grey, ink);
 #endif
@@ -600,18 +598,14 @@ void nav_minimal_draw(const fig_xf_t *f, float a)
     // far 时走「白杆 + 灰转」预览。距离数字本身在 draw_moving 中绘制。
     nm_arrow(f, a, g, NM_ARROW_X0, near ? NM_AMBER : white, grey, NM_GREEN, far);
 
-    // 动作 + 路名分两行居中：第一行动作词（白），第二行「进入 道路名」（灰）
-    // 到达目的地说「到达目的地」，不再拼「进入 + 路名」
+    // 动作 + 路名分两行居中：第一行动作词（白），第二行 `#CN` 引导原句（灰，如「进入 道路名」）
+    // `#CN` 已自带「进入 / 沿 … 直行 / 前方为目的地」，此处不再拼前缀，避免出现两个「进入」
+    // 到达目的地说「到达目的地」，不再显示路名行
     fig_text_style_t act = fig_text_scaled(&FIG_TYPE_CN_TITLE_MEDIUM, 1.05f);
     fig_text_style_t rest = fig_text_scaled(&FIG_TYPE_CN_BODY_MEDIUM, 1.10f);
     const char *action = nm_dir_label(g->dir);
-    // 最坏拼接长度：6（"进入" UTF-8）+ 2（两空格）+ (FIG_CRUISE_ROAD_MAX - 1) + 1（NUL）= 204，留足余量避免 -Wformat-truncation
-    char road[FIG_CRUISE_ROAD_MAX + 16];
     const char *suffix = "";
-    if (strcmp(g->dir, "A") && n && n->road[0]) {
-        snprintf(road, sizeof road, "进入  %s", n->road);
-        suffix = road;
-    }
+    if (strcmp(g->dir, "A") && n && n->road[0]) suffix = n->road;
     fig_text_mid(&act, action, f, NM_CX, NM_CAPTION_Y, white, a);
     if (suffix[0]) fig_text_mid(&rest, suffix, f, NM_CX, NM_ROAD_Y, grey, a);
 

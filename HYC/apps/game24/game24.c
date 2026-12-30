@@ -44,7 +44,7 @@
 #define G24_SOL_BG    fig_hex(0x1c1c22)   // figos-lint: allow
 #define G24_SOL_EDGE  fig_hex(0x2c2c34)   // figos-lint: allow
 #define G24_IDX_BG    fig_hex(0x3a2d16)   // figos-lint: allow
-#define G24_RING      fig_hex(0x25252d)   // figos-lint: allow
+#define G24_RING_DASH 96                  // 装饰环 .ring2 的虚线分段数（50% 占空：每段半圈弧 = 实/空各约 7px）
 
 // Corner radii (tokens of this app's mockup; kept in macros so the layout lint sees no literal radius)
 #define G24_R_BIG     9.0f
@@ -727,11 +727,14 @@ static void drawSolutions(const fig_xf_t *f, float a)
 static void draw(const fig_xf_t *f, float a)
 {
     const bool answer = (s_state == ST_ANSWER);
-    // concentric hairline rings (mockup's .ring and .ring2)
+    // concentric hairline rings (mockup's .ring: 1px rgba(255,255,255,.045) solid; .ring2: 1px dashed rgba(245,185,66,.07))
     fig_gfx_arc(FIG_X(f, 233), FIG_Y(f, 233), 225 * f->k, (FIG_STROKE_HAIRLINE / 2) * f->k, 0, 2 * FIG_PI,
-                G24_RING, a * 0.55f);   // figos-lint: allow
-    fig_gfx_arc(FIG_X(f, 233), FIG_Y(f, 233), 211 * f->k, (FIG_STROKE_HAIRLINE / 2) * f->k, 0, 2 * FIG_PI,
-                G24_GOLD, a * 0.08f);   // figos-lint: allow
+                G24_TXT, a * 0.045f);   // figos-lint: allow
+    for (int i = 0; i < G24_RING_DASH; ++i) {
+        const float r0 = i * 2 * FIG_PI / G24_RING_DASH;
+        fig_gfx_arc(FIG_X(f, 233), FIG_Y(f, 233), 211 * f->k, (FIG_STROKE_HAIRLINE / 2) * f->k,
+                    r0, r0 + FIG_PI / G24_RING_DASH, G24_GOLD, a * 0.07f);   // figos-lint: allow
+    }
     drawHeader(f, a, answer);
     if (!answer) {
         const double animT = s_animAt >= 0 ? fig_now() - s_animAt : -1;

@@ -9,6 +9,7 @@
 //   version                    the firmware's version, commit, ESP-IDF and ELF hash, as JSON
 //   reboot
 #include "fig_os.h"
+#include "figos.h"                              // PLAN-035: fig_power_begin() for `reboot`
 #include "console.h"
 #include "logring.h"
 
@@ -85,7 +86,7 @@ static void handle(char *line)
         esp_app_get_elf_sha256(elf, sizeof elf);
         printf("@OK version {\"version\": \"" FIG_OS_VERSION "\", \"commit\": \"%s\", \"idf\": \"%s\", \"elf\": \"%s\"}\n", fig_os_commit(), d->idf_ver, elf);
     }
-    else if (!strcmp(cmd, "reboot")) { printf("@OK reboot\n"); fflush(stdout); vTaskDelay(pdMS_TO_TICKS(100)); esp_restart(); }
+    else if (!strcmp(cmd, "reboot")) { printf("@OK reboot\n"); fflush(stdout); fig_power_begin(false); }   // PLAN-035: animated reboot
     else {
         int i;
         for (i = 0; i < ncmds; i++) if (!strcmp(cmd, cmds[i].name)) { cmds[i].fn(a, b); break; }
