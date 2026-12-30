@@ -7,9 +7,11 @@
 // round bezel. Ripples are allowed near the rim: the OS only sends the chord inside the glass, so they fade out at the
 // edge naturally.
 //
-// Motion is the original's: a 180 s looping phase clock drives the tail/body/fin wave, tapping sends a cyan ripple and
-// the fish swims along a cubic Bezier to the touch; when idle it picks a new random point inside the circle every
-// ~1.5-2.5 s. All drawing uses fig_gfx_* in the 466 reference space, through the screen transform f at alpha a.
+// Motion: a 180 s looping phase clock drives the tail/body/fin wave. Most of the time the fish cruises continuously
+// around the glass like a fish in a bowl — constant slow speed, smooth bounded turn rate, no stopping at waypoints.
+// Every 7-13 s it suddenly dashes to a random distant point along a cubic Bezier (wave=2.5, fins fluttering), then
+// eases back into the calm cruise without pausing. Tapping sends a cyan ripple and triggers the same quick dash.
+// All drawing uses fig_gfx_* in the 466 reference space, through the screen transform f at alpha a.
 //
 // Angle convention: figOS screen coordinates have y down and +angle clockwise. MagicFish's Qt calcPoint() used
 // delta_y = -sin(angle)*length, i.e. +angle is VISUALLY COUNTER-CLOCKWISE. mf_rot(v, deg) converts each original
@@ -44,15 +46,26 @@
 #define MF_RIPPLE_N  3
 #define MF_RIPPLE_LIFE 1.0f
 
+// Calm, continuous bowl-like cruise vs. an occasional sudden dash.
+#define MF_CRUISE_SPEED 26.0f          // ref px/s, ~0.36 fish lengths/s: slow and graceful
+#define MF_CRUISE_TURN  22.0f          // deg/s, turn radius ~68 px (~1 fish length)
+#define MF_RIM_TURN     55.0f          // deg/s when heading outward near the glass, to curve back gently
+#define MF_CRUISE_REACH 24.0f          // swap to the next waypoint without stopping within this radius
+#define MF_DASH_DIST    130.0f         // a dash always aims at a point at least this far away
+#define MF_MODE_CRUISE  0
+#define MF_MODE_DASH    1
+
 typedef struct { float x, y; } mf_pt_t;
 
 typedef struct {
     mf_pt_t pos;                          // fish centre, always within MF_SWIM_R of (MF_C, MF_C)
     float heading;                        // radians, 0 at 3 o'clock, clockwise (heading of the fish's nose)
     float t;                              // animation clock, seconds (the Qt 180 s variant animation)
-    float u, dur;                         // swim progress 0..1 and duration; dur <= 0: idle
-    mf_pt_t p0, p1, p2, p3;               // cubic Bezier control points
-    float idle_until;                     // next autonomous swim, on t
+    float u, dur;                         // dash progress 0..1 and duration; dur <= 0: cruising
+    mf_pt_t p0, p1, p2, p3;               // cubic Bezier control points for a dash
+    mf_pt_t goal;                         // current cruise waypoint (continuous, never paused at)
+    float dash_due;                       // next spontaneous dash, on t
+    int mode;                             // MF_MODE_CRUISE / MF_MODE_DASH
     int turn;                             // +1 / -1, alternating curve direction
     float rip[MF_RIPPLE_N][3];            // x, y, age (age < 0: unused)
     uint32_t rng;
@@ -111,6 +124,29 @@ static void mf_ripple(float x, float y)
     st.rip[slot][2] = 0;
 }
 
+static float mf_wrap(float a)
+{
+    float pi = MF_TAU * 0.5f;
+    while (a > pi) a -= MF_TAU;
+    while (a < -pi) a += MF_TAU;
+    return a;
+}
+
+/// Pick the next cruise waypoint gently ahead of the current heading: broad arcs, no abrupt U-turns.
+static void mf_pick_goal(void)
+{
+    for (int i = 0; i < 8; i++) {
+        float ang = st.heading + (mf_rand() * 2.0f - 1.0f) * 45.0f * MF_DEG;
+        float len = 90.0f + mf_rand() * 80.0f;
+        mf_pt_t g = mf_clamp(mf_add(st.pos, mf_pt(cosf(ang) * len, sinf(ang) * len)), MF_SWIM_R * 0.88f);
+        mf_pt_t d = mf_sub(g, st.pos);
+        if (d.x * d.x + d.y * d.y > 30.0f * 30.0f) { st.goal = g; return; }
+    }
+    // Cornered near the rim: aim back towards the middle of the bowl.
+    st.goal = mf_clamp(mf_pt(MF_C + (mf_rand() - 0.5f) * 60.0f,
+                             MF_C + (mf_rand() - 0.5f) * 60.0f), MF_SWIM_R * 0.88f);
+}
+
 /// Send the fish along a cubic Bezier to a point inside the round glass; tapped adds a ripple.
 static void mf_swim_to(float tx, float ty, bool tapped)
 {
@@ -125,16 +161,51 @@ static void mf_swim_to(float tx, float ty, bool tapped)
     st.p1 = mf_clamp(mf_add(st.pos, mf_mul(d, dist * 0.45f + 22.0f)), MF_SWIM_R);
     st.p2 = mf_clamp(mf_add(mf_sub(goal, mf_mul(delta, 0.3f)), mf_mul(n, dist * 0.22f + 8.0f)), MF_SWIM_R);
     st.u = 0;
-    st.dur = 0.85f + dist / 240.0f;
-    st.idle_until = st.t + st.dur + 1.2f + mf_rand() * 1.2f;
+    st.dur = 0.60f + dist / 300.0f;
+    st.mode = MF_MODE_DASH;
     st.turn = -st.turn;
     if (tapped) mf_ripple(tx, ty);
 }
 
-static void mf_wander(void)
+/// Sudden burst to a distant point; afterwards the fish resumes the calm cruise with no pause.
+static void mf_dash(void)
 {
-    float ang = mf_rand() * MF_TAU, rad = MF_SWIM_R * (0.25f + 0.7f * mf_rand());
-    mf_swim_to(MF_C + cosf(ang) * rad, MF_C + sinf(ang) * rad, false);
+    mf_pt_t goal = st.pos;
+    for (int i = 0; i < 12; i++) {
+        float ang = mf_rand() * MF_TAU;
+        float rad = MF_SWIM_R * (0.45f + 0.50f * mf_rand());
+        mf_pt_t g = mf_pt(MF_C + cosf(ang) * rad, MF_C + sinf(ang) * rad);
+        mf_pt_t d = mf_sub(g, st.pos);
+        if (d.x * d.x + d.y * d.y >= MF_DASH_DIST * MF_DASH_DIST) { goal = g; break; }
+    }
+    if (goal.x == st.pos.x && goal.y == st.pos.y)
+        goal = mf_clamp(mf_pt(2.0f * MF_C - st.pos.x, 2.0f * MF_C - st.pos.y), MF_SWIM_R);
+    mf_swim_to(goal.x, goal.y, false);
+    st.dash_due = st.t + 7.0f + mf_rand() * 6.0f;
+}
+
+/// Continuous, slow bowl-like cruise: bounded turn rate, constant speed, smooth waypoint handover.
+static void mf_cruise(float dt)
+{
+    mf_pt_t d = mf_sub(st.goal, st.pos);
+    if (d.x * d.x + d.y * d.y < MF_CRUISE_REACH * MF_CRUISE_REACH) mf_pick_goal();
+
+    float rate = MF_CRUISE_TURN * MF_DEG;
+    float rx = st.pos.x - MF_C, ry = st.pos.y - MF_C;
+    float rr = sqrtf(rx * rx + ry * ry);
+    if (rr > MF_SWIM_R * 0.80f) {
+        float outward = (rx * cosf(st.heading) + ry * sinf(st.heading)) / (rr + 0.001f);
+        if (outward > 0.2f) rate = MF_RIM_TURN * MF_DEG;
+    }
+    float want = atan2f(st.goal.y - st.pos.y, st.goal.x - st.pos.x);
+    float diff = mf_wrap(want - st.heading);
+    float max_d = rate * dt;
+    if (diff > max_d) diff = max_d;
+    if (diff < -max_d) diff = -max_d;
+    st.heading += diff;
+
+    mf_pt_t dir = mf_pt(cosf(st.heading), sinf(st.heading));
+    st.pos = mf_clamp(mf_add(st.pos, mf_mul(dir, MF_CRUISE_SPEED * dt)), MF_SWIM_R);
 }
 
 static void mf_enter(void)
@@ -144,10 +215,12 @@ static void mf_enter(void)
     st.t = 0;
     st.u = 0;
     st.dur = 0;
+    st.mode = MF_MODE_CRUISE;
     st.heading = -0.6f;
     st.pos = mf_clamp(mf_pt(MF_C + 24.0f, MF_C - 18.0f), MF_SWIM_R);
     for (int i = 0; i < MF_RIPPLE_N; i++) st.rip[i][2] = -1;
-    st.idle_until = 0.35f;
+    st.dash_due = 4.5f + mf_rand() * 2.5f;
+    mf_pick_goal();
 }
 
 static void mf_step(float dt)
@@ -168,15 +241,21 @@ static void mf_step(float dt)
         mf_pt_t v = mf_sub(q, p);
         if (v.x * v.x + v.y * v.y > 0.0001f) st.heading = atan2f(v.y, v.x);
         st.pos = p;
-        if (st.u >= 1.0f) st.dur = 0;
-    } else if (st.t >= st.idle_until) {
-        mf_wander();
+        if (st.u >= 1.0f) {
+            st.dur = 0;
+            st.mode = MF_MODE_CRUISE;
+            mf_pick_goal();
+        }
+    } else {
+        if (st.t >= st.dash_due) mf_dash();
+        else mf_cruise(dt);
     }
 }
 
 static void mf_tap(float x, float y)
 {
     mf_swim_to(x, y, true);
+    st.dash_due = st.t + 7.0f + mf_rand() * 6.0f;
 }
 
 // ---- drawing helpers: reference coordinates -> screen through f, sizes scaled by f->k ----

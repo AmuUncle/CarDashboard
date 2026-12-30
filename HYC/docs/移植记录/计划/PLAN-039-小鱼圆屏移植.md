@@ -27,7 +27,7 @@
 | `drawEllipse` / `drawPath` | `fig_gfx_fill_circle` / `fill_ellipse` / `fill_poly` |
 | 同心圆水波纹（青色 #14CBE8，alpha 150→0） | `fig_gfx_arc` 最多 3 组、每组 4 圈，1 s 淡出 |
 | `MouseArea::onClicked` | `fig_screen_t.tap(x, y)` → `mf_swim_to(..., true)` |
-| 随机自动漫游（1.5s 定时器） | `st.idle_until` + 确定性 LCG，间隔 1.2~2.4 s |
+| 空闲巡游 / 偶发冲刺（见 §7） | `mf_cruise()` 连续慢巡 + `mf_dash()` 每 7~13 s 突发冲刺，确定性 LCG |
 | 半透明鱼鳍（alpha 120） | `fig_gfx_*` 的 `a` 参数，`0.47f` |
 
 附加细节：角度约定见 §6——`MagicFish::calcPoint()` 用 `delta_y = -sin(angle)*L`（+angle 视觉逆时针），而 figOS 屏幕系 +angle 顺时针，故所有相对角经 `mf_rot(v, deg)` 取负映射，身体轮廓控制点（±130° 后方外扩）、胸鳍（根部 ±110°、鳍尖 ∓(180+fin)、控制点 ∓(115+fin)）、尾鳍两瓣与绘制顺序均与 Qt 版一致；按原版不额外画鱼眼。
@@ -66,3 +66,13 @@
 - `wave` / 胸鳍开关按 `MagicPool` 精确驱动：`moveFish()` 设 `wave=2.5` 且 `setFinAnimation(true)`，`updateMove()` 在 `moveStep >= 0.85` 时改 `wave=1.0` 且 `setFinAnimation(false)`；移植版对应 `start_fin = dur > 0 && u < 0.85f`、`wave = start_fin ? 2.5f : 1.0f`。
 - 结果：游动时尾鳍约 3.54 Hz、体节约 3.13 Hz、胸鳍颤动约 33.5 Hz；停游后尾鳍约 1.42 Hz 轻摆、胸鳍固定 2°。
 - 静态：`bin/figos lint magicfish` 0/0、全量 3E/28W baseline、`git diff --check` 干净；未编译、未烧录、未提交。
+
+## 7. 2026-12-30 空闲游动改为鱼缸式连续慢巡 + 偶发冲刺（用户反馈）
+
+用户希望空闲时不再是「游到一点 → 停住 1.2~2.4 s → 再换点」的走走停停，而是**在整个圆屏内自由、优雅、平缓地连续巡游，偶尔突然冲向某个点，之后无缝回到慢巡**。改动只在 `magicfish.c` 的运动状态机，绘制形态、圆形边界（`MF_SWIM_R = 167`、最小余量 21.5 px）与点击水波纹均不变。
+
+- **连续慢巡 `mf_cruise()`**：恒速 `MF_CRUISE_SPEED = 26 px/s`（约 0.36 身长/s），航向以 `MF_CRUISE_TURN = 22°/s` 有上限地缓缓转向（转弯半径约 68 px ≈ 1 个身长）；航点在前方 90~170 px、±45° 内选取并钳制在 `0.88 × MF_SWIM_R`，进入 `MF_CRUISE_REACH = 24 px` 即无缝交接下一航点，**不停车、无驻留**。靠近玻璃且朝外时转向上限提到 `MF_RIM_TURN = 55°/s`，沿边缘柔和拐回，不贴边卡死。
+- **偶发冲刺 `mf_dash()`**：进界面 4.5~7 s 后首次触发，此后每 7~13 s 一次；在圆内选距当前 ≥ `MF_DASH_DIST = 130 px` 的目标，沿原三次贝塞尔快速冲去（`dur = 0.60 + dist/300` ≈ 1.0~1.7 s，峰值约 440 px/s，为慢巡的 17 倍），`wave=2.5` + 胸鳍颤动，落点切线即为新巡游朝向，直接续接 `mf_cruise()`，无停顿。
+- **点击**：`mf_tap()` 仍发青色水波纹并沿贝塞尔快速游向触点，结束后回到慢巡，同时把下一次自主冲刺推迟 7~13 s。
+- **摆尾状态**：慢巡时 `dur=0` → `wave=1.0`（尾鳍 1.42 Hz、体节 1.25 Hz 轻摆，胸鳍固定 2°）；冲刺/点击段 `wave=2.5`（尾鳍 3.54 Hz、体节 3.13 Hz、胸鳍 33.5 Hz）。
+- 静态：`bin/figos lint magicfish` 0 errors / 0 warnings；60 s 状态机模拟验证 6 次冲刺、慢巡速度 11~26 px/s、最大活动半径 167 px 不越界。未编译、未烧录、未提交。
