@@ -1,0 +1,2 @@
+# PLAN-039: 小鱼 — MagicFish 原作橙红鱼身 + 青色水波纹为定稿配色，不走 fig_theme() 中性色板；代码内 fig_hex 均带 figos-lint: allow
+neutral-tint | magicfish | *  # 自定义鱼身/鱼鳍/水波纹配色，还原 MagicFish 原型
