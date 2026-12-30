@@ -75,3 +75,12 @@
 
 代码与文档完成，静态校验通过（`bin/figos lint navigate` 0/0、全量 lint 维持 3E/28W baseline；`git diff --check` 干净）。
 按铁律助手未编译、未烧录、未提交，待用户本地编译固件 + Xcode 编译 iOS 后按 §5 验收。
+
+## 7. 2026-12-30 真机全绿修复：改查全线路况（T-164）
+
+用户真机验收（最新 iOS + 固件）反馈全程进度条始终纯绿。定位根因在 iOS 数据源：`manager.getTrafficStatuses()` 按高德官方定义只返回「**当前道路**的路况光柱信息」，既不是整条路线、也不是从路线 0 米起算；而 `pushJam()` 按 `[0, routeLength)` 的桶中心里程去匹配这段局部列表，绝大多数桶落在列表末尾之外，导致 96 桶几乎全为 `'0'`（畅通），固件绘制全绿。同理旧的 `#u` 路段起点也错位。
+
+- **修复**：`NaviBridge.pushTraffic()` 不再使用回调参数 / `getTrafficStatuses()`，改为统一调用 `manager.getTrafficStatuses(withStartPosition: 0, distance: Int32(total))` 查询整条路线 `[0, routeLength)` 的光柱列表；`total = manager.naviRoute?.routeLength ?? cachedRouteLength`，`total <= 0` 或取不到列表时发裸 `#U` 清空。回调 `updateTrafficStatus` 与 `onTick()` 的 60 s 定时刷新仅作为刷新触发时机。
+- **联动**：同列表继续供 `#u` 与 `pushJam(list, total:)` 使用，二者与 `#NA` 的 `total_m` 保持同一里程基准；固件侧无需改动。
+- **测试桩**：`ios/tests/ride-ble-parity/check.py` 的 `AMapNaviDriveManager` 补 `getTrafficStatuses(withStartPosition:distance:)`。
+- **静态**：测试桩 `py_compile` OK、`git diff --check` 干净；未编译、未烧录、未提交，待用户重装 iOS App 真机验收。

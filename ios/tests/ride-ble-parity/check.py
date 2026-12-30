@@ -305,6 +305,7 @@ final class AMapNaviDriveManager: NSObject {
     func startEmulatorNavi() -> Bool { startedEmulator += 1; return true }
     func startGPSNavi() -> Bool { startedGPS += 1; return true }
     func getTrafficStatuses() -> [AMapNaviTrafficStatus]? { nil }
+    func getTrafficStatuses(withStartPosition start: Int32, distance: Int32) -> [AMapNaviTrafficStatus]? { nil }
 }
 final class AMapNaviRideManager: NSObject {
     weak var delegate: AMapNaviRideManagerDelegate?

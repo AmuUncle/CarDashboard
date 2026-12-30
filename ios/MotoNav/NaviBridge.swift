@@ -978,9 +978,13 @@ final class NaviBridge: NSObject, ObservableObject {
 
     /// 路况：只发不畅通的路段（2 缓行、3 拥堵、4 严重拥堵）："#u,起点米,终点米,状态,..."（米 = 离路线起点）
     /// 同时下发进度条路况桶 "#U,<hex>"（PLAN-038）；拿不到路况状态时清空桶，等下一次回调重发。
-    private func pushTraffic(_ list: [AMapNaviTrafficStatus]?) {
+    /// 注意：updateTrafficStatus 回调的 list / getTrafficStatuses() 只是「当前道路」的光柱（不含整条路线、
+    /// 起点也不是路线 0 米），因此统一按 [0, routeLength) 再查一次全线路况，保证 #u/#U 与 #NA 的里程基准一致。
+    private func pushTraffic(_ ignored: [AMapNaviTrafficStatus]? = nil) {
         lastTrafficAt = Date()
-        guard let list = list ?? manager.getTrafficStatuses() else { sendJam("#U"); return }
+        let total = manager.naviRoute?.routeLength ?? cachedRouteLength
+        guard total > 0, let list = manager.getTrafficStatuses(withStartPosition: 0, distance: Int32(total)), !list.isEmpty
+        else { sendJam("#U"); return }
         var segs: [[Int]] = []
         var pos = 0
         for o in list {
@@ -998,14 +1002,13 @@ final class NaviBridge: NSObject, ObservableObject {
             m += part
         }
         if m != lastTrafficMsg { lastTrafficMsg = m; BleLink.shared.send(m) }
-        pushJam(list)
+        pushJam(list, total: total)
     }
 
     /// 进度条路况桶（PLAN-038）：整条路线按里程等分 96 桶，每桶一个字符 '0' 畅通 / '1' 缓行 /
     /// '2' 拥堵 / '3' 严重拥堵，经 "#U,<hex>" 发给圆屏给进度条着色（桶数 = 固件 FIG_GUIDANCE_JAM_N）。
     /// 桶中心里程落在哪个 AMapNaviTrafficStatus 路段就取该段状态；无列表或总长未知时发裸 "#U" 清空。
-    private func pushJam(_ list: [AMapNaviTrafficStatus]) {
-        let total = manager.naviRoute?.routeLength ?? cachedRouteLength
+    private func pushJam(_ list: [AMapNaviTrafficStatus], total: Int) {
         guard total >= 300, !list.isEmpty else { sendJam("#U"); return }
         let nb = NaviBridge.jamBuckets
         let digit: [Character] = ["0", "1", "2", "3"]
