@@ -40,6 +40,7 @@ static const fig_color_t NM_PROG_TODO  = NM_HEX(0x0cca6c); // figos-lint: allow 
 static const fig_color_t NM_PROG_DONE  = NM_HEX(0x9cb6cc); // figos-lint: allow (进度线已走完底色 #9fb5cd)
 static const fig_color_t NM_PROG_BORDER = NM_HEX(0xd4d6e4); // figos-lint: allow (进度线边框 #d2d7e7)
 static const fig_color_t NM_PROG_MARK  = NM_HEX(0x2462cc); // figos-lint: allow (进度线当前位置三角 #2163cb)
+static const fig_color_t NM_JAM_HARD  = NM_HEX(0x941e1c);  // figos-lint: allow (进度线路况：严重拥堵深红；缓行/拥堵复用 NM_AMBER/NM_RED)
 
 // ----- 版式常量（466 参考像素） -----
 #define NM_CX         233.0f    // 屏幕中心（= FIG_REF_C）
@@ -77,6 +78,7 @@ static const fig_color_t NM_PROG_MARK  = NM_HEX(0x2462cc); // figos-lint: allow 
 #define NM_PROG_Y     400.0f    // 底部横向行程进度线的 y
 #define NM_PROG_W     160.0f    // 进度线总宽（原 240，缩减 80 px）
 #define NM_PROG_H      6.0f     // 进度线粗细
+#define NM_PROG_R      4.0f     // 进度线（及底轨）圆角半径
 #define NM_TURNLIGHTS_Y 352.0f  // 到转向前经过的红绿灯数（#G）的垂直中心
 
 // ----- 显示开关（实机屏幕小，先隐藏车速与底部三栏；改为 1 即恢复，相关代码全部保留） -----
@@ -350,14 +352,41 @@ static void nm_lanes(const fig_xf_t *f, float a, const fig_guidance_t *g)
     }
 }
 
-/// 底部横向行程进度线：未走完绿色底 + 已走完浅蓝灰 + 浅色边框 + 白底灰框圆形内的蓝色三角当前位置标记。
+/// PLAN-038 进度条路况着色：把 #U 路况桶按里程比例叠在绿底上——缓行黄、拥堵红、严重拥堵深红。
+/// 只画游标 px 右侧（已走段随后由灰蓝盖住），左右各让出圆角 NM_PROG_R 保持底轨圆角轮廓不变。
+static void nm_jam_segs(const fig_xf_t *f, float a, float x0, float y0, float px)
+{
+    const fig_guidance_t *g = fig_guidance_now();
+    if (!g || !g->jam_n) return;
+    float lo = x0 + NM_PROG_R, hi = x0 + NM_PROG_W - NM_PROG_R;
+    if (lo < px) lo = px;
+    int n = g->jam_n;
+    for (int i = 0; i < n; ) {
+        int st = g->jam[i], j = i + 1;
+        while (j < n && g->jam[j] == st) j++;              // 合并相邻同状态桶成一段
+        if (st > 0) {
+            float sx = x0 + (float)i / (float)n * NM_PROG_W, ex = x0 + (float)j / (float)n * NM_PROG_W;
+            if (sx < lo) sx = lo;
+            if (ex > hi) ex = hi;
+            if (ex > sx + 0.25f) {
+                fig_color_t c = st == 1 ? NM_AMBER : (st == 2 ? NM_RED : NM_JAM_HARD);
+                fig_rrect(f, sx, y0, ex - sx, NM_PROG_H, 1.0f, c, a);   // figos-lint: allow (进度条路况段微圆角)
+            }
+        }
+        i = j;
+    }
+}
+
+/// 底部横向行程进度线：未走完绿色底 + 已走完浅蓝灰 + 浅色边框 + 白底灰框圆形内的蓝色三角当前位置标记；
+/// 未走完绿底上按 #U 路况桶叠加缓行/拥堵/严重拥堵色段（PLAN-038）。
 static void nm_progress(const fig_xf_t *f, float a, float frac)
 {
     float x0 = NM_CX - NM_PROG_W / 2.0f, y0 = NM_PROG_Y - NM_PROG_H / 2.0f;
-    float b = 1.5f, r = 4.0f;                                  // 边框宽度与圆角
+    float b = 1.5f, r = NM_PROG_R;                             // 边框宽度与圆角
     fig_rrect(f, x0 - b, y0 - b, NM_PROG_W + 2.0f * b, NM_PROG_H + 2.0f * b, r + b, NM_PROG_BORDER, a);   // figos-lint: allow (进度线边框圆角)
     fig_rrect(f, x0, y0, NM_PROG_W, NM_PROG_H, r, NM_PROG_TODO, a);   // figos-lint: allow (进度线未走完底色圆角)
     float px = x0 + nm_clamp(frac, 0.0f, 1.0f) * NM_PROG_W;
+    nm_jam_segs(f, a, x0, y0, px);
     if (px > x0 + 0.5f)
         fig_rrect(f, x0, y0, px - x0, NM_PROG_H, r, NM_PROG_DONE, a);   // figos-lint: allow (进度线已走完底色圆角)
     // 当前位置标记：灰色边框 + 白色圆底 + 居中的蓝色右向三角

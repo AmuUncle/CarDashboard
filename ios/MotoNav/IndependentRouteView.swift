@@ -296,7 +296,7 @@ struct RoutePlannerView: View {
                     Text("本次使用").font(.subheadline).foregroundColor(AppTheme.text)
                     Spacer()
                     if let p = settings.activePlanPlate {
-                        Text(p.display).font(.subheadline).monospaced().foregroundColor(AppTheme.text)
+                        Text(p.display).font(.system(.subheadline, design: .monospaced)).foregroundColor(AppTheme.text)
                         if settings.planPlateChoice == .followDefault && settings.defaultPlate?.id == p.id {
                             Text("默认").font(.caption2).foregroundColor(AppTheme.accent)
                                 .padding(.horizontal, 6).padding(.vertical, 2)

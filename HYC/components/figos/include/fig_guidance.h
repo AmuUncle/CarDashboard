@@ -22,6 +22,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/// 全程路况桶数（PLAN-038）：与 iOS NaviBridge.jamBuckets 一致（帧 "#U" 恰好这么多字符）。
+#define FIG_GUIDANCE_JAM_N 96
+
 typedef struct {
     char  dir[4];         // 转向码：S/L/R/SL/SR/U/A；收到首个有效帧前为空
     int   dist;           // 到下一转向动作的距离，米（#<dir>,<dist>）
@@ -48,6 +51,11 @@ typedef struct {
     bool   gps_weak;
     // 全程进度（#NA 第 5 段，高德路线总里程，米；-1 = 手机未提供，不显示进度）。
     int    total_m;
+    // 全程路况桶（PLAN-038，帧 "#U,<hex>"）：整条路线按里程等分 FIG_GUIDANCE_JAM_N 桶，每桶
+    // 0 畅通 / 1 缓行 / 2 拥堵 / 3 严重拥堵。jam_n = 0 表示无路况（进度条保持纯绿底）；
+    // 路线总长变化（新路线）、到达或复位时清空，等手机重新下发。三套 HUD 样式按桶给进度条上色。
+    uint8_t jam_n;
+    uint8_t jam[FIG_GUIDANCE_JAM_N];
 } fig_guidance_t;
 
 /// 是否至少收到过一帧导航数据（快照已填充）。
@@ -63,6 +71,8 @@ bool fig_guidance_stale(void);
 /// 全程进度：(总里程 - 剩余里程) / 总里程，范围 0…1；手机未提供总里程或路线不足 300 m 时为 -1。
 /// 总里程来自高德 routeLength，设备端不做本地累加；平滑插值由 HUD 负责。
 float fig_guidance_trip_frac(void);
+/// 全程比例 frac（0…1）处的路况桶值：0 畅通 / 1 缓行 / 2 拥堵 / 3 严重拥堵；无路况数据返回 -1。
+int fig_guidance_jam_at(float frac);
 /// 预计到达时间 "HH:MM"（系统时间 + 剩余秒数）；任一不可用时返回 false。
 bool fig_guidance_arrival(char *out, size_t n);
 /// 到达 "A" 后的结束提示状态：收到到达帧后置真，新导航帧 / 复位时清除。
@@ -79,6 +89,9 @@ bool fig__guidance_set_maneuver(const char *dir, int dist, float angle);
 /// "#NA,<remainM>,<remainS>,<lights>[,<totalM>]"：全程剩余距离（米）、剩余时间（秒）、红绿灯数、
 /// 高德路线总里程（米；缺省或 <= 0 表示未知）。
 void fig__guidance_set_trip(int remain_m, int remain_s, int lights, int total_m);
+/// "#U,<hex>"：全程路况桶，恰好 FIG_GUIDANCE_JAM_N 个 '0'..'3' 字符（每个一桶，按里程顺序）；
+/// NULL / 空串清除路况。长度不符或字符非法时整帧丢弃（保留旧桶）。
+void fig__guidance_set_jam(const char *hex);
 /// "#g,<dist>"：到下一红绿灯的距离；传入负值表示清除（前方无红灯）。
 void fig__guidance_set_light(int dist);
 /// "#G,<count>"：到本次转向前会经过的红绿灯个数（不含转向路口灯）；负值表示清除/未知。

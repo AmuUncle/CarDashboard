@@ -154,6 +154,9 @@ final class NaviBridge: NSObject, ObservableObject {
     private static let MAX_PREDICT = 1.2            // 超过 1.2 秒没新数据就不再推算，减少急停时的误差
     private static let CAMERA_TIMEOUT = 90.0        // 90 秒没有任何更新就不再显示测速牌
     private static let LIGHT_SHOW_M = 300           // 红绿灯 300 米以内才在圆屏上显示
+    /// PLAN-038 进度条路况桶数：整条路线按里程等分，每桶一个 '0'..'3' 字符经 "#U,<hex>" 下发；
+    /// 与固件 FIG_GUIDANCE_JAM_N 一致（96 桶）。
+    static let jamBuckets = 96
 
     // 推算用
     private var curDir = ""
@@ -219,6 +222,7 @@ final class NaviBridge: NSObject, ObservableObject {
     // 车道、路况、GPS、更快路线
     private var lastLaneMsg = ""
     private var lastTrafficMsg = ""
+    private var lastJamMsg = ""                      // PLAN-038：进度条路况桶 "#U" 去重
     private var lastTrafficAt = Date.distantPast
     private var gpsWeakSent = false
     private weak var suggestRoute: AMapNaviRoute?
@@ -614,7 +618,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lightBase = -1; lastLightMsg = ""; lastLightsToTurn = ""; lastLightsToTurnAt = .distantPast
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
-        lastLaneMsg = ""; lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
+        lastLaneMsg = ""; lastTrafficMsg = ""; lastJamMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
         uiLaneImage = nil; uiCrossImage = nil
         suggestRoute = nil; uiSuggestMin = 0; suggestTimer?.invalidate()
         uiDir = ""; uiDist = -1; uiRoad = ""; extraInfo = ""
@@ -973,9 +977,10 @@ final class NaviBridge: NSObject, ObservableObject {
     // MARK: - 路况、重新规划、GPS、更快路线
 
     /// 路况：只发不畅通的路段（2 缓行、3 拥堵、4 严重拥堵）："#u,起点米,终点米,状态,..."（米 = 离路线起点）
+    /// 同时下发进度条路况桶 "#U,<hex>"（PLAN-038）；拿不到路况状态时清空桶，等下一次回调重发。
     private func pushTraffic(_ list: [AMapNaviTrafficStatus]?) {
         lastTrafficAt = Date()
-        guard let list = list ?? manager.getTrafficStatuses() else { return }
+        guard let list = list ?? manager.getTrafficStatuses() else { sendJam("#U"); return }
         var segs: [[Int]] = []
         var pos = 0
         for o in list {
@@ -993,6 +998,39 @@ final class NaviBridge: NSObject, ObservableObject {
             m += part
         }
         if m != lastTrafficMsg { lastTrafficMsg = m; BleLink.shared.send(m) }
+        pushJam(list)
+    }
+
+    /// 进度条路况桶（PLAN-038）：整条路线按里程等分 96 桶，每桶一个字符 '0' 畅通 / '1' 缓行 /
+    /// '2' 拥堵 / '3' 严重拥堵，经 "#U,<hex>" 发给圆屏给进度条着色（桶数 = 固件 FIG_GUIDANCE_JAM_N）。
+    /// 桶中心里程落在哪个 AMapNaviTrafficStatus 路段就取该段状态；无列表或总长未知时发裸 "#U" 清空。
+    private func pushJam(_ list: [AMapNaviTrafficStatus]) {
+        let total = manager.naviRoute?.routeLength ?? cachedRouteLength
+        guard total >= 300, !list.isEmpty else { sendJam("#U"); return }
+        let nb = NaviBridge.jamBuckets
+        let digit: [Character] = ["0", "1", "2", "3"]
+        var chars = [Character](repeating: "0", count: nb)
+        var starts: [Int] = [], ends: [Int] = [], vals: [Int] = []
+        var pos = 0
+        for o in list {
+            let len = max(0, o.length)
+            let v: Int
+            switch o.status.rawValue { case 2: v = 1; case 3: v = 2; case 4: v = 3; default: v = 0 }
+            starts.append(pos); ends.append(pos + len); vals.append(v)
+            pos += len
+        }
+        var si = 0
+        for i in 0..<nb {
+            let c = Int((Double(i) + 0.5) * Double(total) / Double(nb))   // 桶中心里程（离路线起点，米）
+            while si < starts.count - 1 && c >= ends[si] { si += 1 }
+            if c >= starts[si] && c < ends[si] && vals[si] > 0 { chars[i] = digit[vals[si]] }
+        }
+        sendJam("#U," + String(chars))
+    }
+
+    /// 发一帧 "#U"（同内容不重发）；裸 "#U" 表示清空路况桶。
+    private func sendJam(_ m: String) {
+        if m != lastJamMsg { lastJamMsg = m; BleLink.shared.send(m) }
     }
 
     /// 圆屏上显示 / 收起 “REROUTING”（重新规划中，只在导航进行中）
@@ -1637,6 +1675,7 @@ extension NaviBridge {
         let step = n.currentSegmentIndex
         curDir = dir
         // 路线变化（新规划、偏航重算）时把整条路线连同红绿灯发给小地图
+        var newRoute = false
         if let r = manager.naviRoute {
             cachedRouteLength = r.routeLength
             let rk = "\(manager.naviRouteID):\(r.routeUID):\(r.routeLength)"
@@ -1644,7 +1683,7 @@ extension NaviBridge {
                 let coords = r.routeCoordinates.map { (lat: Double($0.latitude), lng: Double($0.longitude)) }
                 if MapFeeder.shared.onRoute(key: rk, coords: coords, lights: routeLights(r)) {
                     lastRouteKey = rk
-                    pushTraffic(nil)                        // 新路线：路况也重新发
+                    newRoute = true
                 }
             }
             let ak = "\(rk):\(step):\(icon)"
@@ -1659,6 +1698,10 @@ extension NaviBridge {
         updateTexts(dir: dir, curRoad: n.currentRoadName ?? "", nextRoad: n.nextRoadName ?? "",
                     remainM: n.routeRemainDistance, remainS: n.routeRemainTime, lights: n.routeRemainTrafficLightCount,
                     totalM: totalM)
+        if newRoute {                                   // 新路线：等 #NA（新总长）发出后再重发路况 #u/#U，固件清桶后立即补回
+            lastJamMsg = ""
+            pushTraffic(nil)
+        }
         lightBase = nextLightDist(step: step, curLink: n.currentLinkIndex, stepRemain: n.segmentRemainDistance) ?? -1
         lightAt = Date()
         pushLight(lightBase)

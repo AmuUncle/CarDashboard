@@ -39,6 +39,7 @@ static const fig_color_t NL_PROG_TODO  = NL_HEX(0x0cca6c);   // figos-lint: allo
 static const fig_color_t NL_PROG_DONE  = NL_HEX(0x9cb6cc);   // figos-lint: allow (进度线已走完底色)
 static const fig_color_t NL_PROG_BORDER= NL_HEX(0xd4d6e4);   // figos-lint: allow (进度线边框)
 static const fig_color_t NL_PROG_MARK  = NL_HEX(0x2462cc);   // figos-lint: allow (进度线当前位置三角)
+static const fig_color_t NL_JAM_HARD   = NL_HEX(0x941e1c);   // figos-lint: allow (进度线路况：严重拥堵深红；缓行/拥堵复用 NL_AMBER/NL_RED)
 
 // ----- 版式常量（466 参考像素，与 docs/mockups/nav_lane3_ui.html 一致） -----
 #define NL_CX         233.0f
@@ -59,6 +60,7 @@ static const fig_color_t NL_PROG_MARK  = NL_HEX(0x2462cc);   // figos-lint: allo
 #define NL_PROG_Y     400.0f
 #define NL_PROG_W     160.0f
 #define NL_PROG_H       6.0f
+#define NL_PROG_R       4.0f     // 进度线（及底轨）圆角半径
 
 static float nl_clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -701,14 +703,40 @@ static void nl_limit_corner(const fig_xf_t *f, float a, int lim, fig_color_t whi
     fig_text_mid(&st, num, f, 356.0f, 92.0f, white, a);
 }
 
-/// 底部横向行程进度线：与极简新版 style 1 完全一致的版式。
+/// PLAN-038 进度条路况着色：把 #U 路况桶按里程比例叠在绿底上——缓行黄、拥堵红、严重拥堵深红。
+/// 只画游标 px 右侧（已走段随后由灰蓝盖住），左右各让出圆角 NL_PROG_R 保持底轨圆角轮廓不变。
+static void nl_jam_segs(const fig_xf_t *f, float a, float x0, float y0, float px)
+{
+    const fig_guidance_t *g = fig_guidance_now();
+    if (!g || !g->jam_n) return;
+    float lo = x0 + NL_PROG_R, hi = x0 + NL_PROG_W - NL_PROG_R;
+    if (lo < px) lo = px;
+    int n = g->jam_n;
+    for (int i = 0; i < n; ) {
+        int st = g->jam[i], j = i + 1;
+        while (j < n && g->jam[j] == st) j++;              // 合并相邻同状态桶成一段
+        if (st > 0) {
+            float sx = x0 + (float)i / (float)n * NL_PROG_W, ex = x0 + (float)j / (float)n * NL_PROG_W;
+            if (sx < lo) sx = lo;
+            if (ex > hi) ex = hi;
+            if (ex > sx + 0.25f) {
+                fig_color_t c = st == 1 ? NL_AMBER : (st == 2 ? NL_RED : NL_JAM_HARD);
+                fig_rrect(f, sx, y0, ex - sx, NL_PROG_H, 1.0f, c, a);   // figos-lint: allow (进度条路况段微圆角)
+            }
+        }
+        i = j;
+    }
+}
+
+/// 底部横向行程进度线：与极简新版 style 1 完全一致的版式；未走完绿底上按 #U 路况桶叠色（PLAN-038）。
 static void nl_progress(const fig_xf_t *f, float a, float frac)
 {
     float x0 = NL_CX - NL_PROG_W / 2.0f, y0 = NL_PROG_Y - NL_PROG_H / 2.0f;
-    float b = 1.5f, r = 4.0f;
+    float b = 1.5f, r = NL_PROG_R;
     fig_rrect(f, x0 - b, y0 - b, NL_PROG_W + 2.0f * b, NL_PROG_H + 2.0f * b, r + b, NL_PROG_BORDER, a);   // figos-lint: allow (进度线边框圆角)
     fig_rrect(f, x0, y0, NL_PROG_W, NL_PROG_H, r, NL_PROG_TODO, a);   // figos-lint: allow (进度线未走完底色圆角)
     float px = x0 + nl_clamp(frac, 0.0f, 1.0f) * NL_PROG_W;
+    nl_jam_segs(f, a, x0, y0, px);
     if (px > x0 + 0.5f)
         fig_rrect(f, x0, y0, px - x0, NL_PROG_H, r, NL_PROG_DONE, a);   // figos-lint: allow (进度线已走完底色圆角)
     fig_circle(f, px - 1.25f, NL_PROG_Y, 8.5f, NL_OUTLINE, a);

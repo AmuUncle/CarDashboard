@@ -454,6 +454,15 @@ static void parse_guidance_h(const char *p)
     fig__guidance_set_faster(min);
 }
 
+static void parse_guidance_U(const char *p)
+{
+    // PLAN-038 "#U,<hex>"：全程路况桶，恰好 FIG_GUIDANCE_JAM_N 个字符，每个 '0'..'3'（畅通/缓行/拥堵/严重拥堵）；
+    // 裸 "#U" 清除。长度或字符不合法由 fig__guidance_set_jam 整帧丢弃（保留旧桶）。
+    p += 2;
+    if (*p != ',') { fig__guidance_set_jam(NULL); return; }
+    fig__guidance_set_jam(p + 1);
+}
+
 static bool parse_guidance_maneuver(const char *text)
 {
     // A bare maneuver frame starts with a direction code, so it is the only thing that can reach here without a
@@ -661,6 +670,8 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
     // PLAN-025: navigation guidance (whole-route trip and next traffic light); the maneuver frame has no '#' and is
     // handled in the fallthrough below.
     if (strncmp(text, "#NA,", 4) == 0) { parse_guidance_na(text); return; }
+    // PLAN-038：进度条路况桶（大小写敏感，精确 "#U" / "#U,"；不能误吞 "#UNPAIR" 等以 #U 开头的命令）。
+    if (strncmp(text, "#U", 2) == 0 && (text[2] == '\0' || text[2] == ',')) { parse_guidance_U(text); return; }
     if (strncmp(text, "#g", 2) == 0) { parse_guidance_g(text); return; }
     // PLAN-031: only exact "#G" / "#G,<count>" frames. A bare "#G" prefix match would swallow
     // iOS telemetry "#GPS,...", "#GM,..." and IMU commands "#GQ"/"#GC"/"#GS" and clear the count.

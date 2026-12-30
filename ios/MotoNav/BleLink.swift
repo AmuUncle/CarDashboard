@@ -378,7 +378,7 @@ final class BleLink: NSObject, ObservableObject {
             lastState = lastState.filter { keep.contains($0.key) }
             stateOrder = stateOrder.filter { keep.contains($0) }
             lastImg.removeAll()
-            let navigation: Set<String> = ["NAV", "RESET", "#j", "#v", "#k", "#c", "#g", "#G", "#u", "#e", "#p", "#z", "#y", "#x", "#h", "#J", "#GPS"]
+            let navigation: Set<String> = ["NAV", "RESET", "#j", "#v", "#k", "#c", "#g", "#G", "#u", "#U", "#e", "#p", "#z", "#y", "#x", "#h", "#J", "#GPS"]
             queue.removeAll {
                 guard let key = $0.key else { return false }
                 return key.hasPrefix("B") || key.hasPrefix("#O") || navigation.contains(key)

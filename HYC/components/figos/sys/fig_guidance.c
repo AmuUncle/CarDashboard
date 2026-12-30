@@ -98,6 +98,10 @@ static const nav_step_t NAV_STEPS[] = {
 #define NAV_NSTEPS ((int)(sizeof NAV_STEPS / sizeof NAV_STEPS[0]))
 #define NAV_STEP_S 4.0        // each maneuver shows this long; its distance counts down across it
 
+// PLAN-038 demo 路况桶（96 桶，与 FIG_GUIDANCE_JAM_N 一致）：前段畅通，中段依次出现缓行（黄）/ 拥堵（红）/
+// 严重拥堵（深红）各色段，一圈循环开头由 demo_tick 设置，用来在模拟器里查看进度条路况着色与游标推进。
+#define DEMO_JAM "000000000000000000000000000000111111110022222222222000111111100000000003333333300022222222200000"
+
 typedef struct { const char *dir; const char *label; } arrow_seq_t;
 static const arrow_seq_t ARROW_SEQ[] = {
     { "S",  "直行" },
@@ -298,6 +302,7 @@ static void demo_tick(void)
     int step = (int)(tl / NAV_STEP_S);
     if (step >= NAV_NSTEPS) step = NAV_NSTEPS - 1;
     const nav_step_t *st = &NAV_STEPS[step];
+    bool first_step = (step != s_demo_step);                              // 该 step 的第一帧（含每圈开头）
     float phase = (float)((tl - step * NAV_STEP_S) / NAV_STEP_S);        // 0..1 across the step
     int dist = (int)(st->dist0 * (1.0f - phase) + 0.5f);                  // counts down to the turn
     const int total_m = 8000;                                             // demo 的总里程，等同高德 routeLength
@@ -338,6 +343,8 @@ static void demo_tick(void)
     s_now.lights_to_turn = -1;
     s_now.in_nav = true;
     fig__guidance_set_trip(remain_m, remain_s, lights, total_m);  // 底部进度线与全程环直接用高德总里程计算
+    // PLAN-038：每圈开头（step 0 的首帧）重新设置演示路况桶；set_trip 首次改写总长会清桶，故放在其后。
+    if (first_step && step == 0) fig__guidance_set_jam(DEMO_JAM);
 }
 
 bool fig_guidance_ready(void) { return s_have; }
@@ -422,7 +429,37 @@ void fig__guidance_set_trip(int remain_m, int remain_s, int lights, int total_m)
     s_now.remain_m = remain_m < 0 ? 0 : remain_m;
     s_now.remain_s = remain_s < 0 ? 0 : remain_s;
     s_now.lights = lights < 0 ? 0 : (lights > 999 ? 999 : lights);
-    s_now.total_m = total_m > 0 ? total_m : -1;
+    int total = total_m > 0 ? total_m : -1;
+    if (total != s_now.total_m) s_now.jam_n = 0;     // PLAN-038：新路线（总长变了）旧路况桶作废，等手机重发 #U
+    s_now.total_m = total;
+    touch();
+}
+
+// PLAN-038：全程路况桶（#U）。手机把高德整条路线的路况按里程等分 FIG_GUIDANCE_JAM_N 桶下发；
+// 进度条按桶位置着色（缓行/拥堵/严重拥堵），其它地方保持底轨色。设备端只存表，不做路况计算。
+int fig_guidance_jam_at(float frac)
+{
+    if (!s_have || s_now.jam_n == 0) return -1;
+    if (frac <= 0.0f) return s_now.jam[0];
+    int i = (int)(frac * (float)s_now.jam_n);
+    if (i >= s_now.jam_n) i = s_now.jam_n - 1;
+    return s_now.jam[i];
+}
+
+void fig__guidance_set_jam(const char *hex)
+{
+    if (!hex || !hex[0]) {                             // 空帧：清除路况（重算 / 无路况）
+        if (s_now.jam_n) { s_now.jam_n = 0; touch(); }
+        return;
+    }
+    int n = 0;
+    while (hex[n] && n <= FIG_GUIDANCE_JAM_N) {
+        if (hex[n] < '0' || hex[n] > '3') return;      // 非法桶值：整帧丢弃，保留旧桶
+        n++;
+    }
+    if (n != FIG_GUIDANCE_JAM_N) return;               // 长度必须恰好 96 桶，否则丢弃
+    for (int i = 0; i < n; i++) s_now.jam[i] = (uint8_t)(hex[i] - '0');
+    s_now.jam_n = (uint8_t)n;
     touch();
 }
 
@@ -515,6 +552,7 @@ void fig__guidance_reset(void)
 //                                           speed camera sign too, #k) — both go through fig_cruise, as live frames do
 //   guidance road <name>                    the next road name (into fig_cruise, the HUD reads it back)
 //   guidance lanes <hexpairs>               "#j" body: (background, recommended) Amap codes per lane; bare clears
+//   guidance jam [hex]                      "#U" body: 96 bucket chars '0'畅 '1'缓 '2'堵 '3'严 (PLAN-038); bare clears
 //   guidance hint reroute|faster [min]|gps|off   the banner states a live session would show (#y/#h/#x)
 //   guidance clear                          stop the demo and drop the snapshot
 static void cmd_guidance(const char *a, const char *rest)
@@ -653,6 +691,12 @@ static void cmd_guidance(const char *a, const char *rest)
         printf("@OK guidance lanes %d\n", (int)s_now.lane_n);
         return;
     }
+    if (!strcmp(w, "jam")) {
+        while (*args == ' ') args++;
+        fig__guidance_set_jam(*args ? args : NULL);    // 非法长度/字符整帧丢弃（保留旧桶），打印当前桶数
+        printf("@OK guidance jam %d\n", (int)s_now.jam_n);
+        return;
+    }
     if (!strcmp(w, "hint")) {
         char m[12] = "";
         int min = 0;
@@ -669,11 +713,12 @@ static void cmd_guidance(const char *a, const char *rest)
     if (!strcmp(w, "clear")) { s_demo = false; fig__guidance_reset(); printf("@OK guidance cleared\n"); return; }
 
     if (!s_have) { printf("@OK guidance no data\n"); return; }
-    printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d turnlights=%d lanes=%d hints=%d%d%d"
+    printf("@OK guidance%s%s in_nav=%d style=%d dir=%s dist=%d angle=%.0f remain=%d/%ds lights=%d light=%d turnlights=%d lanes=%d jam=%d hints=%d%d%d"
            " total=%d trip=%.2f stale=%d rx=%.1f ver=%u arrived=%d left=%d\n",
            s_demo ? " DEMO" : "", s_arrows ? " ARROWS" : "", fig__guidance_style(),
            (int)s_now.in_nav, s_now.dir, s_now.dist, isnan(s_now.angle) ? -999.0 : (double)s_now.angle,
            s_now.remain_m, s_now.remain_s, s_now.lights, s_now.light_dist, s_now.lights_to_turn, (int)s_now.lane_n,
+           (int)s_now.jam_n,
            (int)(s_now.rerouting && fig_now() - s_now.reroute_at < 20.0),
            (int)(s_now.faster_at && fig_now() - s_now.faster_at < 30.0), (int)s_now.gps_weak,
            s_now.total_m, (double)fig_guidance_trip_frac(),

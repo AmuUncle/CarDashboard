@@ -523,11 +523,38 @@ static void ring_full(const fig_xf_t *f, float a, float r, float w, fig_color_t 
     fig_gfx_arc(FIG_X(f, NAV_CX), FIG_Y(f, NAV_CX), r * f->k, w * f->k, 0.0f, 2.0f * FIG_PI, c, a);   // figos-lint: allow (通过 FIG_X/FIG_Y 及 f->k)
 }
 
+/// ring_arc_seg：画一段任意起止的弧（全程比例 f0→f1，0 = 12 点顺时针），PLAN-038 全程环路况着色用。
+static void ring_arc_seg(const fig_xf_t *f, float a, float f0, float f1, float r, float w, fig_color_t c)
+{
+    float a0 = -FIG_PI / 2.0f + f0 * 2.0f * FIG_PI, a1 = -FIG_PI / 2.0f + f1 * 2.0f * FIG_PI;
+    fig_gfx_arc(FIG_X(f, NAV_CX), FIG_Y(f, NAV_CX), r * f->k, w * f->k, a0, a1, c, a);   // figos-lint: allow (通过 FIG_X/FIG_Y 及 f->k)
+}
+
 /// drawTripRing：用最外圈表达全程进度——绿色全程底环、灰色已行驶弧段、以及当前位置的双色圆点。
+/// PLAN-038：底环上按 #U 路况桶叠加前方缓行（黄）/ 拥堵（红）/ 严重拥堵（深红 = 错误红压暗）弧段，
+/// 已行驶部分不画路况（随后由灰色已行驶弧覆盖）；无路况数据时与原先完全一致。
 static void draw_trip_ring(const fig_xf_t *f, float a, float p, fig_color_t green, fig_color_t grey,
                            fig_color_t dotInk, fig_color_t dotWhite)
 {
     ring_full(f, a, NAV_RING_R, NAV_TRIP_H * 2.0f, green);
+    const fig_guidance_t *g = fig_guidance_now();
+    if (g && g->jam_n) {
+        const fig_theme_t *th = fig_theme();
+        int n = g->jam_n;
+        for (int i = 0; i < n; ) {
+            int st = g->jam[i], j = i + 1;
+            while (j < n && g->jam[j] == st) j++;                      // 合并相邻同状态桶成一段
+            if (st > 0) {
+                float f0 = (float)i / (float)n, f1 = (float)j / (float)n;
+                if (f0 < p) f0 = p;                                    // 已行驶部分保持灰弧（见下）
+                if (f1 > f0 + 0.0005f) {
+                    fig_color_t c = st == 1 ? th->warning : (st == 2 ? th->error : fig_color_dim(th->error, 0.62f));
+                    ring_arc_seg(f, a, f0, f1, NAV_RING_R, NAV_TRIP_H * 2.0f, c);
+                }
+            }
+            i = j;
+        }
+    }
     if (p > 0.002f) ring_arc(f, a, p, NAV_RING_R, NAV_TRIP_H * 2.0f, grey);
     if (p > 0.002f && p < 0.998f) {
         float ang = p * 2.0f * FIG_PI;
