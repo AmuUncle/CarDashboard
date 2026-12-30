@@ -42,6 +42,13 @@ final class SearchService { static let shared=SearchService(); func rebuildAPI()
 final class NaviBridge { static let shared=NaviBridge(); var lastLocation:CLLocation?; func rebuildManager() {} }
 final class LocationService { static let shared=LocationService(); var location:CLLocation? }
 enum SunTimes { static var day=true; static func isDaytime(lat:Double?,lng:Double?)->(day:Bool,desc:String) { (day,"test sun") } }
+enum PlateVehicleType: Int, Codable { case fuel = 0; var amapType: Int { 0 } }
+struct PlateVehicle: Codable, Equatable, Identifiable {
+    var id = UUID(); var number = ""; var type: PlateVehicleType = .fuel
+    var vehicleId: String { number }
+    var amapType: Int { type.amapType }
+}
+enum PlanPlateChoice: Equatable { case followDefault, none, plate(UUID) }
 ''' + capture_policy + policy + settings + r'''
 defer { testDefaults.removePersistentDomain(forName: suite) }
 if CommandLine.arguments.count>1 { testDefaults.set(Int(CommandLine.arguments[1])!,forKey:"map_theme") }

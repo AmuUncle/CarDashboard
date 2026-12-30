@@ -13,6 +13,8 @@
 		D110A72DC8774B38B3A61D10 /* GMotionReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D11 /* GMotionReporter.swift */; };
 		D110A72DC8774B38B3A61D20 /* TelemetryReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D110A72DC8774B38B3A61D21 /* TelemetryReporter.swift */; };
 		094AC14B9BE91BA0103EED39 /* IndependentRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F15BA9922292159C9E3A453 /* IndependentRouteView.swift */; };
+		E6732E700AD29EF512D1B03D /* PlateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F39C1122F8C8910B34C5ACE /* PlateViews.swift */; };
+		C1E7766A2AA422AF89E942F3 /* Plate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86000DF1A1429BA99EFD9C /* Plate.swift */; };
 		0A1AD8E8441189C00F2C93DC /* MapStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD06CCAE5FBBFC390CE8A18 /* MapStyles.swift */; };
 		0CD7650FFA5EE49636033B0A /* SatelliteRaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99A30D9B90438DDBEA274681 /* SatelliteRaster.swift */; };
 		0D06CFF3371208C39B97DF71 /* AMSMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = B87D4C1E645243F8238975E5 /* AMSMetadata.swift */; };
@@ -146,6 +148,8 @@
 		39875FF77DBF047AA1EBA757 /* WebRouteMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRouteMetadata.swift; sourceTree = "<group>"; };
 		3BED76761292DB24DAE9E681 /* MotoNavApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotoNavApp.swift; sourceTree = "<group>"; };
 		3F15BA9922292159C9E3A453 /* IndependentRouteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndependentRouteView.swift; sourceTree = "<group>"; };
+		3F39C1122F8C8910B34C5ACE /* PlateViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlateViews.swift; sourceTree = "<group>"; };
+		CD86000DF1A1429BA99EFD9C /* Plate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plate.swift; sourceTree = "<group>"; };
 		43332154B324B9A7004CB3C3 /* ArrivalPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrivalPolicy.swift; sourceTree = "<group>"; };
 		441E96468B65F311F4E1BB52 /* TunnelDimming.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TunnelDimming.swift; sourceTree = "<group>"; };
 		48D0B1D2E520C53C7B02F7BB /* PhoneClockSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneClockSync.swift; sourceTree = "<group>"; };
@@ -321,6 +325,8 @@
 				7DC453D7088A6379C98DCD3B /* BleHandshakeClock.swift */,
 				39875FF77DBF047AA1EBA757 /* WebRouteMetadata.swift */,
 				3F15BA9922292159C9E3A453 /* IndependentRouteView.swift */,
+				3F39C1122F8C8910B34C5ACE /* PlateViews.swift */,
+				CD86000DF1A1429BA99EFD9C /* Plate.swift */,
 				6C24EC3EE8F89E19A49E95D0 /* BicycleRoutes.swift */,
 				2F2E96A5A6C7C3BD314CB887 /* RouteGeometry.swift */,
 				5CD06CCAE5FBBFC390CE8A18 /* MapStyles.swift */,
@@ -627,6 +633,8 @@
 				38D21F5077445F183E9FE1B2 /* BleHandshakeClock.swift in Sources */,
 				6858BB9A033F1A212B9C5A4B /* WebRouteMetadata.swift in Sources */,
 				094AC14B9BE91BA0103EED39 /* IndependentRouteView.swift in Sources */,
+				E6732E700AD29EF512D1B03D /* PlateViews.swift in Sources */,
+				C1E7766A2AA422AF89E942F3 /* Plate.swift in Sources */,
 				6B90C21D4B66F0C12248FD31 /* BicycleRoutes.swift in Sources */,
 				DF1DA6D4D4292EF2D1700130 /* RouteGeometry.swift in Sources */,
 				0A1AD8E8441189C00F2C93DC /* MapStyles.swift in Sources */,

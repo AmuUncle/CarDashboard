@@ -413,6 +413,7 @@ struct ContentView: View {
                     case .general:
                         appearanceCard
                         layoutCard
+                        plateCard
                         keyCard
                     case .voice:
                         voiceCard
@@ -511,6 +512,41 @@ struct ContentView: View {
             if clockRequested {Text("已发送手机时间，圆屏收到后会更新。") .font(.caption).foregroundColor(Self.sub)}
         }
     }
+    /// 车牌：通用里的入口卡片（默认车牌摘要 + 总数），点进去管理多块车牌与车辆类型
+    private var plateCard: some View {
+        CardView {
+            Text("车牌").font(.headline).foregroundColor(AppTheme.text)
+            NavigationLink(destination: PlateSettingsView()) {
+                HStack(spacing: 12) {
+                    if let p = settings.defaultPlate {
+                        PlateBadge(text: p.display, type: p.type, fontSize: 14)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("默认车牌").font(.subheadline).foregroundColor(AppTheme.text)
+                            Text("共 \(settings.plates.count) 个车牌 · 规划时自动规避限行")
+                                .font(.caption).foregroundColor(AppTheme.sub).lineLimit(1)
+                        }
+                    } else {
+                        Image(systemName: "car")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(AppTheme.sub)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("添加车牌").font(.subheadline).foregroundColor(AppTheme.text)
+                            Text("配置后规划路线可自动规避限行").font(.caption).foregroundColor(AppTheme.sub).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AppTheme.sub.opacity(0.7))
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     private var layoutCard:some View {
         CardView {
             Text("导航栏").font(.headline).foregroundColor(AppTheme.text)

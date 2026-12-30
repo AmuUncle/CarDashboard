@@ -516,7 +516,7 @@ final class ShareGuide {
     static let shared = ShareGuide()
     private(set) var route: AmapShare.Route?
     private var emulate = false
-    private var avoidHw = true
+    private var preference = RoutePreference.standard
     private var maxProg = 0.0
     private var lat = Double.nan, lng = Double.nan
     private var yawAt: Date?                        // 高德开始偏航重算的时间
@@ -524,9 +524,9 @@ final class ShareGuide {
     private var lastOurAt = Date.distantPast
 
     /// 开始导航时调用；r = nil 表示这次不是按分享路线导航
-    func start(_ r: AmapShare.Route?, avoidHighway: Bool, emulate: Bool, myLat: Double, myLng: Double) {
+    func start(_ r: AmapShare.Route?, preference: RoutePreference, emulate: Bool, myLat: Double, myLng: Double) {
         route = r
-        avoidHw = avoidHighway
+        self.preference = preference
         self.emulate = emulate
         lat = myLat; lng = myLng
         maxProg = (r != nil && !myLat.isNaN) ? AmapShare.progressOf(r!, myLat, myLng) : 0
@@ -589,7 +589,8 @@ final class ShareGuide {
         guard let s = AMapNaviPoint.location(withLatitude: CGFloat(lat), longitude: CGFloat(lng)),
               let e = AMapNaviPoint.location(withLatitude: CGFloat(r.endLat), longitude: CGFloat(r.endLng)) else { return }
         lastOurAt = Date()
-        let strategy = ConvertDrivingPreferenceToDrivingStrategy(false, false, avoidHw, false, false)
+        NaviBridge.shared.applyPlanPlate(to: m)                     // 偏航重算同样按本次车牌规避限行
+        let strategy = preference.drivingStrategy(multiple: false)   // 单路线、不躲拥堵，尽量贴着分享的原路线
         ourCalc = m.calculateDriveRoute(withStart: [s], end: [e], wayPoints: wps, drivingStrategy: strategy)
         NaviBridge.shared.extraInfo = ourCalc ? "偏航：按分享的路线重新规划（\(wps.count) 个途经点）…" : "偏航：按分享的路线重新规划没能开始"
         if ourCalc { NaviBridge.shared.setRerouting(true) }       // 圆屏继续显示“重新规划中”

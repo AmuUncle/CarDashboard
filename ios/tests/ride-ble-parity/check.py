@@ -110,7 +110,7 @@ final class WebRouteMetadata {
 }
 final class ShareGuide {
     static let shared = ShareGuide()
-    func start(_ share: AmapShare.Route?, avoidHighway: Bool, emulate: Bool, myLat: Double, myLng: Double) {}
+    func start(_ share: AmapShare.Route?, preference: RoutePreference, emulate: Bool, myLat: Double, myLng: Double) {}
     func stop() {}
     func onYaw() {}
     func onLocation(_ lat: Double, _ lng: Double) {}
@@ -123,9 +123,17 @@ enum AmapShare {
     static func match(_ r: Route, sdk: [(lat: Double, lng: Double)], myLat: Double, myLng: Double)
         -> (ratio: Double, bad: Int) { (1, 0) }
 }
+enum RoutePreference {
+    case standard, avoidCongestion, avoidHighway, avoidCost, prioritiseHighway
+    var usesAvoidCongestion: Bool { self == .avoidCongestion }
+    var usesAvoidHighway: Bool { self == .avoidHighway }
+    var usesAvoidCost: Bool { self == .avoidCost }
+    var prefersHighway: Bool { self == .prioritiseHighway }
+}
 final class Settings {
     static let shared = Settings()
-    var avoidHighway = false
+    var routePreference = RoutePreference.standard
+    var activePlatePayload: (vehicleId: String, type: Int)? = nil
     var tunnelSamples: [TunnelEvidence] = []
     func resetTunnel() {}
     func updateTunnel(_ evidence: TunnelEvidence) { tunnelSamples.append(evidence) }
@@ -247,6 +255,11 @@ final class AMapNaviTrafficFacilityInfo: NSObject {
     var coordinate: AMapNaviPoint?
 }
 final class AMapNaviCruiseInfo: NSObject { var cruisingDriveDistance = 0, cruisingDriveTime = 0 }
+final class AMapNaviVehicleInfo {
+    var vehicleId = ""
+    var type = 0
+    var isETARestriction = true
+}
 final class AMapNaviDriveManager: NSObject {
     weak var delegate: AMapNaviDriveManagerDelegate?
     var representatives: [AMapNaviDriveDataRepresentable] = []
@@ -261,6 +274,8 @@ final class AMapNaviDriveManager: NSObject {
     var detectedMode: AMapNaviDetectedMode = .none
     var naviRoute: AMapNaviRoute?
     var naviRoutes: [NSNumber: AMapNaviRoute]? = [:]
+    var vehicleInfo: AMapNaviVehicleInfo?
+    func setVehicleInfo(_ info: AMapNaviVehicleInfo?) -> Bool { vehicleInfo = info; return true }
     var naviRouteIDs: [NSNumber]? = []
     var naviRouteID = 1
     var selections: [Int] = []

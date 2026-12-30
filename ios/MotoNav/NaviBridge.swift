@@ -12,7 +12,7 @@ import UIKit
 /// - 车速、电子眼限速、播报文字（交给 Speech 念，播报时压低音乐）
 /// - iOS v0.2 和安卓版对齐：
 ///   · 路口实际转弯角度 "L,153,-128"（第三个数：负数向左、正数向右），按路线形状算
-///   · 车道 "#j,…"；前方红绿灯距离 "#g,米"（300 米内）
+///   · 车道 "#j,…"（扩展码 "#J,…"）；前方红绿灯距离 "#g,米"（300 米内）
 ///   · 测速牌按车速提前提醒（500~1000 米），按位置跟踪到经过为止；前方 1 公里电子眼画在小地图上 "#c,…"
 ///   · 小地图：位置 "#p"、路线和路上红绿灯（MapFeeder）、路况颜色 "#u"
 ///   · GPS 信号弱 "#x"、更快路线 "#h"（导航画面上可以一键切换）、拥堵重算也显示“重新规划中”
@@ -24,6 +24,15 @@ import UIKit
 /// - iOS v0.5.2：打开高德多路线导航模式（途中才会推荐更快的路线）；到达后圆屏显示“已到达”4 秒再清屏回到待机
 /// - iOS v0.6：规划失败自动重试一次 + 可点“重新规划”；模拟导航暂停 / 调速；首页剩余里程；
 ///   导航中也把前方 1 公里的道路安全设施（急弯、事故多发、落石、村庄…，来自高德路线数据）画在小地图上
+extension RoutePreference {
+    /// 高德驾车算路策略：multiple = true 返回多路线，按所选偏好（默认 → 高德默认策略 10、躲避拥堵 12、
+    /// 不走高速 13、不走收费 14、高速优先 19）；multiple = false 为单路线（分享路线沿用原路线，不躲拥堵）。
+    func drivingStrategy(multiple: Bool) -> AMapNaviDrivingStrategy {
+        ConvertDrivingPreferenceToDrivingStrategy(multiple, multiple && usesAvoidCongestion,
+                                                  usesAvoidHighway, usesAvoidCost, prefersHighway)
+    }
+}
+
 final class NaviBridge: NSObject, ObservableObject {
     static let shared = NaviBridge()
 
@@ -187,6 +196,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var lightAt = Date()
     private var lastLightMsg = ""
     private var lastLightsToTurn = ""                // 到本次转向前经过的红绿灯数（#G，不含转向路口灯）
+    private var lastLightsToTurnAt = Date.distantPast // #G 心跳重发节流（PLAN-031 双保险）
     // 测速（正在跟踪的测速点）
     private var lastCamMsg = ""
     private var lastCamAt = Date.distantPast
@@ -271,6 +281,20 @@ final class NaviBridge: NSObject, ObservableObject {
         return true
     }
 
+    /// 算路前把本次车牌交给高德（AMapNaviVehicleInfo）：开启限行且有用车时才设置，否则传 nil 清空。
+    /// 高德要求必须在算路前设置（setVehicleInfo）才会按车牌规避限行；网页兼容路线不支持车牌。
+    func applyPlanPlate(to m: AMapNaviDriveManager) {
+        if let p = Settings.shared.activePlatePayload {
+            let info = AMapNaviVehicleInfo()
+            info.vehicleId = p.vehicleId          // 高德示例「京H1N11」：不带「·」的纯字符
+            info.type = p.type                    // 0 燃油 / 2 纯电 / 4 插混 / 11 摩托
+            info.isETARestriction = true          // 默认 YES；与车牌号同时具备才规避限行
+            _ = m.setVehicleInfo(info)
+        } else {
+            _ = m.setVehicleInfo(nil)
+        }
+    }
+
     /// NavigationCoordinator 切换引擎时的第 1+2 步：先失效旧回调（会话代次），
     /// 再停止导航和相关任务。stopNavi 可能同步触发模拟结束回调，所以代次必须先失效。
     func stopForEngineSwitch() {
@@ -324,7 +348,7 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     /// 规划去 (lat, lng)（高德坐标）的路线。share 不为 nil 时按导入的高德分享路线走（沿路挑途经点，只要一条）；
-    /// 否则一次规划最多 3 条（躲避拥堵），“不走高速”看设置。
+    /// 否则一次规划最多 3 条，按「路线选项」的路线偏好（默认同高德地图默认策略）。
     func plan(toLat lat: Double, lng: Double, share: AmapShare.Route? = nil,
               origin: MotorPoint? = nil, viaPoints: [Via] = []) {
         guard !navigating, !NavigationCoordinator.shared.navigationActive else { return }
@@ -381,7 +405,7 @@ final class NaviBridge: NSObject, ObservableObject {
         info = "（还没开始导航）"
     }
 
-    /// 按上次的目的地重新规划（比如切换了“不走高速”）
+    /// 按上次的目的地重新规划（比如切换了路线偏好）
     func replan(retry: Int = 1) {
         guard !destLat.isNaN, !navigating, !NavigationCoordinator.shared.navigationActive else { return }
         planFailed = false
@@ -398,21 +422,22 @@ final class NaviBridge: NSObject, ObservableObject {
         calculating = true
         routeReady = false
         routeOptions = []; selectedRouteID = -1; shareMatch = ""
-        let avoid = Settings.shared.avoidHighway
+        let pref = Settings.shared.routePreference
         let me = planOrigin ?? myPosition()
         var wps: [AMapNaviPoint] = []
         let strategy: AMapNaviDrivingStrategy
         if let sr = shareRoute {
             wps = AmapShare.waypoints(sr, myLat: me?.lat ?? .nan, myLng: me?.lng ?? .nan)
                 .compactMap { AMapNaviPoint.location(withLatitude: CGFloat($0.lat), longitude: CGFloat($0.lng)) }
-            strategy = ConvertDrivingPreferenceToDrivingStrategy(false, false, avoid, false, false)   // 不躲拥堵，免得绕开原路线
+            strategy = pref.drivingStrategy(multiple: false)   // 单路线、不躲拥堵，免得绕开原路线
             info = "正在按高德分享的路线规划（\(wps.count) 个途经点）…"
         } else {
             wps = vias.compactMap { AMapNaviPoint.location(withLatitude: CGFloat($0.lat), longitude: CGFloat($0.lng)) }
-            strategy = ConvertDrivingPreferenceToDrivingStrategy(true, true, avoid, false, false)     // 多条路线 + 躲避拥堵
+            strategy = pref.drivingStrategy(multiple: true)    // 多条路线，按「路线选项」偏好（默认 / 躲避拥堵 / 不走高速 / 不走收费 / 高速优先）
             info = vias.isEmpty ? "正在规划路线…" : "正在规划路线（途经 \(vias.count) 个地方）…"
         }
         let ok: Bool
+        applyPlanPlate(to: manager)              // 本次车牌写入高德（未开启限行 / 本次不使用 → 清空）
         if let me = me, let start = AMapNaviPoint.location(withLatitude: CGFloat(me.lat), longitude: CGFloat(me.lng)) {
             ok = manager.calculateDriveRoute(withStart: [start], end: [end], wayPoints: wps, drivingStrategy: strategy)
         } else {
@@ -492,7 +517,7 @@ final class NaviBridge: NSObject, ObservableObject {
         BleLink.shared.send("C")
         MapFeeder.shared.onNaviStart()
         let me = myPosition()
-        ShareGuide.shared.start(shareRoute, avoidHighway: Settings.shared.avoidHighway, emulate: emulate,
+        ShareGuide.shared.start(shareRoute, preference: Settings.shared.routePreference, emulate: emulate,
                                 myLat: me?.lat ?? .nan, myLng: me?.lng ?? .nan)          // 偏航跟随原路线 + 圆屏原路线细线
         emulating = emulate; emuPaused = false
         if emulate { emuSpeed = NavigationSpeed.normalized(preferredSimulationSpeed, bicycle: false); manager.setEmulatorNaviSpeed(Int32(emuSpeed)) }
@@ -586,7 +611,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lastSpeedMsg = ""; rerouting = false
         lastGeoAt = .distantPast; lastGeoLat = .nan; lastGeoLng = .nan; cruiseGeocodeToken &+= 1
         lastCruiseRoadMsg = ""; lastCruiseWarnMsg = ""; lastCruiseJLMsg = ""   // PLAN-034
-        lightBase = -1; lastLightMsg = ""; lastLightsToTurn = ""
+        lightBase = -1; lastLightMsg = ""; lastLightsToTurn = ""; lastLightsToTurnAt = .distantPast
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
         lastLaneMsg = ""; lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
@@ -793,9 +818,17 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     /// 到本次转向前的红绿灯数："#G,<count>"；未知发裸 "#G" 清除。不受 300 m 显示门槛限制。
+    /// 数量变化时立即发；有效计数每 3 s 心跳重发一次，防止偶发丢包或固件侧状态被清后长时间不恢复。
     private func pushLightsToTurn(_ count: Int?) {
         let m = count.map { "#G,\($0)" } ?? "#G"
-        if m != lastLightsToTurn { lastLightsToTurn = m; BleLink.shared.send(m) }
+        let now = Date()
+        let heartbeat: TimeInterval = 3.0
+        let due = count != nil && now.timeIntervalSince(lastLightsToTurnAt) >= heartbeat
+        if m != lastLightsToTurn || due {
+            lastLightsToTurn = m
+            lastLightsToTurnAt = now
+            BleLink.shared.send(m)
+        }
     }
 
     // MARK: - 测速
@@ -897,20 +930,40 @@ final class NaviBridge: NSObject, ObservableObject {
 
     // MARK: - 车道
 
-    /// 高德的车道字符串（"1|0|0|4" 背景、"255|0|0|0" 推荐）→ "#j,1f00004…"（每条车道两个十六进制数）
+    /// 高德的车道字符串（"1|0|0|4" 背景、"255|0|0|0" 推荐）→ 协议帧。
+    /// 旧 `#j,<bg><fr>…` 每字段 1 位十六进制（0..14，f=不推荐，兼容 MotoNav 固件）；
+    /// 出现 15..23（高德 16~21/23 等扩展码）时改发 `#J,<bb><ff>…`（每字段 2 位十六进制，255=不推荐）。
     private func onLanes(back: String, select: String) {
         let bg = back.split(separator: "|").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 255 }
         let fr = select.split(separator: "|").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 255 }
         var n = bg.firstIndex(of: 255) ?? bg.count
         n = min(n, 8)
         var sb = ""
+        var wide = false
         for i in 0..<n {
             let b = bg[i], f = i < fr.count ? fr[i] : 255
-            sb += (0...14).contains(b) ? String(b, radix: 16) : "f"
-            sb += (0...14).contains(f) ? String(f, radix: 16) : "f"
+            let bOk = (0...14).contains(b)
+            let fOk = f == 255 || (0...14).contains(f)
+            if !bOk || !fOk { wide = true }
+            sb += bOk ? String(b, radix: 16) : "f"
+            sb += f == 255 ? "f" : (fOk ? String(f, radix: 16) : "f")
         }
-        let m = n > 0 ? "#j,\(sb)" : "#j"
-        laneRaw = "车道 \(n) 条：背景 \(back)，推荐 \(select)（编码 \(sb)）"
+        var m: String
+        if wide {
+            var wsb = ""
+            for i in 0..<n {
+                let b = bg[i], f = i < fr.count ? fr[i] : 255
+                let bv = (0...23).contains(b) ? b : 255
+                let fv = (f == 255 || (0...23).contains(f)) ? f : 255
+                wsb += String(format: "%02x%02x", bv, fv)
+            }
+            m = n > 0 ? "#J,\(wsb)" : "#J"
+        } else {
+            m = n > 0 ? "#j,\(sb)" : "#j"
+        }
+        let mode = wide ? "宽" : "窄"
+        let shown = wide ? String(m.dropFirst(3)) : sb
+        laneRaw = "车道 \(n) 条：背景 \(back)，推荐 \(select)（\(mode)编码 \(shown)）"
         uiLaneImage = n > 0 ? CreateLaneInfoImageWithLaneInfo(back, select) : nil
         if m != lastLaneMsg {
             lastLaneMsg = m; BleLink.shared.send(m)

@@ -1,5 +1,35 @@
 import Foundation
 
+/// 驾车路线偏好（路线选项，默认「默认」）。对应高德导航 SDK 的多路线驾车策略：
+/// 默认 = 高德地图默认（躲避拥堵、路程较短、尽量缩短时间，策略 10）；其余四项为单选偏好。
+enum RoutePreference: Int, CaseIterable, Identifiable {
+    case standard = 0, avoidCongestion, avoidHighway, avoidCost, prioritiseHighway
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .standard: return "默认"
+        case .avoidCongestion: return "躲避拥堵"
+        case .avoidHighway: return "不走高速"
+        case .avoidCost: return "不走收费"
+        case .prioritiseHighway: return "高速优先"
+        }
+    }
+    /// 路线选项里的一行说明
+    var detail: String {
+        switch self {
+        case .standard: return "同高德地图默认：躲避拥堵、路程较短、尽量缩短时间"
+        case .avoidCongestion: return "按实时路况尽量避开拥堵路段"
+        case .avoidHighway: return "不走高速，可能走其他收费路段"
+        case .avoidCost: return "尽量少收费，优先免费道路"
+        case .prioritiseHighway: return "优先选择高速路段"
+        }
+    }
+    var usesAvoidCongestion: Bool { self == .avoidCongestion }
+    var usesAvoidHighway: Bool { self == .avoidHighway }
+    var usesAvoidCost: Bool { self == .avoidCost }
+    var prefersHighway: Bool { self == .prioritiseHighway }
+}
+
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
 /// 圆屏相关的设置（存在手机里，连上圆屏时发过去）
@@ -155,8 +185,73 @@ final class Settings: ObservableObject {
     @Published var nightDesc = ""                   // 例如“日出 06:12，日落 18:40”
     /// 现在用不用夜间配色（按上面的设置算出来的）；手机上的导航地图、选路线地图也跟着它切换白天 / 夜间样式
     @Published private(set) var paletteNight = false
-    /// 规划路线时不走高速（摩托车默认打开）
-    @Published var avoidHighway: Bool { didSet { ud.set(avoidHighway, forKey: "avoid_hw") } }
+    /// 驾车路线偏好（路线选项：默认 / 躲避拥堵 / 不走高速 / 不走收费 / 高速优先）；分享路线偏航重算也沿用
+    @Published var routePreference: RoutePreference { didSet { ud.set(routePreference.rawValue, forKey: "route_pref") } }
+
+    // MARK: - 车牌（我的 › 通用 › 车牌；存本机，算路时通过高德 AMapNaviVehicleInfo 规避限行）
+
+    /// 已配置车牌（本机 UserDefaults，JSON 存在 `plates_v1`）
+    @Published var plates: [PlateVehicle] = [] { didSet { savePlates() } }
+    /// 默认车牌 id（nil = 取列表第一块）
+    @Published var defaultPlateID: UUID? = nil { didSet { ud.set(defaultPlateID?.uuidString, forKey: "plate_default") } }
+    /// 本次规划的「车牌限行」开关与「本次使用」选择：只在内存里，每次进入规划页 resetPlanPlate() 回到默认车牌
+    @Published var planPlateRestricted = true
+    @Published var planPlateChoice: PlanPlateChoice = .followDefault
+
+    var defaultPlate: PlateVehicle? {
+        if let id = defaultPlateID, let p = plates.first(where: { $0.id == id }) { return p }
+        return plates.first
+    }
+
+    /// 本次算路实际生效的车牌：限行关闭 / 本次不使用 / 未配置车牌时为 nil
+    var activePlanPlate: PlateVehicle? {
+        guard planPlateRestricted, !plates.isEmpty else { return nil }
+        switch planPlateChoice {
+        case .followDefault: return defaultPlate
+        case .none: return nil
+        case .plate(let id): return plates.first(where: { $0.id == id }) ?? defaultPlate
+        }
+    }
+
+    /// 交给高德算路的载荷（NaviBridge.applyPlanPlate 在每次 calculateDriveRoute 前读取）
+    var activePlatePayload: (vehicleId: String, type: Int)? {
+        guard let p = activePlanPlate else { return nil }
+        return (p.vehicleId, p.amapType)
+    }
+
+    /// 进入规划页：有默认车牌就自动开启车牌限行并选默认车牌；手动关闭 / 临时换牌只在本次规划生效
+    func resetPlanPlate() {
+        planPlateRestricted = defaultPlate != nil
+        planPlateChoice = .followDefault
+    }
+
+    /// 新增或修改车牌；makeDefault = true 时设为默认车牌
+    func upsertPlate(_ plate: PlateVehicle, makeDefault: Bool) {
+        if let i = plates.firstIndex(where: { $0.id == plate.id }) { plates[i] = plate } else { plates.append(plate) }
+        if makeDefault || defaultPlateID == nil { defaultPlateID = plate.id }
+    }
+
+    func setDefaultPlate(_ id: UUID) {
+        guard plates.contains(where: { $0.id == id }) else { return }
+        defaultPlateID = id
+    }
+
+    /// 删除车牌：删的是默认车牌时自动顺延为第一块；删除空后默认 nil
+    func deletePlate(_ id: UUID) {
+        plates.removeAll { $0.id == id }
+        if defaultPlateID == id || (defaultPlateID != nil && !plates.contains(where: { $0.id == defaultPlateID })) {
+            defaultPlateID = plates.first?.id
+        }
+        if planPlateChoice == .plate(id) { planPlateChoice = .followDefault }
+    }
+
+    private func savePlates() {
+        if let data = try? JSONEncoder().encode(plates) {
+            ud.set(data, forKey: "plates_v1")
+        } else {
+            ud.removeObject(forKey: "plates_v1")
+        }
+    }
     @Published var curve: Bool { didSet { ud.set(curve, forKey: "map_curve"); BleLink.shared.send(curve ? "#Q,1" : "#Q,0") } }
     @Published var duck: Bool { didSet { ud.set(duck, forKey: "voice_duck") } }
     /// iOS v0.6 导航播报静音（导航画面上的按钮，下次还记得）
@@ -235,7 +330,13 @@ final class Settings: ObservableObject {
         tunnelAuto = ud.object(forKey: "tunnel_auto") as? Bool ?? true
         if let m = ud.object(forKey: "night_mode") as? Int { nightMode = m }
         else { nightMode = ud.bool(forKey: "night") ? 2 : 0 }       // 老版本的“夜间配色”开关：开 = 一直夜间
-        avoidHighway = ud.object(forKey: "avoid_hw") as? Bool ?? true
+        if let raw = ud.object(forKey: "route_pref") as? Int, let saved = RoutePreference(rawValue: raw) {
+            routePreference = saved
+        } else if ud.object(forKey: "avoid_hw") as? Bool == true {
+            routePreference = .avoidHighway     // 兼容旧版「不走高速」开关
+        } else {
+            routePreference = .standard         // 新装默认「默认」，同高德地图默认策略
+        }
         curve = ud.bool(forKey: "map_curve")
         duck = ud.object(forKey: "voice_duck") as? Bool ?? true
         voiceMuted = ud.bool(forKey: "nav_muted")
@@ -243,6 +344,11 @@ final class Settings: ObservableObject {
         mapSource = MapDefaults.source(ud)
         trail = ud.object(forKey: "map_trail") as? Int ?? 1
         clean = ud.bool(forKey: "clean_mode")
+        if let data = ud.data(forKey: "plates_v1"), let saved = try? JSONDecoder().decode([PlateVehicle].self, from: data) {
+            plates = saved
+        }
+        if let s = ud.string(forKey: "plate_default"), let id = UUID(uuidString: s) { defaultPlateID = id }
+        planPlateRestricted = defaultPlate != nil
     }
 
     private var brightTimer: Timer?

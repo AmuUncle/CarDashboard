@@ -176,6 +176,8 @@ struct RoutePlannerView: View {
     @State private var showHistory=false
     @State private var showSimulationSettings=false
     @State private var showRouteOptions=false
+    @State private var showPlatePicker=false
+    @State private var showPlateSettings=false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationView {
@@ -223,7 +225,12 @@ struct RoutePlannerView: View {
         .sheet(isPresented:$waypoints){RouteWaypointEditor(points:model.vias,near:model.start){points in model.vias=points}}
         .sheet(isPresented:$showHistory){MotorHistoryView(bicycle:model.mode == .bicycle){entry in model.load(entry)}}
         .sheet(isPresented:$login){MotorLoginView(page:nil)}
-        .onAppear {LocationService.shared.start()}
+        .sheet(isPresented:$showPlatePicker){PlatePickerSheet(onChange:{ model.inputsChanged() })}
+        .sheet(isPresented:$showPlateSettings){NavigationView{PlateSettingsView()}.navigationViewStyle(.stack)}
+        .onAppear {
+            LocationService.shared.start()
+            settings.resetPlanPlate()      // 每次进入规划页：按默认车牌重新开启限行（手动关闭 / 临换牌只对本次规划生效）
+        }
 
     }
     private var selectedRoute: MotorRoute? {model.routes.indices.contains(model.selected) ? model.routes[model.selected] : nil}
@@ -232,7 +239,18 @@ struct RoutePlannerView: View {
         DisclosureGroup(isExpanded:$showRouteOptions) {
             VStack(alignment:.leading,spacing:10) {
                 if model.usesDriving {
-                Toggle("不走高速",isOn:$settings.avoidHighway).onChange(of:settings.avoidHighway){_ in model.inputsChanged()}
+                    // 驾车路线偏好（单选）：默认 / 躲避拥堵 / 不走高速 / 不走收费 / 高速优先；默认选「默认」
+                    HStack {
+                        Text("路线偏好").font(.subheadline).foregroundColor(AppTheme.text)
+                        Spacer()
+                        Picker("路线偏好",selection:$settings.routePreference) {
+                            ForEach(RoutePreference.allCases) { p in Text(p.title).tag(p) }
+                        }
+                        .pickerStyle(.menu).labelsHidden().tint(ContentView.pink)
+                        .onChange(of:settings.routePreference){_ in model.inputsChanged()}
+                    }
+                    Text(settings.routePreference.detail).font(.caption2).foregroundColor(ContentView.sub)
+                    plateOptions
                 }
                 if model.mode == .bicycle && model.share == nil {
                     // 普通自行车路线默认官方骑行引擎；关闭后走网页兼容路线（显式选择，不静默切换）
@@ -240,9 +258,61 @@ struct RoutePlannerView: View {
                 }
             }.padding(.top,4)
         } label: {
-            Text("路线选项").font(.subheadline.weight(.semibold)).foregroundColor(AppTheme.text)
-                .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+            HStack {
+                Text("路线选项").font(.subheadline.weight(.semibold)).foregroundColor(AppTheme.text)
+                Spacer()
+                if model.usesDriving {
+                    Text(settings.routePreference.title).font(.caption).foregroundColor(ContentView.sub)
+                }
+            }
+            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
         }.tint(ContentView.pink)
+    }
+    /// 车牌限行：有默认车牌时每次进入规划自动开启并选默认车牌（resetPlanPlate）；可本次关闭，或临时换另一块车牌。
+    /// 改动后输入已变，需重新规划（开关与选牌都调用 model.inputsChanged()）。
+    @ViewBuilder private var plateOptions: some View {
+        Divider().opacity(0.4)
+        Toggle(isOn: Binding(
+            get: { settings.planPlateRestricted && settings.defaultPlate != nil },
+            set: { on in
+                settings.planPlateRestricted = on
+                if on && settings.planPlateChoice == .none { settings.planPlateChoice = .followDefault }
+                model.inputsChanged()
+            })) {
+            Text("车牌限行").font(.subheadline).foregroundColor(AppTheme.text)
+        }
+        .tint(AppTheme.accent)
+        .disabled(settings.plates.isEmpty)
+
+        if settings.plates.isEmpty {
+            HStack {
+                Text("未配置车牌，无法规避限行").font(.caption2).foregroundColor(ContentView.sub)
+                Spacer()
+                Button("去添加") { showPlateSettings = true }.font(.caption)
+            }
+        } else {
+            Button { showPlatePicker = true } label: {
+                HStack(spacing: 8) {
+                    Text("本次使用").font(.subheadline).foregroundColor(AppTheme.text)
+                    Spacer()
+                    if let p = settings.activePlanPlate {
+                        Text(p.display).font(.subheadline).monospaced().foregroundColor(AppTheme.text)
+                        if settings.planPlateChoice == .followDefault && settings.defaultPlate?.id == p.id {
+                            Text("默认").font(.caption2).foregroundColor(AppTheme.accent)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(AppTheme.accentSoft))
+                        }
+                    } else {
+                        Text("本次不使用").font(.subheadline).foregroundColor(ContentView.sub)
+                    }
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(ContentView.sub.opacity(0.7))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!settings.planPlateRestricted || settings.defaultPlate == nil)
+            .opacity(settings.planPlateRestricted && settings.defaultPlate != nil ? 1 : 0.45)
+        }
     }
     /// 模拟设置为次操作：档位按出行方式显示（自行车 10/20/30，机动车 60/100/120），
     /// 与开始模拟、途中循环调速共用 NavigationSpeed 同一策略。
