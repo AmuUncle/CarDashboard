@@ -163,3 +163,12 @@
 - **排版验算**：文字中心 y368、半高约 12 → y356…380，上距车道带底边 y346 约 10px、下距进度条顶（y400−6/2−边框 ≈ 394）约 14px；14 字符按 340px 缩放后最远角点距圆心约 217.2 < 233，不越圆屏。
 - **效果图**：`nav_lane3_ui.html` 同步把路名从 `drawEmptyRoad()` 提到 `render()` 公共层，字号 19→22、颜色 `#9ba2aa`→`#e4eaf4`，预设与输入框改为完整 `#CN` 引导句（如「进入 中山大道」「沿 环城高速 直行」）。
 - **静态**：`bin/figos lint navigate` 0 errors / 0 warnings；效果图 JS 语法 OK；`git diff --check` 干净。按铁律未编译、未烧录、未提交，待用户本地 `bin\figos sim` 与真机验收。
+
+## 15. 2026-12-30 不可走车道（255）改为红字「禁行」（用户反馈）
+
+用户反馈可变车道路口看到的不是文字而是「4 个短红线 + 1 个长红线」。核对：该图形是 `nl_block_cross()`（高德码 255/0xFF 的禁行叉），不是可变车道（23）的绘制；根因是 23 需 iOS 宽帧 `#J` 才能透传，旧版 App 把 >14 的码写成窄帧 `f`（0x0F），固件归一为 0xFF 走禁行叉分支。用户要求先把不可走车道从红色禁行叉改为红色「禁行」文字。
+
+- **绘制**：`navigate_lane3.c` `nl_lane_band()` 的 `blocked` 分支改为 `nl_lane_label(f, a, &geo, i, "禁行", NL_BLOCK)`；文字 cn24（`FIG_TYPE_CN_BODY_SMALL`）按车道宽自动缩放，固定红色 `NL_BLOCK = 0xff6b74`（绿底不适用，禁行车道恒深灰路面）。删除不再使用的 `nl_block_cross()` 与 `nl_lane_rect()`（无引用，避免 -Wunused-function）；`NL_BLOCK` 保留并改注释为「禁行红字」。
+- **字形**：已确认 `HarmonyOSSansSC-24.ttf` cmap 含「禁」「行」（全量 CJK 基本区），无需重新生成字库。
+- **效果图**：`docs/mockups/amap_lane_types.html` 的 `specialGlyphs('blocked')` 由 5 个透视矩形改为 `<text>禁行</text>`（`C_BLOCK` 红），同步页面说明与「固件实际」徽标文案。
+- **静态**：`bin/figos lint navigate` 0 errors / 0 warnings；`git diff --check` 干净；未编译、未烧录、未提交。

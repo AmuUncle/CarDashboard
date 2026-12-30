@@ -31,7 +31,7 @@ static const fig_color_t NL_ROAD       = NL_HEX(0x1c222c);   // figos-lint: allo
 static const fig_color_t NL_LANE_GREEN = NL_HEX(0x149e64);   // figos-lint: allow (推荐车道绿底)
 static const fig_color_t NL_LANE_ARROW = NL_HEX(0x3ceea4);   // figos-lint: allow (推荐车道绿箭头)
 static const fig_color_t NL_LANE_DIM   = NL_HEX(0x9ca2ac);   // figos-lint: allow (非推荐车道灰箭头 / 空态主转向箭头)
-static const fig_color_t NL_BLOCK      = NL_HEX(0xff6b74);   // figos-lint: allow (不可走车道禁行叉红)
+static const fig_color_t NL_BLOCK      = NL_HEX(0xff6b74);   // figos-lint: allow (不可走车道「禁行」红字)
 static const fig_color_t NL_EMPTY_EDGE = NL_HEX(0x7c8284);   // figos-lint: allow (无车道时空态路面外实线)
 static const fig_color_t NL_SEP        = NL_HEX(0xe4eaf4);   // figos-lint: allow (车道虚线)
 static const fig_color_t NL_EDGE       = NL_HEX(0xd4dae4);   // figos-lint: allow (车道外实线与底线)
@@ -453,27 +453,9 @@ static void nl_draw_shape(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, 
     }
 }
 
-/// 车道相对坐标矩形投影（x 为车道宽比例 -0.5..0.5，ly 为 52 单位纵坐标），用于公交车 / 禁行叉标记。
-static void nl_lane_rect(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, int lane,
-                         float xf0, float xf1, float ly0, float ly1, fig_color_t c)
-{
-    float q[8];
-    const float lx[4] = { xf0, xf1, xf1, xf0 };
-    const float ly[4] = { ly0, ly0, ly1, ly1 };
-    for (int i = 0; i < 4; i++) {
-        float y = geo->yv + (NL_GLYPH_CY - geo->yv) / (1.0f - (ly[i] / 26.0f) * NL_GLYPH_DEPTH);
-        float t = (y - NL_LANE_TOP) / (NL_LANE_BOT - NL_LANE_TOP);
-        float w = geo->wTop + (geo->wBot - geo->wTop) * t;
-        float cx = NL_LANE_XT0 + (NL_LANE_XB0 - NL_LANE_XT0) * t + (lane + 0.5f) * w;
-        q[2 * i]     = FIG_X(f, cx + lx[i] * w);
-        q[2 * i + 1] = FIG_Y(f, y);
-    }
-    fig_gfx_fill_poly(q, 4, c, a);   // figos-lint: allow (顶点已经 FIG_X/FIG_Y 变换)
-}
-
-/// 高德码 21 公交车道 / 23 可变车道：车道内直接写两字标签（「公交」/「可变」）。
+/// 高德码 21 公交车道 / 23 可变车道 / 255 不可走：车道内直接写两字标签（「公交」/「可变」/「禁行」）。
 /// 居中于车道中心纵深处，按该处车道宽自动缩字（1 车道约 22px 字高，8 车道缩到约 12px 仍留边）。
-/// 文字用 cn24（FIG_TYPE_CN_BODY_SMALL）：推荐车道白字叠绿底，非推荐灰字叠深灰路面。
+/// 文字用 cn24（FIG_TYPE_CN_BODY_SMALL）：推荐车道白字叠绿底，非推荐灰字叠深灰路面，禁行固定红字（NL_BLOCK）。
 static void nl_lane_label(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, int lane,
                           const char *text, fig_color_t c)
 {
@@ -485,16 +467,6 @@ static void nl_lane_label(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, 
     if (k > 0.95f) k = 0.95f;                           // 字高上限约 23px（同车道箭头主体高度）
     fig_text_style_t st = fig_text_scaled(base, k);
     fig_text_mid(&st, text, f, cx, NL_GLYPH_CY, c, a);
-}
-
-/// 高德码 255 不可走：透视禁行叉（四角斜臂 + 中心块）。
-static void nl_block_cross(const fig_xf_t *f, float a, const nl_lane_geo_t *geo, int lane)
-{
-    nl_lane_rect(f, a, geo, lane, -0.30f, -0.22f, -22.0f, -14.0f, NL_BLOCK);
-    nl_lane_rect(f, a, geo, lane,  0.22f,  0.30f,  14.0f,  22.0f, NL_BLOCK);
-    nl_lane_rect(f, a, geo, lane,  0.22f,  0.30f, -22.0f, -14.0f, NL_BLOCK);
-    nl_lane_rect(f, a, geo, lane, -0.30f, -0.22f,  14.0f,  22.0f, NL_BLOCK);
-    nl_lane_rect(f, a, geo, lane, -0.24f,  0.24f,  -4.0f,   4.0f, NL_BLOCK);
 }
 
 /// 沿透视边画虚线（9 实 6 空，参考坐标），用于可变车道边线。
@@ -610,8 +582,8 @@ static void nl_lane_band(const fig_xf_t *f, float a, const fig_guidance_t *g, co
             float lane[8] = { xt0, NL_LANE_TOP, xt1, NL_LANE_TOP, xb1, NL_LANE_BOT, xb0, NL_LANE_BOT };
             nl_fill_poly(f, a, lane, 4, roadFill);
         }
-        if (blocked) {
-            nl_block_cross(f, a, &geo, i);
+        if (blocked) {                                  // 不可走车道：红字「禁行」
+            nl_lane_label(f, a, &geo, i, "禁行", NL_BLOCK);
         } else if (bus) {                               // 公交车道：车道内写「公交」
             nl_lane_label(f, a, &geo, i, "公交", rec ? NL_WHITE : NL_LANE_DIM);
         } else if (var) {                               // 可变车道：虚线边线 + 车道内写「可变」
