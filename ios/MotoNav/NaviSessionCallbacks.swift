@@ -111,11 +111,17 @@ final class NaviSessionCallbacks: NSObject {
 
     @objc(driveManager:showCrossImage:)
     func mnCrossShow(_ m: AMapNaviDriveManager, image: UIImage?) {
+        let bg = UIApplication.shared.applicationState != .active
+        print("[cross-cb] show bg=\(bg) hasImage=\(image != nil) main=\(Thread.isMainThread) token=\(token)")
+        MapPipelineTrace.event("cross-cb-show", ["bg": bg, "hasImage": image != nil, "main": Thread.isMainThread, "token": token])
         deliver { bridge in bridge.mnCrossShow(m, image: image) }
     }
 
     @objc(driveManagerHideCrossImage:)
     func mnCrossHide(_ m: AMapNaviDriveManager) {
+        let bg = UIApplication.shared.applicationState != .active
+        print("[cross-cb] hide bg=\(bg) main=\(Thread.isMainThread) token=\(token)")
+        MapPipelineTrace.event("cross-cb-hide", ["bg": bg, "main": Thread.isMainThread, "token": token])
         deliver { bridge in bridge.mnCrossHide(m) }
     }
 

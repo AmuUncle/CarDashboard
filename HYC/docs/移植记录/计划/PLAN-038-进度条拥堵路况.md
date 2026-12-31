@@ -84,3 +84,22 @@
 - **联动**：同列表继续供 `#u` 与 `pushJam(list, total:)` 使用，二者与 `#NA` 的 `total_m` 保持同一里程基准；固件侧无需改动。
 - **测试桩**：`ios/tests/ride-ble-parity/check.py` 的 `AMapNaviDriveManager` 补 `getTrafficStatuses(withStartPosition:distance:)`。
 - **静态**：测试桩 `py_compile` OK、`git diff --check` 干净；未编译、未烧录、未提交，待用户重装 iOS App 真机验收。
+
+## 8. 2026-12-31 真机 jam=0 定位与三级数据源兜底（T-168）
+
+用户真机串口 `guidance` 快照：`jam=0`（未收到任何合法 96 桶 `#U`），说明 iOS 侧压根没发出 `#U,<96字符>`。
+定位：T-164 改为 `getTrafficStatuses(withStartPosition: 0, distance: Int32(total))`，恰好落在高德官方约束
+`startPosition + distance ∈ (0, routeLength]` 的边界；SDK 在该边界可能返回 nil/空，`pushTraffic` 随即发裸 `#U` 清空，
+于是固件始终 `jam=0`。另外高德 `AMapNaviTrafficBarView.updateTrafficBarWithTrafficStatuses:` 文档明确其光柱数组
+可来自 `getTrafficStatuses()` / `updateTrafficStatus` 回调，并非「仅当前道路」。
+
+修复（仅 iOS，固件协议与绘制不变）：
+- `pushTraffic` 三级兜底：① `getTrafficStatuses(withStartPosition: 0, distance: Int32(total - 1))` 避开边界；
+  ② `updateTrafficStatus` 回调数组；③ `getTrafficStatuses()`。任一非空即下发 `#u`/`#U`，全空才发裸 `#U`。
+- `pushJam` 以列表累计长度 `covered` 作为桶中心基准：当 `covered` 与 `total` 接近时等价于原绝对里程定位；
+  当列表只覆盖局部时按自身长度归一化，避免桶中心全部越界成全 0。
+- 诊断日志（Xcode 控制台）：`[traffic] cb n=... navigating=...`、`[traffic] src=... total=... n=... sum=... states=...`、
+  `[traffic] #U nb=96 non0=... head=...`、`[traffic] send #U 99 bytes` / `no list ... -> #U clear`。
+
+验收：重编 iOS 后开导航，看 Xcode `[traffic]` 日志确认 `src`、状态分布与 `non0`，再看表上 `guidance` 快照
+`jam=96` 且进度条前方出现黄/红/深红。若 `non0=0`（全程真畅通）属正常；若 `src=none` 再按日志进一步定位。

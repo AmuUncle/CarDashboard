@@ -508,6 +508,9 @@ final class BleLink: NSObject, ObservableObject {
         if parts > 4000 { return "数据过大，超出分片上限" }
         let total = data.count
         MapPipelineTrace.event("bulk-queued",["type":type,"id":id,"bytes":total,"parts":parts,"maxWrite":maxWrite,"payload":payload])
+        if (type == 8 || type == 9), UIApplication.shared.applicationState != .active {
+            print("[cross-ble] queued type=\(type) id=\(id) bytes=\(total) parts=\(parts) maxWrite=\(maxWrite)")
+        }
         var packets: [Data] = []
         for p in 0..<parts {
             let off = p * payload
@@ -597,6 +600,9 @@ final class BleLink: NSObject, ObservableObject {
                     lastBackpressureAt=now
                     MapPipelineTrace.event("bulk-backpressure",["canWithout":p.canSendWriteWithoutResponse,"needsResponse":responseRequired,"bulkQueued":bulkQ.queuedCount])
                 }
+                if bulkQ.hasData, UIApplication.shared.applicationState != .active {
+                    print("[cross-ble] idle canWithout=\(p.canSendWriteWithoutResponse) needsResponse=\(responseRequired) bulkQueued=\(bulkQ.queuedCount) commands=\(queue.count)")
+                }
                 return
             }
             guard writePacer.take(now: now) else {
@@ -617,6 +623,9 @@ final class BleLink: NSObject, ObservableObject {
                 let response = responses && (clockCommand || !rx.properties.contains(.writeWithoutResponse) || bulkBarrier.needsResponse(seq: seq, parts: parts,
                     retry: part.attempts > 1, commandReady: p.canSendWriteWithoutResponse))
                 traceBulk(part, event: "bulk-write", response: response)
+                if (part.type == 8 || part.type == 9), UIApplication.shared.applicationState != .active {
+                    print("[cross-ble] write type=\(part.type) id=\(part.id) seq=\(seq)/\(parts) response=\(response)")
+                }
                 if part.type==3,seq==parts-1 {mapMeter.tailIssued(id:part.id)}
                 if response {
                     bulkWriteSerial += 1; let serial = bulkWriteSerial

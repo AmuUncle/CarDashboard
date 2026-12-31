@@ -138,7 +138,22 @@ final class Settings {
     func resetTunnel() {}
     func updateTunnel(_ evidence: TunnelEvidence) { tunnelSamples.append(evidence) }
 }
-final class UIApplication { static let shared = UIApplication(); var isIdleTimerDisabled = false }
+enum UIApplicationState { case active, inactive, background }
+struct UIBackgroundTaskIdentifier: Equatable {
+    static let invalid = UIBackgroundTaskIdentifier(0)
+    let rawValue: Int
+    init(_ rawValue: Int) { self.rawValue = rawValue }
+}
+final class UIApplication {
+    static let shared = UIApplication()
+    var isIdleTimerDisabled = false
+    var applicationState: UIApplicationState = .active
+    var backgroundTimeRemaining: TimeInterval = 0
+    func beginBackgroundTask(withName: String? = nil, expirationHandler: (() -> Void)? = nil) -> UIBackgroundTaskIdentifier {
+        UIBackgroundTaskIdentifier(1)
+    }
+    func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {}
+}
 enum MotorRoutes { static func load(_ request: MotorRequest) async throws -> [MotorRoute] { [] } }
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }

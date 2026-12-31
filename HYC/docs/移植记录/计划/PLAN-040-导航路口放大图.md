@@ -103,3 +103,32 @@ PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x8
   → 刷圆角 → 替换（HUD 绘制接口不变）；`fig_bt_gatt.c` 路由 type 8/9；`FIG_CROSS_COARSE_MAX_WIRE=8192`。
   iOS `CrossImageEncoder.encodePair()` 一次渲染同时出粗图（3×3 块平均下采样 100×64）与全图；`NaviBridge` 先入
   type=9 再入 type=8（bulkQ 按 FIFO 发，粗图先到）。`#XH`/复位仍清一张图，与段数无关。
+- 2026-12-31 锁屏后不显示（诊断阶段）：后台定位已正确开启（`allowsBackgroundLocationUpdates=true` / `pausesLocationUpdatesAutomatically=false`，Info.plist 含 location/bluetooth-central/audio），编码器纯 CoreGraphics 不依赖前台 UIKit；联网核查高德官方文档/更新日志（V11.3.300）与社区资料：**未见任何「锁屏/后台不回调 showCrossImage」的官方声明或实测帖**，故不能预设 SDK 后台停发；改以 `[cross]` 日志判定实际断点（回调是否到达、image 是否 nil、编码/入队是否成功、后台是否被挂起）。`NaviBridge.mnCrossShow/mnCrossHide/sendCrossToWatch` 加 `[cross]` 诊断日志（前后台状态、图片尺寸、链路状态、编码与入队结果），后台收到图时 `beginBackgroundTask` 保活。待用户锁屏复验日志后决定是否改走「updateNaviInfo + 路线几何自绘路口示意图」（固件零改动，复用 bulk type=9/8）。
+
+## 9. 2026-12-31 锁屏后不显示：逐段排查矩阵（仅 iOS 日志，固件不变）
+
+按锁屏实测日志「走得最远的一段」定位断点，避免猜测：
+
+| 段 | 日志位置 | 判定 |
+|---|---|---|
+| A SDK 回调 | `NaviSessionCallbacks.mnCrossShow/Hide` 入口 `[cross-cb] show bg=... hasImage=... main=... token=...` | 无 `[cross-cb]` → 高德锁屏后未调 `showCrossImage:`；有但 `hasImage=false` → SDK 给了 nil |
+| B 主线程门控 | `[cross] show bg=... size=... ready=... verified=...` | 有 `[cross-cb]` 无 `[cross]` → `deliver` 主线程阻塞或 `acceptsCallback(token)` 拒绝 |
+| C 编码与入队 | `[cross] bgTask=... remain=...` / `encode failed` / `skip` / `drop stale` / `queued coarse=... fine=... ok=...` | 有 `show size=WxH` 无 `queued` → 后台编码失败、链路未就绪或代次作废 |
+| D BLE 后台写 | `BleLink.pump` / `sendBulk` 的 `[cross-ble] queued/idle/write` | 有 `queued` 无 `write` → 后台 `canSendWriteWithoutResponse=false` / backpressure / 主线程 `asyncAfter` 被挂起；见 `idle canWithout/needsResponse` |
+| E 固件接收 | 串口 `cross: rx id=.. bytes -> vN` 或 `XERR,*` | 有 `write` 无 `rx` → 固件侧接收问题；有 `XERR` → 按原因修 |
+
+本轮补齐 A/B 与 D 的日志缺口，并给 `[cross]` 加 `bgTask`/`backgroundTimeRemaining`；
+同步更新 `ios/tests/ride-ble-parity/check.py` 的 `UIApplication` 测试桩以覆盖新增属性/方法。
+仍保持 `[traffic]` 路况三级兜底改动未提交，待本轮一并编译验证。
+
+### 离线诊断（手机无法连电脑时）
+
+工程已有 `MapTraceReport` + `MapReportExportSheet`（设置页「地图显示问题」→「开始记录地图衔接」/「停止记录」/「分享衔接记录」），
+输出 `Documents/MotoNav-Diagnostics/map-timing-*.json`（最长 10 分钟，2048 事件，仅数值/布尔，无坐标与图片）。
+本轮把 `[cross-cb]` / `[cross]` / `[traffic]` 全部同步写入 `MapPipelineTrace.event`，并扩展 `MapTraceBuffer.allowed` 白名单，
+于是**不连电脑也能用一份 JSON 判定 A~D 段**：
+- `cross-cb-show` / `cross-cb-hide`（SDK 入口）、`cross-show` / `cross-hide`（主线程门控后）
+- `cross-bgtask` / `cross-skip` / `cross-encode-failed` / `cross-drop` / `cross-queued`（编码与入队）
+- `bulk-queued` / `bulk-write` / `bulk-backpressure` / `bulk-write-timeout` / `att-response`（type=9/8 的 BLE 写出）
+- `traffic-cb` / `traffic-src` / `traffic-U` / `traffic-send` / `traffic-none`（路况一并验收）
+E 段（固件是否解码成功）仍需串口 `cross: rx ...` / `XERR,*`；若 JSON 里 type=9/8 一笔 `bulk-write` 都没有即可直接判定手机侧问题。

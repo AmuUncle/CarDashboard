@@ -978,13 +978,33 @@ final class NaviBridge: NSObject, ObservableObject {
 
     /// 路况：只发不畅通的路段（2 缓行、3 拥堵、4 严重拥堵）："#u,起点米,终点米,状态,..."（米 = 离路线起点）
     /// 同时下发进度条路况桶 "#U,<hex>"（PLAN-038）；拿不到路况状态时清空桶，等下一次回调重发。
-    /// 注意：updateTrafficStatus 回调的 list / getTrafficStatuses() 只是「当前道路」的光柱（不含整条路线、
-    /// 起点也不是路线 0 米），因此统一按 [0, routeLength) 再查一次全线路况，保证 #u/#U 与 #NA 的里程基准一致。
-    private func pushTraffic(_ ignored: [AMapNaviTrafficStatus]? = nil) {
+    /// 数据源三级兜底（PLAN-038 §8）：① 主动查 [0, routeLength-1)（避开 startPosition+distance==routeLength
+    /// 的边界，SDK 取到边界时可能返回 nil）；② updateTrafficStatus 回调数组（高德 AMapNaviTrafficBarView
+    /// 即用此数组绘制全程光柱）；③ getTrafficStatuses()。任一拿到非空列表即下发，全空才清桶。
+    private func pushTraffic(_ callback: [AMapNaviTrafficStatus]? = nil) {
         lastTrafficAt = Date()
         let total = manager.naviRoute?.routeLength ?? cachedRouteLength
-        guard total > 0, let list = manager.getTrafficStatuses(withStartPosition: 0, distance: Int32(total)), !list.isEmpty
-        else { sendJam("#U"); return }
+        var list: [AMapNaviTrafficStatus]?
+        var src = "none"
+        if total > 1 {
+            let d = Int32(total - 1)
+            if let v = manager.getTrafficStatuses(withStartPosition: 0, distance: d), !v.isEmpty {
+                list = v; src = "query(\(d))"
+            }
+        }
+        if list == nil, let cb = callback, !cb.isEmpty { list = cb; src = "callback" }
+        if list == nil, let v = manager.getTrafficStatuses(), !v.isEmpty { list = v; src = "current" }
+        guard let list = list, total > 0 else {
+            print("[traffic] no list total=\(total) -> #U clear")
+            MapPipelineTrace.event("traffic-none", ["total": total, "clear": true])
+            sendJam("#U")
+            return
+        }
+        let sumLen = list.reduce(0) { $0 + max(0, $1.length) }
+        var dist: [Int: Int] = [:]
+        for o in list { let k = o.status.rawValue; dist[k, default: 0] += 1 }
+        print("[traffic] src=\(src) total=\(total) n=\(list.count) sum=\(sumLen) states=\(dist)")
+        MapPipelineTrace.event("traffic-src", ["total": total, "sum": sumLen, "index": list.count, "ready": BleLink.shared.isReady])
         var segs: [[Int]] = []
         var pos = 0
         for o in list {
@@ -1002,14 +1022,16 @@ final class NaviBridge: NSObject, ObservableObject {
             m += part
         }
         if m != lastTrafficMsg { lastTrafficMsg = m; BleLink.shared.send(m) }
-        pushJam(list, total: total)
+        pushJam(list, total: total, sumLen: sumLen)
     }
 
     /// 进度条路况桶（PLAN-038）：整条路线按里程等分 96 桶，每桶一个字符 '0' 畅通 / '1' 缓行 /
     /// '2' 拥堵 / '3' 严重拥堵，经 "#U,<hex>" 发给圆屏给进度条着色（桶数 = 固件 FIG_GUIDANCE_JAM_N）。
-    /// 桶中心里程落在哪个 AMapNaviTrafficStatus 路段就取该段状态；无列表或总长未知时发裸 "#U" 清空。
-    private func pushJam(_ list: [AMapNaviTrafficStatus], total: Int) {
-        guard total >= 300, !list.isEmpty else { sendJam("#U"); return }
+    /// 桶中心里程落在哪个 AMapNaviTrafficStatus 路段就取该段状态。若列表累计长度与 total 接近，按绝对
+    /// 里程定位；若明显小于 total（接口只返回局部光柱），按列表自身长度归一化，避免桶中心全部越界成全 0。
+    private func pushJam(_ list: [AMapNaviTrafficStatus], total: Int, sumLen: Int? = nil) {
+        let covered = sumLen ?? list.reduce(0) { $0 + max(0, $1.length) }
+        guard total >= 300, !list.isEmpty, covered > 0 else { sendJam("#U"); return }
         let nb = NaviBridge.jamBuckets
         let digit: [Character] = ["0", "1", "2", "3"]
         var chars = [Character](repeating: "0", count: nb)
@@ -1024,16 +1046,24 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         var si = 0
         for i in 0..<nb {
-            let c = Int((Double(i) + 0.5) * Double(total) / Double(nb))   // 桶中心里程（离路线起点，米）
+            let c = Int((Double(i) + 0.5) * Double(covered) / Double(nb))   // 桶中心（覆盖里程内按比例）
             while si < starts.count - 1 && c >= ends[si] { si += 1 }
             if c >= starts[si] && c < ends[si] && vals[si] > 0 { chars[i] = digit[vals[si]] }
         }
+        let non0 = chars.filter { $0 != "0" }.count
+        print("[traffic] #U nb=\(nb) non0=\(non0) head=\(String(chars.prefix(24)))")
+        MapPipelineTrace.event("traffic-U", ["nb": nb, "non0": non0])
         sendJam("#U," + String(chars))
     }
 
     /// 发一帧 "#U"（同内容不重发）；裸 "#U" 表示清空路况桶。
     private func sendJam(_ m: String) {
-        if m != lastJamMsg { lastJamMsg = m; BleLink.shared.send(m) }
+        if m != lastJamMsg {
+            lastJamMsg = m
+            BleLink.shared.send(m)
+            print("[traffic] send #U \(m.count) bytes")
+            MapPipelineTrace.event("traffic-send", ["bytes": m.count])
+        }
     }
 
     /// 圆屏上显示 / 收起 “REROUTING”（重新规划中，只在导航进行中）
@@ -1840,6 +1870,10 @@ extension NaviBridge {
 
     @objc(driveManager:showCrossImage:)
     func mnCrossShow(_ m: AMapNaviDriveManager, image: UIImage?) {
+        let bg = UIApplication.shared.applicationState != .active
+        let sz = image.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "nil"
+        print("[cross] show bg=\(bg) size=\(sz) ready=\(BleLink.shared.isReady) verified=\(BleLink.shared.verified)")
+        MapPipelineTrace.event("cross-show", ["bg": bg, "hasImage": image != nil, "ready": BleLink.shared.isReady, "verified": BleLink.shared.verified])
         // Native UI can consume this image and emit nil; only an explicit hide clears it.
         if let image = image {
             uiCrossImage = image
@@ -1849,6 +1883,9 @@ extension NaviBridge {
 
     @objc(driveManagerHideCrossImage:)
     func mnCrossHide(_ m: AMapNaviDriveManager) {
+        let bg = UIApplication.shared.applicationState != .active
+        print("[cross] hide bg=\(bg) sent=\(crossSentToWatch)")
+        MapPipelineTrace.event("cross-hide", ["bg": bg, "ready": BleLink.shared.isReady])
         uiCrossImage = nil
         dropCrossOnWatch()                   // PLAN-040：#XH，圆屏立刻撤下放大图卡片
     }
@@ -1859,14 +1896,39 @@ extension NaviBridge {
     /// 回主线程按顺序入 bulkQ（type=9 的包先 append，type=8 的包在后，FIFO 发完粗图才发全图）。
     /// 编码期间又来了新图 / 收起 / 会话结束（crossEncodeGen 变了）就丢弃旧结果。
     private func sendCrossToWatch(_ image: UIImage) {
-        guard BleLink.shared.isReady, BleLink.shared.verified else { return }
+        guard BleLink.shared.isReady, BleLink.shared.verified else {
+            print("[cross] skip: link not ready/verified")
+            MapPipelineTrace.event("cross-skip", ["ready": BleLink.shared.isReady, "verified": BleLink.shared.verified])
+            return
+        }
         crossEncodeGen &+= 1
         let gen = crossEncodeGen
+        // 后台/锁屏收到图时申请短暂执行时间，避免编码与 BLE 入队被系统立刻冻结
+        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        if UIApplication.shared.applicationState != .active {
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "cross-image") { }
+            let got = bgTask != .invalid
+            print("[cross] bgTask=\(got) remain=\(UIApplication.shared.backgroundTimeRemaining)")
+            MapPipelineTrace.event("cross-bgtask", ["bgTask": got, "remain": UIApplication.shared.backgroundTimeRemaining])
+        }
+        let finish = {
+            if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let pair = CrossImageEncoder.encodePair(image) else { return }
+            guard let pair = CrossImageEncoder.encodePair(image) else {
+                print("[cross] encode failed")
+                MapPipelineTrace.event("cross-encode-failed", ["gen": gen])
+                finish()
+                return
+            }
             DispatchQueue.main.async {
+                defer { finish() }
                 guard let self = self, self.crossEncodeGen == gen,
-                      BleLink.shared.isReady, BleLink.shared.verified else { return }
+                      BleLink.shared.isReady, BleLink.shared.verified else {
+                    print("[cross] drop stale/unready gen=\(gen)")
+                    MapPipelineTrace.event("cross-drop", ["gen": gen, "ready": BleLink.shared.isReady])
+                    return
+                }
                 self.crossCoarseId = (self.crossCoarseId + 1) & 0xFF
                 self.crossImageId = (self.crossImageId + 1) & 0xFF
                 let okCoarse = BleLink.shared.sendBulk(type: CrossImageEncoder.coarseBulkType,
@@ -1874,6 +1936,8 @@ extension NaviBridge {
                 let okFine = BleLink.shared.sendBulk(type: CrossImageEncoder.bulkType,
                                                      id: self.crossImageId, data: pair.fine) == nil
                 if okCoarse || okFine { self.crossSentToWatch = true }
+                print("[cross] queued coarse=\(pair.coarse.count)B fine=\(pair.fine.count)B ok=\(okCoarse)/\(okFine)")
+                MapPipelineTrace.event("cross-queued", ["coarse": pair.coarse.count, "fine": pair.fine.count, "okCoarse": okCoarse, "okFine": okFine, "gen": gen])
             }
         }
     }
@@ -1911,6 +1975,8 @@ extension NaviBridge {
     // 路况光柱更新
     @objc(driveManager:updateTrafficStatus:)
     func mnTraffic(_ m: AMapNaviDriveManager, status: [AMapNaviTrafficStatus]?) {
+        print("[traffic] cb n=\(status?.count ?? -1) navigating=\(navigating)")
+        MapPipelineTrace.event("traffic-cb", ["cbN": status?.count ?? -1, "navigating": navigating])
         if navigating { pushTraffic(status) }
     }
 }
