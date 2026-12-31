@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>导航 HUD · style 2 透视车道页 · 路口放大图（效果图）</title>
+<style>
+  :root { --bg:#090b10; --panel:#141821; --line:#283040; --text:#e7edf5; --dim:#8b96a8; --accent:#32e39a; --amber:#fcba3c; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:26px 32px 40px; background:radial-gradient(1200px 700px at 20% 0%, #141a26, var(--bg));
+         color:var(--text); font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  h1 { margin:0 0 4px; font-size:22px; letter-spacing:.5px; }
+  .sub { color:var(--dim); margin-bottom:18px; font-size:13px; max-width:1280px; }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:22px; }
+  .bar span.lbl { color:var(--dim); font-size:12.5px; margin-right:4px; }
+  button { background:#1c2330; color:var(--text); border:1px solid #303b4d; border-radius:9px;
+           padding:7px 12px; font-size:12.5px; cursor:pointer; transition:.15s; }
+  button:hover { border-color:#4d6280; background:#232c3c; }
+  button.on { border-color:var(--accent); color:#eafff5; background:#123629; }
+  .row { display:flex; gap:26px; flex-wrap:wrap; align-items:flex-start; }
+  .card { width:466px; flex:none; }
+  .stage { width:466px; height:466px; border-radius:50%; position:relative;
+           box-shadow:0 24px 70px rgba(0,0,0,.75), 0 0 0 1px #262b33, 0 0 0 10px #0c0e12; }
+  svg { display:block; width:466px; height:466px; }
+  .meta { margin-top:16px; }
+  .meta h2 { margin:0 0 4px; font-size:15px; color:#dfe8f3; }
+  .meta .tag { display:inline-block; font-size:11px; color:#0d1a12; background:var(--accent);
+               border-radius:5px; padding:1px 7px; margin-left:8px; vertical-align:2px; font-weight:600; }
+  .meta .tag.dim { background:#2a3342; color:#9fb0c6; }
+  .meta p { margin:6px 0 0; color:#9aa7b9; font-size:12.5px; }
+  .meta ul { margin:8px 0 0; padding-left:18px; color:#9aa7b9; font-size:12.5px; }
+  .meta li { margin:2px 0; }
+  .meta b { color:#dfe8f3; font-weight:600; }
+  .note { margin-top:24px; padding:12px 14px; border-left:2px solid var(--accent);
+          background:rgba(50,227,154,.06); color:#a8b6c8; font-size:12px; border-radius:0 8px 8px 0; max-width:1500px; }
+  .note b { color:#dbe6f4; }
+  .foot { margin-top:12px; color:#6f7b8d; font-size:11.5px; max-width:1500px; }
+</style>
+</head>
+<body>
+<h1>导航 HUD · style 2「透视车道页」· 路口放大图效果图</h1>
+<div class="sub">只改 style 2（<code>apps/navigate/navigate_lane3.c</code>）：style 0 大箭头页、style 1 极简新版保持原样不动。<br>
+466×466 圆屏，高德「路口放大图」经 BLE 下发后在 style 2 上让位显示；放大图为示意矢量图，真机显示的是手机下发的高德位图（16 色 4bpp + RLE，300×192 约 8 KB）。</div>
+
+<div class="bar">
+  <span class="lbl">场景</span>
+  <button data-preset="0" class="on">左转 280 m · 3 车道</button>
+  <button data-preset="1">右转 80 m · 近距</button>
+  <button data-preset="2">直行 600 m · 无车道</button>
+  <button data-preset="3">左转 420 m · 5 车道</button>
+</div>
+
+<div class="row" id="row"></div>
+
+<div class="note">
+  <b>style 2 原有元素：</b>顶部距离（y=68）· 左上灯数胶囊（64,106 78×46）· 右上限速红圈（356,92 r23）· 大转向箭头（居中 233,168，2.2×）· 透视车道带（y256–346，顶 141–325 / 底 65–401）· 路名行（y=368）· 底部行程进度（y=400，宽 160）· 外圈琥珀倒计时环（r=222，非直行且 ≤500 m，≤100 m 加粗）。<br>
+  <b>三案共同点：</b>放大图只替换中部「要走的形状」——即让位给一张图，<b>顶部距离、外圈倒计时环、底部进度条永不让位</b>；hide 帧 / 超时 / 到达 / 退出导航时 0.2 s 内切回现状页。三案差别只在「哪些元素让位」。
+</div>
+<div class="foot">效果图允许矢量/渐变；固件实施为 RGB565 不透明平涂 + 圆角裁切（图内文字条用深色实底），无半透明全屏叠层、无动态内存分配。</div>
+
+<script>
+const S = { dir:'L', dist:280, lanes:3, rec:0, road:'进入 中山大道', lights:1, prog:0.42, cam:80 };
+const PRESETS = [
+  { dir:'L', dist:280, lanes:3, rec:0, road:'进入 中山大道',     lights:1, prog:0.42, cam:80 },
+  { dir:'R', dist:80,  lanes:3, rec:2, road:'进入 建设路',       lights:0, prog:0.78, cam:80 },
+  { dir:'S', dist:600, lanes:0, rec:0, road:'沿 环城高速 直行', lights:3, prog:0.30, cam:0  },
+  { dir:'L', dist:420, lanes:5, rec:1, road:'进入 滨海大道',     lights:2, prog:0.55, cam:80 },
+];
+const C = {
+  white:'#ffffff', ink:'#000000', capsule:'#0c1214', corner:'#3c464c', track:'#2c2e2c',
+  amber:'#fcba3c', green:'#39d97e', red:'#f4222c', outline:'#a4a2a4',
+  road:'#1c222c', laneGreen:'#149e64', laneArrow:'#3ceea4', laneDim:'#9ca2ac',
+  sep:'#e4eaf4', edge:'#d4dae4', roadText:'#e4eaf4',
+  todo:'#0cca6c', done:'#9cb6cc', border:'#d4d6e4', mark:'#2462cc',
+};
+const CX = 233, CY = 233, RING_R = 222;
+const NUM_FONT = "'Arial Black','Arial','Segoe UI',sans-serif";
+const CN_FONT  = "'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif";
+
+const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+const distText = m => m >= 1000 ? (m/1000).toFixed(1) : String(m);
+const distUnit = m => m >= 1000 ? 'km' : 'm';
+const nearNow = st => st.dir !== 'S' && st.dist <= 100;
+
+/* ---------- 通用件 ---------- */
+function ring(st) {
+  if (st.dir === 'S' || st.dist > 500) return '';
+  const r = RING_R, frac = (500 - st.dist)/500, near = nearNow(st);
+  const p = a => [CX + r*Math.sin(a*Math.PI/180), CY - r*Math.cos(a*Math.PI/180)];
+  const a1 = clamp(frac,0,1)*360 - 0.01;
+  const [x1,y1] = p(a1);
+  return `<circle cx="${CX}" cy="${CY}" r="${r}" fill="none" stroke="${C.track}" stroke-width="6"/>` +
+         `<path d="M ${CX} ${CY-r} A ${r} ${r} 0 ${a1>180?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}" fill="none" stroke="${C.amber}" stroke-width="${near?9:6}"/>`;
+}
+function topDist(st) {
+  const t = `${distText(st.dist)} ${distUnit(st.dist)}`;
+  return `<text x="${CX}" y="68" text-anchor="middle" dominant-baseline="central"
+            font-family="${NUM_FONT}" font-weight="800" font-size="46" fill="${C.white}">${t}</text>`;
+}
+function lightBadge(st) {
+  if (st.lights < 0) return '';
+  return `<rect x="64" y="106" width="78" height="46" rx="12" fill="${C.corner}"/>
+          <rect x="65.5" y="107.5" width="75" height="43" rx="10.5" fill="${C.capsule}"/>
+          <circle cx="76" cy="114" r="4.5" fill="${C.red}"/>
+          <circle cx="76" cy="127" r="4.5" fill="${C.amber}"/>
+          <circle cx="76" cy="140" r="4.5" fill="${C.green}"/>
+          <text x="112" y="129" text-anchor="middle" dominant-baseline="central"
+                font-family="${NUM_FONT}" font-weight="700" font-size="27" fill="${C.white}">${st.lights}</text>`;
+}
+function limitBadge(st) {
+  if (st.cam <= 0) return '';
+  return `<circle cx="356" cy="92" r="23" fill="${C.red}"/>
+          <circle cx="356" cy="92" r="17.5" fill="${C.ink}"/>
+          <text x="356" y="92" text-anchor="middle" dominant-baseline="central"
+                font-family="${NUM_FONT}" font-weight="800" font-size="22" fill="${C.white}">${st.cam}</text>`;
+}
+function progress(frac) {
+  const w = 160, h = 6, x0 = CX - w/2, y0 = 400 - h/2, px = x0 + clamp(frac,0,1)*w;
+  return `<rect x="${x0-1.5}" y="${y0-1.5}" width="${w+3}" height="${h+3}" rx="5.5" fill="${C.border}"/>
+          <rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="${C.todo}"/>
+          <rect x="${x0}" y="${y0}" width="${Math.max(0,px-x0)}" height="${h}" rx="4" fill="${C.done}"/>
+          <circle cx="${px-1.25}" cy="400" r="8.5" fill="${C.outline}"/>
+          <circle cx="${px-1.25}" cy="400" r="7" fill="${C.white}"/>
+          <path d="M ${px-5} 394.5 L ${px+3.5} 400 L ${px-5} 405.5 Z" fill="${C.mark}"/>`;
+}
+function roadLine(st) {
+  if (!st.road) return '';
+  return `<text x="${CX}" y="368" text-anchor="middle" dominant-baseline="central"
+            font-family="${CN_FONT}" font-size="24" fill="${C.roadText}">${st.road}</text>`;
+}
+
+/* ---------- 大箭头（车道组合字形 2.2×，居中 233,168） ---------- */
+const SHAPES = {
+  1: [ ['r',-3.3,3.3,-12,26], ['t',-11,-12, 11,-12, 0,-26] ],
+  2: [ ['r',-3.3,3.3,-6,26], ['r',-14,3.3,-9,-3], ['t',-14,-16, -14,4, -28,-6] ],
+  4: [ ['r',-3.3,3.3,-6,26], ['r',-3.3,14,-9,-3], ['t',14,-16, 14,4, 28,-6] ],
+  8: [ ['r',-3.3,3.3,-8,26], ['r',-16,-13,-13,-7.5, 0,0], ['r',-16,-13,-11,4, 0,0], ['t',-18.5,4, -8.5,4, -13.5,19] ],
+};
+function bigArrow(st, color) {
+  if (st.dir === 'A') {
+    return `<circle cx="233" cy="168" r="42" fill="${color}"/><circle cx="233" cy="168" r="21" fill="#000"/><circle cx="233" cy="168" r="10" fill="${color}"/>`;
+  }
+  let flags = 1, rot = 0, offx = 0;
+  if (st.dir === 'L') flags = 2;
+  else if (st.dir === 'R') flags = 4;
+  else if (st.dir === 'U') { flags = 8; offx = 7.6; }
+  else if (st.dir === 'SL') rot = -45;
+  else if (st.dir === 'SR') rot = 45;
+  const rad = rot*Math.PI/180, cr = Math.cos(rad), sr = Math.sin(rad);
+  const pt = (lx, ly) => {
+    const x = (lx + offx), y = ly;
+    const rx = x*cr - y*sr, ry = x*sr + y*cr;
+    return [233 + rx*2.2, 168 + ry*2.2];
+  };
+  const parts = (SHAPES[flags] || SHAPES[1]).map(p => {
+    if (p[0] === 'r') {
+      const [, x0,x1,y0,y1] = p;
+      const q = [pt(x0,y0), pt(x1,y0), pt(x1,y1), pt(x0,y1)].map(v=>v.map(n=>n.toFixed(1)).join(',')).join(' ');
+      return `<polygon points="${q}" fill="${color}"/>`;
+    }
+    const [, x0,y0,x1,y1,x2,y2] = p;
+    const q = [pt(x0,y0), pt(x1,y1), pt(x2,y2)].map(v=>v.map(n=>n.toFixed(1)).join(',')).join(' ');
+    return `<polygon points="${q}" fill="${color}"/>`;
+  });
+  return parts.join('');
+}
+
+/* ---------- 透视车道带（y256–346） ---------- */
+const LT = 256, LB = 346, XT0 = 141, XT1 = 325, XB0 = 65, XB1 = 401;
+function laneGlyph(cx, yc, f, col) {
+  // 直行字形：杆 -12..26，头 -26..-12，半宽 11
+  const P = (lx,ly)=>`${(cx+lx*f).toFixed(1)},${(yc+ly*f).toFixed(1)}`;
+  return `<polygon points="${P(-3.3,-12)} ${P(3.3,-12)} ${P(3.3,26)} ${P(-3.3,26)}" fill="${col}"/>
+          <polygon points="${P(-11,-12)} ${P(11,-12)} ${P(0,-26)}" fill="${col}"/>`;
+}
+function laneBand(st) {
+  const n = st.lanes;
+  const road = `<polygon points="${XT0},${LT} ${XT1},${LT} ${XB1},${LB} ${XB0},${LB}" fill="${C.road}"/>`;
+  if (n <= 0) {
+    const f = 0.72;
+    const edge = `<g stroke="${C.outline}" stroke-width="2" fill="none">
+        <line x1="${XT0}" y1="${LT}" x2="${XB0}" y2="${LB}"/>
+        <line x1="${XT1}" y1="${LT}" x2="${XB1}" y2="${LB}"/>
+        <line x1="${XB0-3}" y1="${LB}" x2="${XB1+3}" y2="${LB}"/>
+      </g>`;
+    return road + laneGlyph(CX, 305, f, C.laneDim) + edge;
+  }
+  const nn = Math.min(8, n);
+  const wTop = (XT1 - XT0)/nn, wBot = (XB1 - XB0)/nn;
+  let s = road;
+  // 推荐车道绿底
+  const i = (st.rec >= 0 && st.rec < nn) ? st.rec : -1;
+  if (i >= 0) {
+    const xt0 = XT0 + i*wTop, xt1 = xt0 + wTop, xb0 = XB0 + i*wBot, xb1 = xb0 + wBot;
+    s += `<polygon points="${xt0},${LT} ${xt1},${LT} ${xb1},${LB} ${xb0},${LB}" fill="${C.laneGreen}"/>`;
+  }
+  // 虚线分隔
+  for (let k = 1; k < nn; k++) {
+    const xt = XT0 + k*wTop, xb = XB0 + k*wBot;
+    for (let j = 0; j < 5; j++) {
+      const t0 = 0.04 + j*0.19, t1 = t0 + 0.11;
+      s += `<line x1="${xt + (xb-xt)*t0}" y1="${LT + (LB-LT)*t0}" x2="${xt + (xb-xt)*t1}" y2="${LT + (LB-LT)*t1}" stroke="${C.sep}" stroke-width="2"/>`;
+    }
+  }
+  s += `<g fill="none" stroke="${C.edge}" stroke-width="2.2">
+          <line x1="${XT0}" y1="${LT}" x2="${XB0}" y2="${LB}"/>
+          <line x1="${XT1}" y1="${LT}" x2="${XB1}" y2="${LB}"/>
+          <line x1="${XB0-3}" y1="${LB}" x2="${XB1+3}" y2="${LB}"/>
+        </g>`;
+  // 车道箭头
+  for (let k = 0; k < nn; k++) {
+    const t = (305 - LT)/(LB - LT);
+    const w = wTop + (wBot - wTop)*t;
+    const cx = XT0 + (XB0 - XT0)*t + (k + 0.5)*w;
+    const f = clamp(w/54, 0.42, 1.05);
+    const rec = k === i;
+    s += laneGlyph(cx, 305, f, rec ? C.laneArrow : C.laneDim);
+  }
+  return s;
+}
+
+/* ---------- 示意放大图（300×192） ---------- */
+function crossArt(dir) {
+  const road = '#343f55', edge = '#9aa6bb', dash = '#b9c2d2';
+  let art = `
+    <rect width="300" height="192" fill="#0d1522"/>
+    <g fill="#16202f">
+      <rect x="-6" y="-6" width="86" height="58" rx="6"/><rect x="220" y="-6" width="86" height="58" rx="6"/>
+      <rect x="-6" y="148" width="86" height="50" rx="6"/><rect x="220" y="148" width="86" height="50" rx="6"/>
+      <rect x="228" y="8" width="44" height="30" rx="4" fill="#1b2738"/><rect x="14" y="160" width="40" height="26" rx="4" fill="#1b2738"/>
+      <rect x="232" y="158" width="36" height="24" rx="4" fill="#1b2738"/>
+    </g>
+    <rect x="108" y="-10" width="84" height="212" fill="${road}"/>
+    <rect x="-10" y="62" width="160" height="76" fill="${road}"/>
+    <g stroke="${edge}" stroke-width="2" fill="none">
+      <line x1="108" y1="-10" x2="108" y2="62"/><line x1="108" y1="138" x2="108" y2="202"/>
+      <line x1="192" y1="-10" x2="192" y2="202"/>
+      <line x1="-10" y1="62" x2="106" y2="62"/><line x1="-10" y1="138" x2="106" y2="138"/>
+    </g>
+    <g stroke="${dash}" stroke-width="2" stroke-dasharray="12 12" opacity=".55">
+      <line x1="150" y1="8" x2="150" y2="52"/><line x1="150" y1="150" x2="150" y2="188"/>
+      <line x1="170" y1="10" x2="170" y2="54"/><line x1="170" y1="144" x2="170" y2="190"/>
+      <line x1="128" y1="146" x2="128" y2="190"/>
+      <line x1="12" y1="82" x2="60" y2="82"/><line x1="12" y1="118" x2="60" y2="118"/>
+    </g>`;
+  if (dir === 'S') {
+    art += `<path d="M150 196 L150 16" fill="none" stroke="#1f6fff" stroke-width="18" stroke-linecap="round"/>
+            <path d="M150 196 L150 40" fill="none" stroke="#57a0ff" stroke-width="5" stroke-linecap="round"/>
+            <path d="M150 6 L172 44 L128 44 Z" fill="#ffffff"/>`;
+  } else if (dir === 'U') {
+    art += `<path d="M180 196 L180 104 A 30 30 0 0 0 120 104 L120 150" fill="none" stroke="#1f6fff" stroke-width="18" stroke-linecap="round"/>
+            <path d="M120 160 L100 140 L140 140 Z" fill="#ffffff"/>`;
+  } else {
+    const flip = dir === 'R';
+    const g = `transform="${flip ? 'translate(300,0) scale(-1,1)' : ''}"`;
+    art += `<g ${g}>
+              <path d="M150 196 L150 116 Q150 98 132 98 L34 98" fill="none" stroke="#1f6fff" stroke-width="18" stroke-linecap="round"/>
+              <path d="M150 190 L150 118 Q150 100 132 100 L52 100" fill="none" stroke="#57a0ff" stroke-width="5" stroke-linecap="round"/>
+              <path d="M10 98 L42 78 L42 118 Z" fill="#ffffff"/>
+            </g>`;
+  }
+  return art;
+}
+let clipSeq = 0;
+function crossCard(x, y, w, h, r, dir) {
+  const id = 'clip' + (++clipSeq);
+  return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/></clipPath>
+          <g clip-path="url(#${id})">
+            <g transform="translate(${x},${y}) scale(${w/300},${h/192})">${crossArt(dir)}</g>
+          </g>
+          <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="2"/>`;
+}
+
+/* ---------- style 2 屏幕（mode: none / A / B / C） ---------- */
+function screenStyle2(st, mode) {
+  const near = nearNow(st);
+  let s = `<circle cx="${CX}" cy="${CY}" r="${CX}" fill="${C.ink}"/>`;
+  s += ring(st);
+  s += topDist(st);
+  if (mode !== 'C') { s += lightBadge(st); s += limitBadge(st); }
+  if (mode === 'none' || mode === 'B') s += bigArrow(st, near ? C.amber : C.white);
+  if (mode === 'none') s += laneBand(st);
+  if (mode === 'A') s += crossCard(83, 158, 300, 192, 26, st.dir);
+  if (mode === 'B') s += crossCard(111, 226, 244, 156, 24, st.dir);
+  if (mode === 'C') s += crossCard(59, 111, 348, 222, 34, st.dir);
+  if (mode === 'none' || mode === 'A') s += roadLine(st);
+  s += progress(st.prog);
+  return s;
+}
+
+/* ---------- 页面 ---------- */
+const CARDS = [
+  { mode:'none', title:'现状 · style 2 透视车道页', tag:'对照', tagCls:'dim',
+    notes:['无放大图时的既有版式：顶部距离、左右角标、大箭头（168）、透视车道带（256–346）、路名（368）、进度（400）、外圈倒计时环。',
+           '放大图不出现（无图 / 已收起 / 超时）时，style 2 完全保持这一页。'] },
+  { mode:'A', title:'方案 A · 大箭头 + 车道带一起让位（推荐）', tag:'推荐',
+    notes:['放大图 300×192 居中偏下（y 158–350），<b>同时替掉大箭头和透视车道带</b>——箭头和车道本来就是这张图里的内容。',
+           '保留：顶部距离、左上灯数胶囊、右上限速、路名、底部进度、外圈倒计时环（全部原位不动）。',
+           '信息最完整、圆屏不打架；大图 300 px 宽，立交/多岔路口细节清楚。'] },
+  { mode:'B', title:'方案 B · 保留大箭头，车道带位换图', tag:'保守',
+    notes:['大箭头原位保留（近距 ≤100 m 变琥珀色照旧），只把透视车道带（y256–346）换成 244×156 的圆角图，放在 y 226–382。',
+           '让位：车道带、路名行（被图占据）；保留：距离、角标、箭头、进度、外圈。',
+           '图偏小、且箭头与图表达同一件事；收益是视觉连续性最好，几乎没有页面跳变。'] },
+  { mode:'C', title:'方案 C · 沉浸大图', tag:'最大图',
+    notes:['放大图 348×222 铺满中段（y 111–333，占屏约 75% 宽），让位：大箭头、车道带、左右角标、路名。',
+           '只保留顶部距离、底部进度条和外圈倒计时环——近距时外圈琥珀弧最醒目，像手机上的路口大图。',
+           '图最大最沉浸；代价是灯数/限速角标暂时看不到，退出放大图后立即恢复。'] },
+];
+
+function render() {
+  document.getElementById('row').innerHTML = CARDS.map(c => `
+    <div class="card">
+      <div class="stage"><svg viewBox="0 0 466 466" xmlns="http://www.w3.org/2000/svg">${screenStyle2(S, c.mode)}</svg></div>
+      <div class="meta">
+        <h2>${c.title}<span class="tag ${c.tagCls||''}">${c.tag}</span></h2>
+        <ul>${c.notes.map(n=>`<li>${n}</li>`).join('')}</ul>
+      </div>
+    </div>`).join('');
+}
+
+function applyPreset(i) {
+  document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', +b.dataset.preset === i));
+  Object.assign(S, PRESETS[i]);
+  render();
+}
+document.querySelectorAll('[data-preset]').forEach(btn => { btn.onclick = () => applyPreset(+btn.dataset.preset); });
+const qp = new URLSearchParams(location.search);
+if (qp.has('p')) applyPreset(+qp.get('p') || 0); else applyPreset(0);
+</script>
+</body>
+</html>

@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "fig_cruise.h"                              // demo: the HUD reads the next road name from cruise's #CN
+#include "fig_cross.h"                               // PLAN-040: 导航复位时一并撤下路口放大图
 #include "fig_clock.h"                               // arrival: the wall clock + remaining seconds
 #include "fig_os.h"
 #include "settings.h"                                // nav.style：导航 HUD 样式的持久化（用户选择开机沿用）
@@ -529,6 +530,7 @@ void fig__guidance_reset(void)
     s_lanetest_label[0] = '\0';
     s_arrived = false;                                    // 结束提示与倒计时一并取消
     s_arrived_at = 0;
+    fig__cross_clear();                                   // PLAN-040：会话结束/断连/解绑都经这里，放大图一并撤下
     s_version++;
 }
 

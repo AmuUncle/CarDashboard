@@ -1,0 +1,93 @@
+# PLAN-040 导航路口放大图（仅 style 2 透视车道页）
+
+- 状态：待验收
+- 验收：待验收
+- 负责人：助手实施 / 用户真机验收
+- 关联：PLAN-034（style 2 透视车道页）、PLAN-025（导航 HUD）
+- 效果图：`HYC/docs/mockups/nav_cross_image_ui.html`（+ `.png`，方案 A）
+
+## 1. 目标与范围
+
+把 iOS 高德导航回调 `showCrossImage:` 给到的「路口放大图」送到表上显示。用户定稿：
+
+- **只改 style 2**（`apps/navigate/navigate_lane3.c`）；style 0（MotoNav 大箭头页）、style 1（极简版）保持原样不动。
+- 视觉选 **方案 A「主行替换」**：放大图 300×192 卡片（x=83, y=158，圆角 26 px）顶替「大箭头 + 透视车道带」；
+  顶部距离（y=68）、左上灯数胶囊、右上限速、路名行（y=368）、底部进度（y=400）、外圈琥珀倒计时环（r=222）全部原位保留。
+- 图只存 **PSRAM**（RGB565 115200 B），不写 flash；无图 / `#XH` / 到达 / 复位（断连、UNPAIR、`C`、退出收尾）即回落到原版式。
+
+## 2. 协议
+
+### 2.1 BLE bulk（`M` 帧，type=8）
+
+沿用 `BleLink.sendBulk` 的分片格式（`M type id parts seq total off payload`，15 字节头），type=8 由 HYC 新增的
+`fig_cross.c` 接收（其余 type 仍走 `fig_userbg.c`）。载荷布局（小端）：
+
+| 偏移 | 内容 |
+|---|---|
+| 0..1 | 宽 = 300 |
+| 2..3 | 高 = 192 |
+| 4 | 位深 = 4（16 色） |
+| 5 | 格式版本 = 1 |
+| 6..7 | 保留 0 |
+| 8..39 | 16 个 RGB565 调色板项（不足补 0） |
+| 40.. | PackBits 压缩的 4bpp 打包字节流（高半字节在前，展开 28800 字节） |
+
+PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x80..0xFF` → 后跟 1 字节，重复 `(c-0x80+2)` 次。
+最坏（不可压）约 29.1 KB（上限 `FIG_CROSS_MAX_WIRE = 32768`，iOS `maxPayload = 32000`）；示意图约 4~10 KB。
+固件整包收齐后一次性解码（约 1~3 ms），成功回 `K,8,<id>`，失败回 `XERR,<原因>` + `K,8,<id>`。
+
+### 2.2 文本帧
+
+- `#XH`（3 字节）：手机收起放大图（`mnCrossHide` / 会话复位）→ 固件 `fig__cross_clear()`。
+- 复位：`fig__guidance_reset()` 内调用 `fig__cross_clear()`，覆盖断连 / UNPAIR / 手机 `C` / 到达收尾 / 离开导航页。
+
+## 3. 改动清单
+
+### 固件（HYC）
+
+| 文件 | 改动 |
+|---|---|
+| `components/figos/include/fig_cross.h`（新） | 常量 `FIG_CROSS_BULK_TYPE=8`、`FIG_CROSS_W/H=300×192`、`FIG_CROSS_MAX_WIRE=32768`；API `fig__cross_feed()` / `fig_cross_pixels()` / `fig_cross_version()` / `fig__cross_clear()` |
+| `components/figos/sys/fig_cross.c`（新） | 分片重组（PGM 位图 512 B，`parts ≤ 4096`）、流式 PackBits 解码到 PSRAM RGB565、四角按 r=26 刷黑（页面黑底等价圆角）、新图解码成功才替换旧图并 `s_version++`；`#XH`/复位释放位图 |
+| `components/figos/bt/fig_bt_gatt.c` | `'M'` 路由：`data[1]==8` → `fig__cross_feed`，其余 → `fig__userbg_feed`；新增 `#XH` 文本分支 |
+| `components/figos/sys/fig_guidance.c` | `fig__guidance_reset()` 末尾调 `fig__cross_clear()` |
+| `apps/navigate/navigate_lane3.c` | 新增 `nl_cross_visible()`（有图 + `fig_guidance_active()` + 未到达）、`nl_cross_card()`（`fig_image_draw_rgb565` token=图版本号）；`nav_lane3_draw()` 有图时只画卡片，否则画原大箭头 + 车道带；其余绘制（环、距离、角标、路名、进度）不变 |
+| `components/figos/CMakeLists.txt`、`tools/host/Makefile` | 源列表加入 `sys/fig_cross.c` |
+
+### iOS（MotoNav）
+
+| 文件 | 改动 |
+|---|---|
+| `MotoNav/CrossImageEncoder.swift`（新） | `CrossImageEncoder.encode(UIImage) -> Data?`：等比适配 300×192（底色 `#0d1522`）→ 中位切分 16 色（RGB565）→ 最近邻映射 → 4bpp 打包 → PackBits → 载荷；`bulkType=8`、`maxPayload=32000` |
+| `MotoNav/NaviBridge.swift` | `mnCrossShow`：`uiCrossImage = image` 后 `sendCrossToWatch(image)`（后台线程编码，`crossEncodeGen` 代次防旧图覆盖，回主线程 `sendBulk(type: 8, id: 递增, data:)`）；`mnCrossHide` 与 `resetState()` 调 `dropCrossOnWatch()`（代次 +1，曾下发过则 `send("#XH")`） |
+| `MotoNav.xcodeproj/project.pbxproj` | 四处注册 `CrossImageEncoder.swift` |
+
+## 4. 验收标准
+
+1. 固件串口看到 `I (...) cross: rx id=<n> <bytes> bytes -> v<k>`，随后 iOS 侧 bulk 队列完成（无 `XERR`）。
+2. style 2 导航页：收到图后放大图 300×192 圆角卡片出现在 (83,158)–(383,350)，大箭头与透视车道带消失；
+   顶部距离、左灯数胶囊、右限速、底部路名、进度条、外圈倒计时环仍正常。
+3. 收起（高德 `hideCrossImage`、导航结束、断连）后立即回到原 style 2 版式（大箭头 + 车道带），底面无残留。
+4. style 0 / style 1 页面完全不受影响（收到 type=8 帧也不显示）。
+5. 换图（同一路口不同帧 / 下一路口）：卡片更新为新图，无闪烁残影。
+
+## 5. 真机验证步骤
+
+1. **固件**：`HYC` 下正常 `idf.py -p COMx build flash monitor`（新增了源文件，重新 build 即可；分区表未变，无需 fullclean）。
+2. **iOS**：Xcode 重新编译安装（新文件已进工程），连表配对、开高德导航。
+3. HYC 导航页点按切到 **style 2**（布局循环 0→1→2，或 `guidance style 2`）。
+4. 选一个会出路口放大图的路口（多岔 / 立交 / 复杂左转），临近路口时高德触发 `showCrossImage:`；
+   看表上是否出图、串口是否见 `cross: rx ...`。
+5. 过路口后高德 `hideCrossImage:` → 表上恢复原版式；串口可见 `#XH` 生效（无日志也可从画面确认）。
+6. 若画面不对：看 iOS 上 `uiCrossImage` 是否非 nil（手机页有路口图 → 回调已触发）；看固件串口有无 `XERR,*`。
+
+## 6. 记录
+
+- 2026-12-31：效果图 `nav_cross_image_ui.html` 出三案（A 大箭头+车道带一起让位 / B 保留箭头只换车道带 / C 沉浸大图），
+  用户选 **方案 A** 并要求一次性把固件 + iOS 都写完，一起真机验证。
+- 2026-12-31：固件 `fig_cross.{h,c}`、gatt 路由与 `#XH`、guidance 复位清理、`navigate_lane3.c` 方案 A 卡片；
+  iOS `CrossImageEncoder.swift` + `NaviBridge` 下发/收起 + pbxproj 注册。静态：`bin/figos lint navigate` 0 errors/0 warnings；
+  PackBits 编解码用节点脚本闭环验证（flat 28800→448 B、worst 29025 B、边界 129 连重复/128 字面全通过）。
+  按铁律助手未编译、未烧录、未提交，待用户本地编译两端后真机验收。
+- 说明：固件不做距离阈值，**是否显示完全由高德的 show/hide 回调驱动**（手机发图即显示，`#XH` 即收起），
+  避免与高德自身时机打架；所有会话结束路径（到达 `A` 后 `in_nav=false`、`C`、断开、UNPAIR）都会收起并释放位图。

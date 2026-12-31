@@ -10,6 +10,7 @@
 #include "fig_weather.h"
 #include "fig_cruise.h"
 #include "fig_guidance.h"
+#include "fig_cross.h"
 #include "fig_userbg.h"
 #include "logring.h"
 
@@ -602,7 +603,12 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
 
     // PLAN-015: binary bulk frames ('M') are not text; hand them to the user-background receiver before the
     // string commands below (they contain NUL bytes and must never go through strtok/strncmp).
-    if (data[0] == 'M') { fig__userbg_feed(data, len); return; }
+    // PLAN-040: bulk type=8 is the navigation cross image (fig_cross.c); every other type stays with userbg.
+    if (data[0] == 'M') {
+        if (len >= 2 && data[1] == FIG_CROSS_BULK_TYPE) fig__cross_feed(data, len);
+        else fig__userbg_feed(data, len);
+        return;
+    }
 
     char text[FIG_BT_RXQ_MAX + 1];
     memcpy(text, data, len);
@@ -623,6 +629,12 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
         if (fig_guidance_arrived()) return;
         fig__guidance_reset();
         fig__app_request_close("navigate");             // manual end sends only "C", never "A,0"
+        return;
+    }
+
+    // PLAN-040: 手机高德收起路口放大图（mnCrossHide）→ 立刻撤下 style 2 的放大图卡片。
+    if (len == 3 && memcmp(text, "#XH", 3) == 0) {
+        fig__cross_clear();
         return;
     }
 

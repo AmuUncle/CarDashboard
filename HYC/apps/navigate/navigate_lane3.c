@@ -1,4 +1,6 @@
 // 导航 HUD 样式 2「透视车道页」（PLAN-034）：顶部距离 + 大转向箭头、中部透视车道带、
+// PLAN-040：高德路口放大图到达时（fig_cross，bulk type=8），放大图 300×192 卡片顶替大箭头 + 车道带（方案 A），
+// 其余元素（顶部距离、左右角标、路名、进度、外圈）原位保留；无图/收起/超时即回落原版式。
 // 左上角 #G 红绿灯角标、右上角电子眼限速、底部全程进度与外圈进度环。
 // 与 navigate.c 的 MotoNav 大箭头页（style 0）、navigate_minimal.c（style 1）并存，
 // 由 fig__guidance_style() 分发调用；本文件只负责绘制与圆环状态，不定义 fig_screen_t / fig_app_t，
@@ -15,6 +17,9 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "fig_cross.h"     // PLAN-040：路口放大图（300×192 RGB565，PSRAM）
+#include "fig_image.h"     // fig_image_draw_rgb565
 
 // ----- 本页独立色板（R/B = 8n+4，G = 4m+2 的 RGB565 平涂电平） -----
 #define NL_HEX(h)   { (((h) >> 16) & 255) / 255.0f, (((h) >> 8) & 255) / 255.0f, ((h) & 255) / 255.0f }
@@ -61,6 +66,9 @@ static const fig_color_t NL_JAM_HARD   = NL_HEX(0x941e1c);   // figos-lint: allo
 #define NL_PROG_W     160.0f
 #define NL_PROG_H       6.0f
 #define NL_PROG_R       4.0f     // 进度线（及底轨）圆角半径
+// PLAN-040 路口放大图卡片（方案 A）：300×192 居中偏下，同时顶替大箭头与透视车道带；圆角由解码端刷黑
+#define NL_CROSS_X     83.0f
+#define NL_CROSS_Y    158.0f
 
 static float nl_clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -764,6 +772,23 @@ void nav_lane3_step(float dt)
     nl_anim_update();
 }
 
+// ---------- 路口放大图（PLAN-040 方案 A） ----------
+
+/// 放大图是否顶替主行：导航会话进行中（非到达、数据不过期）且已收到有效图。style 2 独有。
+static bool nl_cross_visible(const fig_guidance_t *g)
+{
+    return g && fig_cross_pixels() && fig_guidance_active() && !fig_guidance_arrived();
+}
+
+/// 画放大图卡片：位图 300×192，圆角 26 px 在解码时已把四角刷黑（页面黑底）；token 用图版本号，换图即让静止层重画。
+static void nl_cross_card(const fig_xf_t *f, float a)
+{
+    const uint8_t *px = fig_cross_pixels();
+    if (!px) return;
+    fig_image_draw_rgb565(f, px, FIG_CROSS_W, FIG_CROSS_H, NL_CROSS_X, NL_CROSS_Y, a,
+                          (int)(fig_cross_version() & 0x7FFFFFFFu));
+}
+
 // ---------- 静止层 ----------
 
 void nav_lane3_draw(const fig_xf_t *f, float a)
@@ -786,8 +811,13 @@ void nav_lane3_draw(const fig_xf_t *f, float a)
     const fig_cruise_now_t *n = fig_cruise_now();
     bool near = !strcmp(g->dir, "S") ? false : g->dist <= NL_NEAR_M;
     nl_rings(f, a, g, n, s_ring_shown, s_ring_active);
-    nl_big_arrow(f, a, g->dir, near ? NL_AMBER : NL_WHITE);
-    nl_lane_band(f, a, g, n);
+    if (nl_cross_visible(g)) {
+        // PLAN-040 方案 A：放大图顶替大箭头 + 透视车道带；顶部距离、两角标、路名、进度、外圈原位不动
+        nl_cross_card(f, a);
+    } else {
+        nl_big_arrow(f, a, g->dir, near ? NL_AMBER : NL_WHITE);
+        nl_lane_band(f, a, g, n);
+    }
     nl_road_line(f, a, n);   // T-156: 有/无车道都显示 #CN 引导原句（走查时让位给用例标注）
     nl_lanetest_caption(f, a);
 }

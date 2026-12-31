@@ -619,7 +619,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
         lastLaneMsg = ""; lastTrafficMsg = ""; lastJamMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
-        uiLaneImage = nil; uiCrossImage = nil
+        uiLaneImage = nil; uiCrossImage = nil; dropCrossOnWatch()   // PLAN-040：会话复位顺手撤下放大图
         suggestRoute = nil; uiSuggestMin = 0; suggestTimer?.invalidate()
         uiDir = ""; uiDist = -1; uiRoad = ""; extraInfo = ""
     }
@@ -1371,6 +1371,11 @@ final class NaviBridge: NSObject, ObservableObject {
     private var bootSplashUploadId = 0
     static let bootSplashUploadType = 7   // 固件 fig_userbg.c：'M' 帧 type=7 → HYCS 槽，下次开机生效
 
+    // PLAN-040 路口放大图下发（bulk type=8，仅 style 2 显示；属性必须在类体内，扩展里不能放存储属性）
+    private var crossImageId = 0
+    private var crossEncodeGen = 0
+    private var crossSentToWatch = false
+
     /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,7,<id> 由 BleLink 的分片队列消化）。
     func uploadBootSplash(_ rgb565: Data) {
         guard BleLink.shared.isReady, BleLink.shared.verified else {
@@ -1835,12 +1840,45 @@ extension NaviBridge {
     @objc(driveManager:showCrossImage:)
     func mnCrossShow(_ m: AMapNaviDriveManager, image: UIImage?) {
         // Native UI can consume this image and emit nil; only an explicit hide clears it.
-        if let image = image { uiCrossImage = image }
+        if let image = image {
+            uiCrossImage = image
+            sendCrossToWatch(image)          // PLAN-040：路口放大图下发圆屏（bulk type=8）
+        }
     }
 
     @objc(driveManagerHideCrossImage:)
     func mnCrossHide(_ m: AMapNaviDriveManager) {
         uiCrossImage = nil
+        dropCrossOnWatch()                   // PLAN-040：#XH，圆屏立刻撤下放大图卡片
+    }
+
+    // MARK: - PLAN-040 路口放大图下发（bulk type=8；固件仅 style 2 显示，图只存 PSRAM 不写 flash）
+
+    /// 后台线程把 UIImage 压成 300×192、16 色 4bpp + RLE（约 4~10 KB），回主线程发送；
+    /// 编码期间又来了新图 / 收起 / 会话结束（crossEncodeGen 变了）就丢弃旧结果。
+    private func sendCrossToWatch(_ image: UIImage) {
+        guard BleLink.shared.isReady, BleLink.shared.verified else { return }
+        crossEncodeGen &+= 1
+        let gen = crossEncodeGen
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let data = CrossImageEncoder.encode(image) else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.crossEncodeGen == gen,
+                      BleLink.shared.isReady, BleLink.shared.verified else { return }
+                self.crossImageId = (self.crossImageId + 1) & 0xFF
+                if BleLink.shared.sendBulk(type: CrossImageEncoder.bulkType, id: self.crossImageId, data: data) == nil {
+                    self.crossSentToWatch = true
+                }
+            }
+        }
+    }
+
+    /// 收起圆屏上的放大图：作废正在编码的图；曾下发过才发 #XH（避免无谓文本帧）。
+    private func dropCrossOnWatch() {
+        crossEncodeGen &+= 1
+        guard crossSentToWatch else { return }
+        crossSentToWatch = false
+        if BleLink.shared.isReady, BleLink.shared.verified { BleLink.shared.send("#XH") }
     }
 
     // 巡航：道路设施（可能也带摄像头）、前方电子眼、巡航信息
