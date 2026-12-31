@@ -23,6 +23,7 @@
 #include "fig_dialog.h"
 #include "fig_icons.h"
 #include "fig_text.h"
+#include "fig_weather.h"                     // fig_weather_ready (PLAN-045 缺天气兜底请求)
 #include "figos.h"                           // fig__cruise_reset / fig__guidance_reset / fig__app_request_close
 #include "logring.h"
 
@@ -439,6 +440,22 @@ static void battery_report(uint32_t now)
     }
 }
 
+// PLAN-045: the board has no weather snapshot (RAM-only, cleared on every reboot) -> ask the App for one
+// every 10 s while the authenticated link is live and the App is actually online. "T,WR" is a text-only
+// weather request: the App replays its cached #W/#WX or fetches the API, without the seven B image slots
+// (HYC parses neither B frames nor the MotoNav weather page's "T,W" image replay).
+static uint32_t s_wx_ask_ms;
+static void weather_ask_pump(uint32_t now)
+{
+    if (fig_weather_ready() || !fig_bt_connected || !fig_bt_authenticated ||
+        !fig_bt_tx_subscribed() || !fig_bt_app_online()) {
+        s_wx_ask_ms = 0;                    // link lost / snapshot arrived: next chance asks immediately
+        return;
+    }
+    if (s_wx_ask_ms && now - s_wx_ask_ms < 10000U) return;
+    if (fig_bt_notify((const uint8_t *)"T,WR", 4) == 0) s_wx_ask_ms = now;   // failed notify retries next frame
+}
+
 void fig_bt_tick(void)
 {
     uint32_t now = now_ms();
@@ -468,6 +485,7 @@ void fig_bt_tick(void)
     }
 
     battery_report(now);
+    weather_ask_pump(now);                // PLAN-045: 10 s weather ask while the snapshot is missing
 
     if (s_pair_alert_open && !fig_alert_up()) {
         s_pair_alert_open = false;                // the user dismissed it; a later passkey can open a new one

@@ -63,11 +63,27 @@ final class Weather: ObservableObject {
     // MARK: - PLAN-074 主动推送驱动入口（App 侧主导天气节奏，固件不再轮询 T,W）
 
     /// 认证成功后调用：立即推一次，不受 30min 节流限制（仍走 request 的 busy/重试/定位守卫）。
+    /// PLAN-045：先把内存里上次成功生成的 #W/#WX（及文字图片）重放一次，让刚重启/刚认证的板子
+    /// 立刻有天气，不依赖此刻的定位与网络；随后再 force 拉一次最新数据覆盖。
     /// 注意：这里不写 lastAutoPushAt——若此刻定位未就绪，request 会 return，需让下一条定位回调兜底补推；
     /// 真正的推送锚点在 build() 成功处记录，避免认证失败/未就绪时把 30min 窗口空耗掉。
     func pushOnAuthenticated() {
         guard !host.isEmpty, !key.isEmpty else { return }
+        if !messages.isEmpty { push() }             // PLAN-045：认证即重放缓存（含文字图，MotoNav 固件需要）
         request(force: true)
+    }
+
+    /// PLAN-045：板子 T,WR 兜底请求（缺天气时每 10s 一次）。
+    /// 有有效缓存只重放 #W/#WX 两条文本帧，不带 7 张 B 文字图片（HYC 不解析 B 帧）；
+    /// 无缓存或已过 cacheLifetime 走常规 request(force:false)，由定位/网络守卫与 build() 决定是否调 API。
+    /// 不动 T,W（MotoNav 固件滑到天气页的即时请求，仍会补发文字图片）。
+    func onDeviceWeatherAsk() {
+        guard !host.isEmpty, !key.isEmpty else { return }
+        if !messages.isEmpty && Date().timeIntervalSince(lastAt) < cacheLifetime {
+            for message in messages { BleLink.shared.send(message) }
+            return
+        }
+        request(force: false)
     }
 
     /// 定位回调驱动（仿 TelemetryReporter.handle）：距上次推送 30min 到期或失败 30s 后重试。
