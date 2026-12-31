@@ -91,3 +91,6 @@ PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x8
   按铁律助手未编译、未烧录、未提交，待用户本地编译两端后真机验收。
 - 说明：固件不做距离阈值，**是否显示完全由高德的 show/hide 回调驱动**（手机发图即显示，`#XH` 即收起），
   避免与高德自身时机打架；所有会话结束路径（到达 `A` 后 `in_nav=false`、`C`、断开、UNPAIR）都会收起并释放位图。
+- 2026-12-31 真机复验：图上下颠倒。原因：`CrossImageEncoder.renderRGB` 在 `CGContext.draw(cgImage)` 前又做了
+  `translateBy(0,h)+scaleBy(1,-1)` 翻转，而直接位图上下文绘制 cgImage 本来顶行就在内存首行，结果被翻成底行在前。
+  已去掉翻转；固件侧 `fig_image_draw_rgb565` / `fig_cross.c` 行序无需改动。

@@ -79,8 +79,8 @@ enum CrossImageEncoder {
         ctx.setFillColor(red: 13.0 / 255.0, green: 21.0 / 255.0, blue: 34.0 / 255.0, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
         ctx.interpolationQuality = .high
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: 1, y: -1)
+        // 直接 CGBitmapContext + CGContext.draw(cgImage) 时，CGImage 顶行落在内存首行（即输出正立）。
+        // 之前多做了 translateBy(0,h)+scaleBy(1,-1) 的 UIKit 式翻转，导致下发到圆屏的图上下颠倒——已去掉。
         let iw = CGFloat(cg.width), ih = CGFloat(cg.height)
         guard iw > 0, ih > 0 else { return nil }
         let s = min(CGFloat(w) / iw, CGFloat(h) / ih)
