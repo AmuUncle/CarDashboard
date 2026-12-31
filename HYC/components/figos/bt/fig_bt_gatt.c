@@ -603,9 +603,11 @@ void fig_bt_handle_message(const uint8_t *data, uint16_t len)
 
     // PLAN-015: binary bulk frames ('M') are not text; hand them to the user-background receiver before the
     // string commands below (they contain NUL bytes and must never go through strtok/strncmp).
-    // PLAN-040: bulk type=8 is the navigation cross image (fig_cross.c); every other type stays with userbg.
+    // PLAN-040: bulk type=8 (fine 300×192) / type=9 (coarse 100×64) are the navigation cross image (fig_cross.c);
+    // every other type stays with userbg.
     if (data[0] == 'M') {
-        if (len >= 2 && data[1] == FIG_CROSS_BULK_TYPE) fig__cross_feed(data, len);
+        if (len >= 2 && (data[1] == FIG_CROSS_BULK_TYPE || data[1] == FIG_CROSS_BULK_COARSE_TYPE))
+            fig__cross_feed(data, len);
         else fig__userbg_feed(data, len);
         return;
     }

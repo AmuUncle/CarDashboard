@@ -1,6 +1,7 @@
 // PLAN-040: 导航路口放大图接收与解码。见 include/fig_cross.h 的载荷布局说明。
 // 只在帧循环（BLE 文本/bulk 分发处）里调用，不做 IRQ 工作；解码在整包收齐后一次完成（约 1~3 ms），
 // 结果放进 PSRAM 的 RGB565 位图（115200 B），旧图在新图解码成功后才释放，失败保留旧图。
+// 两段式：type=9 粗图（100×64）解码后 3× 最近邻放大成 300×192 先显示；type=8 全图（300×192）随后替换。
 #include "fig_cross.h"
 
 #include <math.h>
@@ -20,8 +21,8 @@ int fig_bt_notify(const uint8_t *data, uint16_t len);   // HOST stub in fig_crui
 
 #define CROSS_OFF_PAL   8                                  // 8 字节头之后是调色板
 #define CROSS_OFF_RLE   40                                 // 8 + 16×2
-#define CROSS_PACKED    (FIG_CROSS_W * FIG_CROSS_H / 2)    // 28800 个打包字节
-#define CROSS_PIX_BYTES (FIG_CROSS_W * FIG_CROSS_H * 2)    // 115200 字节 RGB565
+#define CROSS_PIX_BYTES (FIG_CROSS_W * FIG_CROSS_H * 2)    // 115200 字节 RGB565（输出位图）
+#define CROSS_COARSE_PIX_BYTES (FIG_CROSS_COARSE_W * FIG_CROSS_COARSE_H * 2)   // 12800 字节粗图暂存
 #define CROSS_CORNER_R  26                                 // 与效果图卡片圆角一致
 
 static uint8_t *s_wire;                                    // PSRAM 收包暂存（FIG_CROSS_MAX_WIRE）
@@ -57,23 +58,23 @@ static void send_text(const char *s)
     fig_bt_notify((const uint8_t *)s, (uint16_t)strlen(s));
 }
 
-static void ack_frame(int id)
+static void ack_frame(int type, int id)
 {
     char b[16];
-    snprintf(b, sizeof b, "K,%d,%d", FIG_CROSS_BULK_TYPE, id);
+    snprintf(b, sizeof b, "K,%d,%d", type, id);
     send_text(b);
 }
 
-static void fail(int id, const char *reason)
+static void fail(int type, int id, const char *reason)
 {
-    CROSS_LOG("fail id=%d reason=%s", id, reason);
+    CROSS_LOG("fail type=%d id=%d reason=%s", type, id, reason);
     char b[24];
     snprintf(b, sizeof b, "XERR,%s", reason);
     send_text(b);
-    ack_frame(id);
+    ack_frame(type, id);
 }
 
-// ---- PackBits 流式解码：不额外开 28800 B 展开缓冲，按需吐字节 ----
+// ---- PackBits 流式解码：不额外开展开缓冲，按需吐字节 ----
 
 typedef struct {
     const uint8_t *p, *end;
@@ -128,16 +129,18 @@ static void mask_corners(uint8_t *px)
     }
 }
 
-static bool decode_into(uint8_t *dst, const uint8_t *wire, uint32_t total)
+/// 把 w×h 的 4bpp+RLE 载荷解成 RGB565 位图（小端，行优先）。不刷圆角（由调用方决定）。
+static bool decode_into(uint8_t *dst, const uint8_t *wire, uint32_t total, int w, int h)
 {
     if (total < CROSS_OFF_RLE + 2) return false;
-    if (rd16(wire) != FIG_CROSS_W || rd16(wire + 2) != FIG_CROSS_H) return false;
+    if (rd16(wire) != (uint16_t)w || rd16(wire + 2) != (uint16_t)h) return false;
     if (wire[4] != 4 || wire[5] != 1) return false;
     uint16_t pal[16];
     for (int i = 0; i < 16; i++) pal[i] = rd16(wire + CROSS_OFF_PAL + (size_t)i * 2);
     rle_t r = { wire + CROSS_OFF_RLE, wire + total, 0, 0, 0 };
     uint8_t *out = dst;
-    for (int i = 0; i < CROSS_PACKED; i++) {
+    const int packed = w * h / 2;
+    for (int i = 0; i < packed; i++) {
         int b = rle_next(&r);
         if (b < 0) return false;
         uint16_t p0 = pal[(b >> 4) & 0x0F];
@@ -146,25 +149,56 @@ static bool decode_into(uint8_t *dst, const uint8_t *wire, uint32_t total)
         out[2] = (uint8_t)(p1 & 0xFF); out[3] = (uint8_t)(p1 >> 8);
         out += 4;
     }
-    mask_corners(dst);
     return true;
+}
+
+/// 粗图 100×64 → 300×192 最近邻放大（3×3）。约 0.5~1 ms。
+static void upscale_coarse(const uint8_t *src, uint8_t *dst)
+{
+    const int s = FIG_CROSS_COARSE_SCALE;
+    for (int y = 0; y < FIG_CROSS_H; y++) {
+        const uint8_t *srow = src + (size_t)(y / s) * FIG_CROSS_COARSE_W * 2;
+        uint8_t *drow = dst + (size_t)y * FIG_CROSS_W * 2;
+        for (int sx = 0; sx < FIG_CROSS_COARSE_W; sx++) {
+            const uint8_t *sp = srow + (size_t)sx * 2;
+            uint8_t lo = sp[0], hi = sp[1];
+            uint8_t *dp = drow + (size_t)sx * s * 2;
+            for (int k = 0; k < s; k++) {
+                dp[0] = lo; dp[1] = hi;
+                dp += 2;
+            }
+        }
+    }
+}
+
+/// 用新解码的位图替换当前图（旧图此时才释放），版本号加一。
+static void adopt(uint8_t *dst)
+{
+    if (s_pixels) free(s_pixels);
+    s_pixels = dst;
+    s_ready = true;
+    s_version++;
 }
 
 bool fig__cross_feed(const uint8_t *data, uint16_t len)
 {
-    if (!data || len < 15 || data[0] != 'M' || data[1] != FIG_CROSS_BULK_TYPE) return false;
+    if (!data || len < 15 || data[0] != 'M') return false;
+    const int type = data[1];
+    const bool coarse = (type == FIG_CROSS_BULK_COARSE_TYPE);
+    if (type != FIG_CROSS_BULK_TYPE && !coarse) return false;
+    const uint32_t max_wire = coarse ? FIG_CROSS_COARSE_MAX_WIRE : FIG_CROSS_MAX_WIRE;
     int id = data[2];
     uint16_t parts = rd16(data + 3), seq = rd16(data + 5);
     uint32_t total = rd32(data + 7), off = rd32(data + 11);
     uint16_t chunk = (uint16_t)(len - 15);
-    if (total < CROSS_OFF_RLE + 2 || total > FIG_CROSS_MAX_WIRE || parts == 0 || parts > 4096 || seq >= parts) {
-        fail(id, "size");
+    if (total < CROSS_OFF_RLE + 2 || total > max_wire || parts == 0 || parts > 4096 || seq >= parts) {
+        fail(type, id, "size");
         return true;
     }
-    if (off > total || chunk > total - off) { fail(id, "size"); return true; }
+    if (off > total || chunk > total - off) { fail(type, id, "size"); return true; }
     if (!s_wire) {
         s_wire = psram_alloc(FIG_CROSS_MAX_WIRE);
-        if (!s_wire) { fail(id, "alloc"); return true; }
+        if (!s_wire) { fail(type, id, "alloc"); return true; }
     }
     if (s_id != (uint8_t)id || s_total != total || s_parts != parts) {
         memset(s_wire, 0, FIG_CROSS_MAX_WIRE);          // 新一次传输：旧分片和位图全部作废
@@ -180,19 +214,34 @@ bool fig__cross_feed(const uint8_t *data, uint16_t len)
     if (s_got < parts) return true;
 
     s_id = 0; s_total = 0; s_parts = 0; s_got = 0;
-    uint8_t *dst = psram_alloc(CROSS_PIX_BYTES);
-    if (!dst) { fail(id, "alloc"); return true; }
-    if (!decode_into(dst, s_wire, total)) {
-        free(dst);
-        fail(id, "decode");
-        return true;
+    if (coarse) {
+        // 粗图：先解到 100×64 暂存 → 放大到 300×192 → 刷圆角 → 直接替换（细图随后覆盖）
+        uint8_t *small = psram_alloc(CROSS_COARSE_PIX_BYTES);
+        if (!small) { fail(type, id, "alloc"); return true; }
+        if (!decode_into(small, s_wire, total, FIG_CROSS_COARSE_W, FIG_CROSS_COARSE_H)) {
+            free(small);
+            fail(type, id, "decode");
+            return true;
+        }
+        uint8_t *dst = psram_alloc(CROSS_PIX_BYTES);
+        if (!dst) { free(small); fail(type, id, "alloc"); return true; }
+        upscale_coarse(small, dst);
+        free(small);
+        mask_corners(dst);
+        adopt(dst);
+    } else {
+        uint8_t *dst = psram_alloc(CROSS_PIX_BYTES);
+        if (!dst) { fail(type, id, "alloc"); return true; }
+        if (!decode_into(dst, s_wire, total, FIG_CROSS_W, FIG_CROSS_H)) {
+            free(dst);
+            fail(type, id, "decode");
+            return true;
+        }
+        mask_corners(dst);
+        adopt(dst);
     }
-    if (s_pixels) free(s_pixels);
-    s_pixels = dst;
-    s_ready = true;
-    s_version++;
-    CROSS_LOG("rx id=%d %u bytes -> v%u", id, (unsigned)total, (unsigned)s_version);
-    ack_frame(id);
+    CROSS_LOG("rx type=%d id=%d %u bytes -> v%u", type, id, (unsigned)total, (unsigned)s_version);
+    ack_frame(type, id);
     return true;
 }
 

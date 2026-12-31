@@ -98,3 +98,8 @@ PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x8
   PackBits 逐字节 `Data.append`，后台编码约数百 ms。改为：medianCut 1/4 均匀采样建调色板；最近色按原色缓存查表；
   按用色频次重排调色板索引（常见色排到低索引）；PackBits 写预分配数组。编码预计 <30 ms，输出字节量不变。
   剩余耗时主要在 BLE 传输（5~10 KB，约 0.2~0.5 s），如需再快可考虑降分辨率/减色或两段式（先粗后细）。
+- 2026-12-31 两段式提速：新增粗图 bulk **type=9**（100×64，16 色 4bpp+RLE，约 1~2 KB）先到先显示，随后 **type=8**
+  全图 300×192 替换。固件 `fig_cross.c` 泛化 `decode_into(w,h)`：粗图解到 100×64 暂存 → 3× 最近邻放大到 300×192
+  → 刷圆角 → 替换（HUD 绘制接口不变）；`fig_bt_gatt.c` 路由 type 8/9；`FIG_CROSS_COARSE_MAX_WIRE=8192`。
+  iOS `CrossImageEncoder.encodePair()` 一次渲染同时出粗图（3×3 块平均下采样 100×64）与全图；`NaviBridge` 先入
+  type=9 再入 type=8（bulkQ 按 FIFO 发，粗图先到）。`#XH`/复位仍清一张图，与段数无关。

@@ -1371,8 +1371,9 @@ final class NaviBridge: NSObject, ObservableObject {
     private var bootSplashUploadId = 0
     static let bootSplashUploadType = 7   // 固件 fig_userbg.c：'M' 帧 type=7 → HYCS 槽，下次开机生效
 
-    // PLAN-040 路口放大图下发（bulk type=8，仅 style 2 显示；属性必须在类体内，扩展里不能放存储属性）
+    // PLAN-040 路口放大图下发（bulk type=8 全图 / type=9 粗图，仅 style 2 显示；属性必须在类体内）
     private var crossImageId = 0
+    private var crossCoarseId = 0
     private var crossEncodeGen = 0
     private var crossSentToWatch = false
 
@@ -1842,7 +1843,7 @@ extension NaviBridge {
         // Native UI can consume this image and emit nil; only an explicit hide clears it.
         if let image = image {
             uiCrossImage = image
-            sendCrossToWatch(image)          // PLAN-040：路口放大图下发圆屏（bulk type=8）
+            sendCrossToWatch(image)          // PLAN-040：路口放大图下发圆屏（粗图 type=9 先、全图 type=8 后）
         }
     }
 
@@ -1852,23 +1853,27 @@ extension NaviBridge {
         dropCrossOnWatch()                   // PLAN-040：#XH，圆屏立刻撤下放大图卡片
     }
 
-    // MARK: - PLAN-040 路口放大图下发（bulk type=8；固件仅 style 2 显示，图只存 PSRAM 不写 flash）
+    // MARK: - PLAN-040 路口放大图下发（粗图 type=9 先到、全图 type=8 后到；固件仅 style 2 显示，图只存 PSRAM 不写 flash）
 
-    /// 后台线程把 UIImage 压成 300×192、16 色 4bpp + RLE（约 4~10 KB），回主线程发送；
+    /// 后台线程把 UIImage 压成两段：粗图 100×64（约 1 KB，先出现）+ 全图 300×192（4~10 KB，随后替换）；
+    /// 回主线程按顺序入 bulkQ（type=9 的包先 append，type=8 的包在后，FIFO 发完粗图才发全图）。
     /// 编码期间又来了新图 / 收起 / 会话结束（crossEncodeGen 变了）就丢弃旧结果。
     private func sendCrossToWatch(_ image: UIImage) {
         guard BleLink.shared.isReady, BleLink.shared.verified else { return }
         crossEncodeGen &+= 1
         let gen = crossEncodeGen
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let data = CrossImageEncoder.encode(image) else { return }
+            guard let pair = CrossImageEncoder.encodePair(image) else { return }
             DispatchQueue.main.async {
                 guard let self = self, self.crossEncodeGen == gen,
                       BleLink.shared.isReady, BleLink.shared.verified else { return }
+                self.crossCoarseId = (self.crossCoarseId + 1) & 0xFF
                 self.crossImageId = (self.crossImageId + 1) & 0xFF
-                if BleLink.shared.sendBulk(type: CrossImageEncoder.bulkType, id: self.crossImageId, data: data) == nil {
-                    self.crossSentToWatch = true
-                }
+                let okCoarse = BleLink.shared.sendBulk(type: CrossImageEncoder.coarseBulkType,
+                                                       id: self.crossCoarseId, data: pair.coarse) == nil
+                let okFine = BleLink.shared.sendBulk(type: CrossImageEncoder.bulkType,
+                                                     id: self.crossImageId, data: pair.fine) == nil
+                if okCoarse || okFine { self.crossSentToWatch = true }
             }
         }
     }
