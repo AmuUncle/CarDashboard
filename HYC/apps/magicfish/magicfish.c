@@ -490,14 +490,16 @@ static void mf_body(const fig_xf_t *f, float a, mf_pt_t p, float seg_r, float mp
     mf_poly(f, a, v2, 4, c, 0.784f);                                                         // figos-lint: allow
 }
 
-/// One pectoral fin: translucent quadratic curve closed back to its root. Flutter only while dashing.
-/// MagicFish::paintMyFishFins(): tip at angle ±(180+fin), control bowed outward at ±(115+fin); both point backward
-/// away from the body, so the fins never cross into the silhouette.
+/// One pectoral fin: translucent quadratic curve closed back to its root. Slow gentle flutter while cruising,
+/// larger fast flutter while dashing. MagicFish::paintMyFishFins(): tip at angle ±(180+fin), control bowed
+/// outward at ±(115+fin); both point backward away from the body, so the fins never cross into the silhouette.
 static void mf_fin(const fig_xf_t *f, float a, mf_pt_t pos, bool upper, float father_ang,
-                   float wave, bool start_fin, fig_color_t c, mf_st_t *s)
+                   bool start_fin, fig_color_t c, mf_st_t *s)
 {
     float cur = s->t * MF_CUR_RATE;
-    float fin_deg = start_fin ? sinf(cur * 16.1f * wave * MF_DEG) * 12.0f : 2.0f;
+    // cur is in degrees: 300 deg/s, so 8.4 -> ~7 Hz (dash), 1.1 -> ~0.9 Hz (cruise). The fins never freeze.
+    float fin_deg = start_fin ? 6.0f + 14.0f * sinf(cur * 8.4f * MF_DEG)
+                              : 6.0f + 5.0f * sinf(cur * 1.1f * MF_DEG);
     mf_pt_t d = mf_pt(cosf(father_ang), sinf(father_ang));
     float sgn = upper ? -1.0f : 1.0f;
     mf_pt_t end = mf_add(pos, mf_mul(mf_rot(d, sgn * (180.0f + fin_deg)), MF_FR * 1.3f));
@@ -527,8 +529,8 @@ static void mf_fish(const fig_xf_t *f, float a, mf_st_t *s, fig_color_t c)
 
     mf_pt_t upper = mf_add(head, mf_mul(mf_rot(d1, -110.0f), MF_FR * 0.9f));
     mf_pt_t lower = mf_add(head, mf_mul(mf_rot(d1,  110.0f), MF_FR * 0.9f));
-    mf_fin(f, a, upper, true, ang, wave, start_fin, c, s);
-    mf_fin(f, a, lower, false, ang, wave, start_fin, c, s);
+    mf_fin(f, a, upper, true, ang, start_fin, c, s);
+    mf_fin(f, a, lower, false, ang, start_fin, c, s);
 }
 
 static void mf_ripples(const fig_xf_t *f, float a)
