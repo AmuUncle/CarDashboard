@@ -1,0 +1,3 @@
+# PLAN-041: 倒车教练 — approved deviations from figOS's default look (docs/mockups/parking_coach_ui.html).
+# check | screen | label  # why
+neutral-tint | * | *  # 五屏俯视停车场自绘配色（深墨底/蓝车身/琥珀车位与轨迹）为定稿效果图，不走 fig_theme() 中性色板；代码内 fig_hex 均带 figos-lint: allow

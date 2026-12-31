@@ -19,6 +19,7 @@
 #include "game24.h"
 #include "cup.h"
 #include "magicfish.h"
+#include "parkingcoach.h"
 
 void app_main(void)
 {
@@ -37,6 +38,7 @@ void app_main(void)
     fig_app_register(&GAME24_APP);       // PLAN-032: 24点扑克牌小游戏
     fig_app_register(&CUP_APP);          // PLAN-033: 水杯（FluidBox IMU 力模型 + 混合液体）
     fig_app_register(&MAGICFISH_APP);    // PLAN-039: 小鱼（MagicFish 圆屏移植）
+    fig_app_register(&PARKINGCOACH_APP); // PLAN-041: 倒车教练（五屏全自绘倒车入库动画）
     hyc_diag_init();
     fig_run();
 }

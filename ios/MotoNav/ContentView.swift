@@ -196,6 +196,22 @@ struct ContentView: View {
         }.onAppear{ble.beginScreenSelection()}.onDisappear{ble.endScreenSelection()}
     }
 
+    /// 配对卡住时的明确引导：圆屏擦写固件后 iPhone 仍存旧 LTK，系统不会重新弹配对码。
+    @ViewBuilder private var pairingHelp: some View {
+        if ble.pairingStalled {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("配对未通过：圆屏可能擦写过固件，iPhone 上还留着旧配对记录。")
+                    .font(.caption).foregroundColor(AppTheme.red)
+                Text("到 iPhone「设置 → 蓝牙 → 圆屏右侧 ⓘ → 忘记此设备」，再回 App 重新连接并按圆屏提示输入新的 6 位配对码。")
+                    .font(.caption2).foregroundColor(Self.sub)
+                Button("打开 iPhone 设置") { ble.openBluetoothSettings() }
+                    .font(.caption.bold()).foregroundColor(Self.cyan)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Self.bg))
+        }
+    }
+
     private var statusCard: some View {
         CardView {
             HStack {
@@ -206,6 +222,7 @@ struct ContentView: View {
                     .foregroundColor(ContentView.cyan)
             }
             Text(ble.connectionSummary).font(.footnote).foregroundColor(ContentView.sub)
+            pairingHelp
             Button("换一块圆屏"){showScreens=true}.foregroundColor(Self.cyan)
             Button("忘掉其他手机",role:.destructive){confirmForgetPhones=true}.disabled(!ble.isReady || !ble.verified)
         }
@@ -501,6 +518,7 @@ struct ContentView: View {
         CardView {
             Text("连接管理").font(.headline).foregroundColor(AppTheme.text)
             Text(ble.connectionSummary).font(.subheadline).foregroundColor(Self.sub)
+            pairingHelp
             HStack {
                 GlassChip(title:"换一块圆屏",icon:"arrow.triangle.2.circlepath",tint:Self.cyan){showScreens=true}
                 Spacer()

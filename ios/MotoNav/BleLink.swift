@@ -37,6 +37,10 @@ final class BleLink: NSObject, ObservableObject {
     @Published private(set) var mediaHIDReady = false
     @Published private(set) var mediaHIDMode = false
     @Published private(set) var verified = false
+    /// 配对卡住：GATT 已连但认证回复迟迟不来（典型场景：圆屏擦写过固件，iPhone 仍存旧 LTK）。
+    /// 用于给出「去系统蓝牙忘记设备」的明确引导，而不是一直显示含糊的等待提示。
+    @Published private(set) var pairingStalled = false
+    private var authWaitTimer: Timer?
     private var buildingProbe = BleCapabilityProbe()
     private var buildingQueries: Int { buildingProbe.attempts }
     private var txNotifyReady = false
@@ -208,21 +212,51 @@ final class BleLink: NSObject, ObservableObject {
 
     var connectionSummary:String {
         if isReady {
-            if !verified { return "请按圆屏提示完成配对" }
+            if !verified { return pairingStalled ? "配对未通过，需忘记设备" : "请按圆屏提示完成配对" }
             let name=screenName.isEmpty ? "圆屏":screenName
             return name+" 已连接"+(screenBattery.map{" · \($0)%"+(screenCharging ? " 充电中":"")} ?? "")
         }
         if status.contains("权限") { return "请在 iPhone 设置中允许蓝牙访问" }
         if status.contains("没打开") { return "请打开 iPhone 蓝牙" }
+        if pairingStalled { return "配对未通过，需忘记设备" }
         if status.contains("搜索") { return "正在搜索圆屏…" }
         if status.contains("连接") && !status.contains("未连接") { return "正在连接圆屏…" }
         if status.contains("不可用") || status.contains("找不到") { return "圆屏暂不可用，请检查电源后重试" }
         return "圆屏未连接"
     }
 
+    // MARK: - 配对异常引导
+
+    private func clearPairingStall() {
+        authWaitTimer?.invalidate(); authWaitTimer = nil
+        pairingStalled = false
+    }
+    /// GATT 通道就绪后若 12 秒仍收不到固件认证回复（U,1 / CAP,*），说明认证已卡住：
+    /// 常见于圆屏全片擦写后 NVS 里的 LTK 被抹掉、iPhone 仍持旧 LTK 自动重连失败。
+    private func scheduleAuthStallCheck() {
+        authWaitTimer?.invalidate()
+        authWaitTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            guard let self = self, self.isReady, !self.verified else { return }
+            self.pairingStalled = true
+            self.status = "配对未通过：请在 iPhone 蓝牙中忘记此设备"
+        }
+    }
+    private func markPairingStalledIfUnverified() {
+        guard wantConnected, !verified else { return }
+        pairingStalled = true
+        status = "配对未通过：请在 iPhone 蓝牙中忘记此设备"
+    }
+    /// 跳转到 App 自己的系统设置页（iOS 不提供直达蓝牙列表的公开 URL）；
+    /// 引导文案见 ContentView 的 pairingHelp。
+    func openBluetoothSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+
     // MARK: - 连接
 
     func beginScreenSelection() {
+        clearPairingStall()
         choosingScreen=true;availableScreens=[];screenChoices=[:]
         if let p=peripheral {addScreenChoice(p)}
         guard central.state == .poweredOn else{return}
@@ -254,6 +288,7 @@ final class BleLink: NSObject, ObservableObject {
     }
 
     func connect() {
+        clearPairingStall()
         connectionRetries=0;retryAfter=0
         wantConnected = true
         idleSuspended = false
@@ -276,6 +311,7 @@ final class BleLink: NSObject, ObservableObject {
     }
 
     func disconnect() {
+        clearPairingStall()
         resetGMotion()
         wantConnected = false
         handshake.begin(.idle,now:ProcessInfo.processInfo.systemUptime)
@@ -729,6 +765,7 @@ final class BleLink: NSObject, ObservableObject {
         connectionRetries=0
         writePacer.reset()
         status = "已连接（数据包 \(maxWrite) 字节）"
+        scheduleAuthStallCheck()
         queue.removeAll()
         phoneClock=PhoneClockSync()
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
@@ -785,8 +822,10 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         guard p === peripheral else { return }
+        authWaitTimer?.invalidate(); authWaitTimer = nil
         status = "连接失败，重试中…"
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); txNotifyReady = false
+        if error != nil { markPairingStalledIfUnverified() }
         MusicBridge.shared.resetAMS()
         isReady = false
         connectionRetries+=1
@@ -798,6 +837,8 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         guard p === peripheral else { return }
+        let wasVerified = verified
+        authWaitTimer?.invalidate(); authWaitTimer = nil
         screenBattery=nil;screenCharging=false
         MapPipelineTrace.event("link-disconnected",["ready":false])
         isReady = false
@@ -809,6 +850,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         MapFeeder.shared.onBuildingCapability()
         rxChar = nil;txChar=nil
         status = wantConnected ? "断开了，等圆屏回来自动重连…" : "未连接"
+        if error != nil, !wasVerified { markPairingStalledIfUnverified() }
         handshake.begin(.idle,now:ProcessInfo.processInfo.systemUptime)
         if wantConnected { retryConnection(p) }
     }
@@ -868,7 +910,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard let raw = String(data: d, encoding: .utf8) else { return }
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if BleAuthenticatedReply.accepts(s), !verified {
-            verified = true; Settings.shared.deviceAuthenticated(); syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
+            verified = true; clearPairingStall(); Settings.shared.deviceAuthenticated(); syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
             Weather.shared.pushOnAuthenticated()   // PLAN-074：认证后主动推一次天气（定位未就绪时由定位回调兜底）
             if remoteLogWanted { sendOnce("#LOG,1") }   // PLAN-024：重连后自动恢复远程日志
         }

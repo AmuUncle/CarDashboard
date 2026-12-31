@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>倒车教练 · 五屏 UI 效果图与动画预览</title>
+<style>
+  :root{--bg:#07090d;--panel:#111720;--line:#283341;--txt:#f2f5f8;--dim:#8594a6;
+        --blue:#7ec8f2;--gold:#e8b866;--road:#141b24}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);min-height:100vh;padding:28px 20px 44px;
+       font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+       display:flex;flex-direction:column;align-items:center}
+  h1{font-size:21px;font-weight:500;letter-spacing:3px;margin-bottom:7px}
+  .sub{font-size:13px;color:var(--dim);line-height:1.85;text-align:center;max-width:900px;margin-bottom:18px}
+  .sub b{color:var(--gold);font-weight:500}
+  .tabs{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-bottom:18px}
+  .tabs button{background:#141b24;color:var(--dim);border:1px solid var(--line);border-radius:20px;
+       padding:8px 16px;font-size:13px;cursor:pointer;font-family:inherit;transition:.18s}
+  .tabs button:hover{border-color:var(--gold);color:var(--txt)}
+  .tabs button.on{background:#263445;border-color:var(--gold);color:var(--gold)}
+  .wrap{display:flex;gap:40px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  .bezel{width:486px;height:486px;border-radius:50%;padding:10px;
+       background:conic-gradient(from 210deg,#3a3e45,#15181d 22%,#4a5058 48%,#14171b 72%,#3a3e45);
+       box-shadow:0 24px 64px rgba(0,0,0,.85),inset 0 0 0 1px rgba(255,255,255,.09)}
+  .screen{width:466px;height:466px;border-radius:50%;position:relative;overflow:hidden;background:#0a0e14;
+       box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 0 46px rgba(0,0,0,.9)}
+  .screen svg{display:block;width:466px;height:466px}
+  .side{width:310px;display:flex;flex-direction:column;gap:14px;padding-top:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card h2{font-size:15px;font-weight:500;color:var(--gold);margin-bottom:10px;letter-spacing:1px}
+  .card p{font-size:12.5px;color:var(--dim);line-height:1.9}
+  .card p b{color:var(--txt);font-weight:500}
+  .legend{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);margin-top:7px}
+  .sw{width:14px;height:14px;border-radius:4px;display:inline-block}
+  .ctl{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--dim)}
+  .ctl input{width:150px;accent-color:var(--gold)}
+  .sheet{width:100%;max-width:1060px;margin-top:30px;background:var(--panel);border:1px solid var(--line);
+       border-radius:16px;padding:18px 20px}
+  .sheet h3{font-size:14px;font-weight:500;color:var(--gold);margin-bottom:14px;letter-spacing:1px}
+  .thumbs{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+  .thumb{cursor:pointer;text-align:center}
+  .thumb .mini{width:100%;max-width:176px;aspect-ratio:1;border-radius:50%;overflow:hidden;margin:0 auto 8px;
+       background:#0a0e14;border:1px solid var(--line)}
+  .thumb .mini svg{width:100%;height:100%;display:block}
+  .thumb span{font-size:12px;color:var(--dim)}
+  .thumb.on span,.thumb:hover span{color:var(--gold)}
+  .thumb.on .mini{border-color:var(--gold)}
+  details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+  summary{cursor:pointer;font-size:13px;color:var(--gold);letter-spacing:.5px}
+  pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--dim);
+      line-height:1.65;margin-top:10px;white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body>
+<h1>倒车教练 · 五屏 UI 效果图</h1>
+<p class="sub">全自绘俯视动画，纯几何图元，无图片资源。轻点任意位置切换下一种方式，每种方式 <b>9 秒</b>循环播放。
+  轨迹由<b>后轴圆弧运动学</b>精确推演（左/右打满 → 回一把 → 回正直倒），全程不压库角、不碰邻车；
+  外圈进度弧 <b>0→100% = 完整一圈</b>，与车位行进严格同步。布局与关键帧供固件 <b>apps/parkingcoach/parkingcoach.c</b> 同源使用（466 参考空间）。</p>
+<div class="tabs" id="tabs"></div>
+<div class="wrap">
+  <div class="bezel"><div class="screen"><svg id="main" viewBox="0 0 466 466" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+  <div class="side">
+    <div class="card">
+      <h2 id="mname">左倒车入库</h2>
+      <p id="mdesc"></p>
+    </div>
+    <div class="card">
+      <h2>视觉规范</h2>
+      <p><b>深墨底</b> #0A0E14 · <b>路面</b> #141B24 · <b>车身</b> #7EC8F2 · <b>轨迹/车位</b> #E8B866</p>
+      <div class="legend"><i class="sw" style="background:#7ec8f2"></i>自车（含随打方向转动的前轮与前后风挡）</div>
+      <div class="legend"><i class="sw" style="background:#e8b866"></i>目标车位虚线框与已走/将走轨迹</div>
+      <div class="legend"><i class="sw" style="background:#283442"></i>相邻车辆与通道边界</div>
+    </div>
+    <div class="card">
+      <h2>预览控制</h2>
+      <div class="ctl"><span>循环进度</span><input type="range" id="slider" min="0" max="900" value="0"><span id="pct">0%</span></div>
+      <p style="margin-top:10px">拖动可逐帧检查任意姿态；点「播放」恢复循环。</p>
+      <div class="tabs" style="margin:12px 0 0;justify-content:flex-start"><button id="play" class="on">播放</button><button id="next">轻点切换 →</button></div>
+    </div>
+  </div>
+</div>
+<div class="sheet">
+  <h3>五种方式一览（点击任意圆屏切换）</h3>
+  <div class="thumbs" id="thumbs"></div>
+  <details>
+    <summary>固件同步数据：当前方式的圆弧段与 9 个均匀采样关键帧（车身中心 x / y / 朝向 deg）</summary>
+    <pre id="dump"></pre>
+  </details>
+</div>
+<script>
+"use strict";
+const C = 233, DUR = 9.0, HALF_WB = 23.0;   // car body centre is 23px ahead of rear axle
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const P = {
+  bg:'#0a0e14', road:'#141b24', edge:'#26313e', nb:'#283442', nbEdge:'#3a4a5c',
+  car:'#7ec8f2', top:'#4e9cc9', glass:'#26536b', wheel:'#f2f5f8', lamp:'#f3dfae',
+  gold:'#e8b866', goldDim:'#6e5738', txt:'#f2f5f8', dim:'#8492a3', pill:'#1b2531'
+};
+/* ---------- 轨迹 DSL：与「科二点位模拟」同源的后轴圆弧几何 ----------
+   A(R, side, deg) : 以半径 R 倒车圆弧，side 'L' 方向盘左打 / 'R' 右打，deg 为车身转角（度）
+   S(len)          : 倒车直线 len px
+   车中心 = 后轴 + 23 * (cos θ, sin θ)，θ 为屏幕顺时针角（0=车头朝右）
+   倒车左打 → θ 增大（车尾摆向车身左侧），倒车右打 → θ 减小（车尾摆向右侧）
+*/
+const M = [
+  { name:'左倒车入库', short:'左倒库',
+    desc:'车头朝右沿通道行驶，目标垂直位在<b>左侧（上方）</b>。倒车<b>左打满 60°</b>把车尾摆向库口，<b>回一把 30°</b>放大转弯半径，车身垂直后<b>回正直倒</b>入位。',
+    channel:[250,328],
+    boxes:[{x:136,y:142,w:66,h:104,kind:'car'},{x:208,y:142,w:66,h:104,kind:'target'},{x:280,y:142,w:66,h:104,kind:'car'}],
+    start:{x:300.89,y:289,deg:0},
+    segs:[
+      {t:'A',R:56,side:'L',deg:60,cap:'左打满'},
+      {t:'A',R:85,side:'L',deg:30,cap:'回一把'},
+      {t:'S',len:47.50,cap:'回正直倒'}
+    ]},
+  { name:'右倒车入库', short:'右倒库',
+    desc:'左倒库的完全镜像：目标垂直位在<b>右侧（下方）</b>。倒车<b>右打满 60°</b> → <b>回一把 30°</b> → <b>回正直倒</b>，车身垂直停正。',
+    channel:[138,216],
+    boxes:[{x:136,y:220,w:66,h:104,kind:'car'},{x:208,y:220,w:66,h:104,kind:'target'},{x:280,y:220,w:66,h:104,kind:'car'}],
+    start:{x:300.89,y:177,deg:0},
+    segs:[
+      {t:'A',R:56,side:'R',deg:60,cap:'右打满'},
+      {t:'A',R:85,side:'R',deg:30,cap:'回一把'},
+      {t:'S',len:47.50,cap:'回正直倒'}
+    ]},
+  { name:'左侧方位', short:'左侧方位',
+    desc:'目标侧方位车位在<b>左侧（上方）</b>、前车后方。<b>左打满 30°</b>把车尾摆进库口 → <b>回一把 14°</b> → <b>回正直倒</b> → <b>右打满 44°</b>把车头摆正入位。',
+    channel:[214,326],
+    boxes:[{x:64,y:160,w:96,h:48,kind:'car'},{x:170,y:160,w:148,h:48,kind:'target'},{x:338,y:160,w:100,h:48,kind:'car'}],
+    start:{x:361.15,y:274,deg:0},
+    segs:[
+      {t:'A',R:64,side:'L',deg:30,cap:'左打满'},
+      {t:'A',R:85,side:'L',deg:14,cap:'回一把'},
+      {t:'S',len:79.07,cap:'回正直倒'},
+      {t:'A',R:50,side:'R',deg:44,cap:'右打满摆正'}
+    ]},
+  { name:'右侧方位', short:'右侧方位',
+    desc:'左侧方位的完全镜像：车位在<b>右侧（下方）</b>。<b>右打满 30°</b> → <b>回一把 14°</b> → <b>回正直倒</b> → <b>左打满 44°</b>摆正入位。',
+    channel:[140,252],
+    boxes:[{x:64,y:258,w:96,h:48,kind:'car'},{x:170,y:258,w:148,h:48,kind:'target'},{x:338,y:258,w:100,h:48,kind:'car'}],
+    start:{x:361.15,y:192,deg:0},
+    segs:[
+      {t:'A',R:64,side:'R',deg:30,cap:'右打满'},
+      {t:'A',R:85,side:'R',deg:14,cap:'回一把'},
+      {t:'S',len:79.07,cap:'回正直倒'},
+      {t:'A',R:50,side:'L',deg:44,cap:'左打满摆正'}
+    ]},
+  { name:'斜角倒车入库', short:'斜角入库',
+    desc:'斜列式车位 <b>45°</b>。车头朝右接近通道，倒车<b>左打满 38°</b>再<b>回一点 7°</b>对正斜库线，随后<b>回正沿 45° 直倒</b>入位。',
+    channel:[252,326],
+    rotated:[
+      {cx:91,cy:180,deg:45,w:104,h:66,kind:'car'},
+      {cx:225,cy:180,deg:45,w:104,h:66,kind:'target'},
+      {cx:359,cy:180,deg:45,w:104,h:66,kind:'car'}
+    ],
+    start:{x:358.08,y:289,deg:0},
+    segs:[
+      {t:'A',R:56,side:'L',deg:38,cap:'左打满'},
+      {t:'A',R:140,side:'L',deg:7,cap:'回一点对线'},
+      {t:'S',len:144.34,cap:'回正直倒'}
+    ]}
+];
+
+/* ---------- 精确圆弧推演 ---------- */
+function segLen(s){ return s.t==='A' ? s.R * Math.abs(s.deg) * D2R : s.len; }
+function applyPose(p, s, frac){
+  const th0 = p.deg * D2R;
+  if(s.t==='S'){
+    const d = s.len * frac;
+    return {x:p.x - d*Math.cos(th0), y:p.y - d*Math.sin(th0), deg:p.deg};
+  }
+  const sd = s.side==='R' ? 1 : -1;       // 右打 +1, 左打 -1
+  const len = s.R * Math.abs(s.deg) * D2R * frac;
+  const th = th0 - sd * len / s.R;        // 倒车: 左打 θ 增, 右打 θ 减
+  const cx = p.x + s.R*Math.cos(th0 + sd*Math.PI/2);
+  const cy = p.y + s.R*Math.sin(th0 + sd*Math.PI/2);
+  return {x:cx + s.R*Math.cos(th - sd*Math.PI/2),
+          y:cy + s.R*Math.sin(th - sd*Math.PI/2), deg:th*R2D};
+}
+function compile(m){
+  let p = {...m.start}, d = 0;
+  m._segs = m.segs.map(s=>{
+    const len = segLen(s), st = {...p}, en = applyPose(st, s, 1);
+    const rec = {...s, st, en, len, t0:d, t1:d+len};
+    p = en; d += len; return rec;
+  });
+  m._total = d;
+}
+M.forEach(compile);
+function poseAt(m, dist){
+  const d = Math.max(0, Math.min(m._total, dist));
+  let i = m._segs.findIndex(s=>d <= s.t1 + 1e-6);
+  if(i<0) i = m._segs.length-1;
+  const s = m._segs[i], u = s.len>0 ? (d-s.t0)/s.len : 0;
+  const rear = applyPose(s.st, s, u);
+  const r = rear.deg*D2R;
+  const centre = {x:rear.x + HALF_WB*Math.cos(r), y:rear.y + HALF_WB*Math.sin(r), deg:rear.deg};
+  const rawSteer = s.t==='A' ? (s.side==='R'?1:-1) * Math.min(1, 56/s.R) : 0;
+  const ramp = Math.min(1, (d-s.t0)/Math.max(1e-3, Math.min(10, s.len*0.14)));
+  return {rear, centre, steer:rawSteer*ramp, cap:(d>=m._total-0.6?'入位完成':s.cap)};
+}
+
+/* ---------- SVG 绘制 ---------- */
+function smooth(t){return t*t*(3-2*t)}
+function rot(cx,cy,deg,u,v){const r=deg*D2R,c=Math.cos(r),s=Math.sin(r);
+  return [cx+u*c-v*s, cy+u*s+v*c]}
+function rrect(cx,cy,deg,w,h,rad,fill,stroke,dash){
+  const a=w/2,b=h/2,r=Math.min(rad,a,b),pts=[];
+  const corners=[[a-r,b-r,0],[-a+r,b-r,90],[-a+r,-b+r,180],[a-r,-b+r,270]];
+  for(const [ox,oy,st] of corners) for(let k=0;k<=3;k++){
+    const an=(st+k*30)*D2R; pts.push(rot(cx,cy,deg,ox+r*Math.cos(an),oy+r*Math.sin(an)));
+  }
+  return `<path d="M${pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}Z" fill="${fill}" stroke="${stroke}" stroke-width="${dash?1.3:0.8}" ${dash?'stroke-dasharray="6 5"':''}/>`;
+}
+function carSvg(s){
+  let o = '';
+  // Wheels first (under the body): all four stay square to the body, only four tyre stubs show at the sides.
+  for(const u of [23,-23]){
+    const c=rot(s.centre.x,s.centre.y,s.centre.deg,u,0);
+    const p1=rot(c[0],c[1],s.centre.deg,0,-21), p2=rot(c[0],c[1],s.centre.deg,0,21);
+    o+=`<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="${P.wheel}" stroke-width="9" stroke-linecap="butt"/>`;
+  }
+  o += rrect(s.centre.x,s.centre.y,s.centre.deg,76,38,10,P.car,'none',false);
+  o += rrect(s.centre.x,s.centre.y,s.centre.deg,44,26,6,P.top,'none',false);
+  for(const u of [20,-18]){
+    const a=rot(s.centre.x,s.centre.y,s.centre.deg,u,-9), b=rot(s.centre.x,s.centre.y,s.centre.deg,u,9);
+    o+=`<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" stroke="${P.glass}" stroke-width="1.2" stroke-linecap="round"/>`;
+  }
+  for(const v of [-12,12]){
+    const p=rot(s.centre.x,s.centre.y,s.centre.deg,36,v);
+    o+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.2" fill="${P.lamp}"/>`;
+  }
+  return o;
+}
+function sceneSvg(m){
+  let o = `<circle cx="233" cy="233" r="233" fill="${P.bg}"/>`;
+  o += `<circle cx="233" cy="233" r="224" fill="none" stroke="${P.edge}" stroke-width="0.8"/>`;
+  const [y0,y1] = m.channel;
+  o += `<rect x="42" y="${y0}" width="382" height="${y1-y0}" rx="14" fill="${P.road}"/>`;
+  o += `<line x1="58" y1="${y0}" x2="408" y2="${y0}" stroke="${P.edge}" stroke-width="0.8"/>`;
+  o += `<line x1="58" y1="${y1}" x2="408" y2="${y1}" stroke="${P.edge}" stroke-width="0.8"/>`;
+  for(let x=76;x<=392;x+=44){
+    o+=`<line x1="${x}" y1="${(y0+y1)/2-5}" x2="${x+18}" y2="${(y0+y1)/2-5}" stroke="${P.edge}" stroke-width="1.1" stroke-linecap="round"/>`;
+  }
+  const list = m.boxes || m.rotated;
+  for(const b of list){
+    const cx = b.cx!==undefined ? b.cx : b.x+b.w/2, cy = b.cy!==undefined ? b.cy : b.y+b.h/2;
+    const deg = b.deg||0;
+    o += rrect(cx,cy,deg,b.w,b.h,9,b.kind==='target'?'none':P.nb,
+               b.kind==='target'?P.gold:P.nbEdge,b.kind==='target');
+    if(b.kind==='car'){
+      const l1=rot(cx,cy,deg,-b.w/2+14,-b.h/2+7), l2=rot(cx,cy,deg,-b.w/2+14,b.h/2-7);
+      o+=`<line x1="${l1[0].toFixed(1)}" y1="${l1[1].toFixed(1)}" x2="${l2[0].toFixed(1)}" y2="${l2[1].toFixed(1)}" stroke="${P.nbEdge}" stroke-width="1.4"/>`;
+    }
+  }
+  // Full planned path of the car centre (dim dashed)
+  const n=150, pts=[];
+  for(let i=0;i<=n;i++){const c=poseAt(m,m._total*i/n).centre; pts.push(c.x.toFixed(1)+' '+c.y.toFixed(1));}
+  o += `<path d="M${pts.join('L')}" fill="none" stroke="${P.goldDim}" stroke-width="1.6" stroke-dasharray="5 6" stroke-linecap="round"/>`;
+  return o;
+}
+function ringPath(t){
+  if(t<=0.0005) return '';
+  const a0=-Math.PI/2, sweep=Math.PI*2*t, r=224;
+  // split into <=180deg arcs so 100% full circle renders cleanly
+  const parts=Math.ceil(sweep/Math.PI);
+  let d='';
+  for(let i=0;i<parts;i++){
+    const s0=a0+sweep*i/parts, s1=a0+sweep*(i+1)/parts;
+    const x0=C+r*Math.cos(s0), y0=C+r*Math.sin(s0), x1=C+r*Math.cos(s1), y1=C+r*Math.sin(s1);
+    d += (i===0?`M${x0.toFixed(1)} ${y0.toFixed(1)} `:'')+`A${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)} `;
+  }
+  return `<path d="${d}" fill="none" stroke="${P.gold}" stroke-width="3" stroke-linecap="round" opacity="0.9"/>`;
+}
+function render(svg,idx,t){
+  const m = MODES[idx], dist = m._total*t, s = poseAt(m,dist);
+  let o = sceneSvg(m);
+  // Walked path (solid amber), sampled along exact kinematics
+  const steps=Math.max(1,Math.ceil(120*t)), w=[];
+  for(let i=0;i<=steps;i++){const c=poseAt(m,dist*i/steps).centre; w.push(c.x.toFixed(1)+' '+c.y.toFixed(1));}
+  o += `<path d="M${w.join('L')}" fill="none" stroke="${P.gold}" stroke-width="2" stroke-linecap="round" opacity="0.9"/>`;
+  o += carSvg(s);
+  o += ringPath(t);
+  o += `<text x="233" y="74" text-anchor="middle" fill="${P.txt}" font-size="22" font-weight="500" letter-spacing="3">倒车教练</text>`;
+  const dots=[201,217,233,249,265];
+  dots.forEach((x,i)=>{o+=`<circle cx="${x}" cy="120" r="${i===idx?3.6:2.6}" fill="${i===idx?P.gold:'none'}" stroke="${i===idx?P.gold:P.dim}" stroke-width="0.9"/>`});
+  o += `<rect x="133" y="362" width="200" height="38" rx="19" fill="${P.pill}" stroke="${P.edge}" stroke-width="0.8"/>`;
+  o += `<text x="233" y="381" text-anchor="middle" dominant-baseline="central" fill="${P.txt}" font-size="16" font-weight="500">${m.name}</text>`;
+  o += `<text x="233" y="418" text-anchor="middle" fill="${P.gold}" font-size="13">${s.cap}</text>`;
+  svg.innerHTML=o;
+}
+function dumpKeys(m){
+  const lines=[`圆弧总长 ${m._total.toFixed(1)} px · 后轴起点 (${m.start.x}, ${m.start.y}, ${m.start.deg}°)`, '段序列:'];
+  m._segs.forEach(s=>lines.push('  '+(s.t==='A'?`A(R=${s.R}, ${s.side==='L'?'左打':'右打'}, ${s.deg}°, 倒车)`:
+    `S(len=${s.len.toFixed(2)}, 倒车)`)+`  [${s.cap}]`));
+  lines.push('9 个均匀弧长关键帧（车身中心 x, y, deg, steer）:');
+  for(let i=0;i<9;i++){
+    const s=poseAt(m,m._total*i/8);
+    lines.push(`  { ${s.centre.x.toFixed(1)}, ${s.centre.y.toFixed(1)}, ${s.centre.deg.toFixed(1)}, ${s.steer.toFixed(2)}f }`);
+  }
+  document.getElementById('dump').textContent=lines.join('\n');
+}
+const MODES = M;
+let idx=0, t=0, playing=true, last=0;
+const main=document.getElementById('main'), slider=document.getElementById('slider'), pct=document.getElementById('pct');
+const tabs=document.getElementById('tabs'), thumbs=document.getElementById('thumbs');
+MODES.forEach((m,i)=>{
+  const b=document.createElement('button'); b.textContent=m.name; b.onclick=()=>select(i); tabs.appendChild(b);
+  const d=document.createElement('div'); d.className='thumb';
+  d.innerHTML=`<div class="mini"><svg viewBox="0 0 466 466"></svg></div><span>${m.name}</span>`;
+  d.onclick=()=>select(i); thumbs.appendChild(d);
+});
+function select(i){
+  idx=(i+MODES.length)%MODES.length; t=0;
+  document.getElementById('mname').textContent=MODES[idx].name;
+  document.getElementById('mdesc').innerHTML=MODES[idx].desc;
+  [...tabs.children].forEach((b,k)=>b.className=k===idx?'on':'');
+  [...thumbs.children].forEach((b,k)=>b.className='thumb'+(k===idx?' on':''));
+  dumpKeys(MODES[idx]);
+  drawAll();
+}
+function drawAll(){
+  render(main,idx,t);
+  [...thumbs.querySelectorAll('svg')].forEach((s,k)=>render(s,k,0.55));
+  slider.value=Math.round(t*900); pct.textContent=Math.round(t*100)+'%';
+}
+function loop(now){
+  if(!last) last=now; const dt=Math.min(0.1,(now-last)/1000); last=now;
+  if(playing){ t=(t+dt/DUR)%1; drawAll(); }
+  requestAnimationFrame(loop);
+}
+slider.oninput=()=>{playing=false;t=+slider.value/900;document.getElementById('play').className='';drawAll()};
+document.getElementById('play').onclick=(e)=>{playing=!playing;e.target.className=playing?'on':'';last=0};
+document.getElementById('next').onclick=()=>select(idx+1);
+main.onclick=()=>select(idx+1);
+select(0); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
