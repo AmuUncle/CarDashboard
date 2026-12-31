@@ -23,21 +23,26 @@ cannot get data returns NO_DATA ("--"), and the app explains the problem on its 
 
 ## 2. The four faces
 
-All four draw the time from a type role of its own, the date as the day's name and its number in a tonal chip, the OS's
-unread dot at 9 o'clock and the ongoing chip at 6 o'clock. None shows seconds, so a face sends nothing between minutes
-unless a slot, the chip or the hero changes. The time is 12-hour without a leading zero (9:41) unless the clock is set
-to 24-hour (`fig__clock_24h`). Bold pads the hour (09 over 41).
+All four draw the time from a type role of its own, the date as the month and day in digits ("12-31") in a tonal chip
+(Bold draws it as plain text beside its slot), the OS's unread dot at 9 o'clock and the ongoing chip at 6 o'clock. None shows seconds, so a face sends nothing between minutes
+unless a slot, the chip or the hero changes. The time is 24-hour (`fig__clock_24h`, the default), with a padded hour
+(09:41); when the clock is set to 12-hour it has no leading zero (9:41). Bold pads the hour (09 over 41).
 
 | Face | Code | Time | Slots: id, shape, centre, size, type order, default providers | Hero |
 | --- | --- | --- | --- | --- |
 | Modular (the default) | `md` | `FIG_TYPE_FACE_MODULAR`: 134 px, wght 540, ROND 0, one line, top at y 100; date top at y 62 | `l` circle (118, 306) d 92, RV ST SI, `sys.battery`; `b` circle (233, 306) d 92, ST SI RV, `stopwatch.time`; `r` circle (348, 306) d 92, RV ST SI, `timer.left` then `stopwatch.time` | none |
-| Bold | `bd` | `FIG_TYPE_FACE_BOLD`: 172 px, wght 760, ROND 100, the hour (top y 24) over the minutes (top y 250), in the face colour's bold tone | `m` inline at y 227, at most 150 px wide, ST RV SI, `sys.battery`; it sits 22 px right of the date ("MON 12" in `FIG_TYPE_TITLE_MEDIUM`), the pair centred | none |
+| Bold | `bd` | `FIG_TYPE_FACE_BOLD`: 172 px, wght 760, ROND 100, the hour (top y 24) over the minutes (top y 250), in the face colour's bold tone | `m` inline at y 227, at most 150 px wide, ST RV SI, `sys.battery`; it sits 22 px right of the date ("12-31" in `FIG_TYPE_TITLE_MEDIUM`), the pair centred | none |
 | Companion | `co` | `FIG_TYPE_FACE_COMPANION`: 118 px, wght 520, ROND 50, top at y 84; date top at y 58 | `l` circle (76, 300) d 88, RV ST SI, `sys.battery`; `r` circle (390, 300) d 88, RV ST SI, `timer.left` then `stopwatch.time` | box (135, 214) 196 × 146, caption at y 362 |
 | Card | `cd` | `FIG_TYPE_FACE_CARD`: 104 px, wght 520, ROND 0, on a 316 × 200 card at (75, 88), corner radius 60; date top at y 102, time top at y 136 | `c` chip at (233, 262), at most 200 px wide, ST RV SI, `sys.battery`; `l` circle (140, 362) d 84, ST SI RV, `stopwatch.time`; `r` circle (326, 362) d 84, RV ST SI, `timer.left` then `stopwatch.time` | none |
+| Classic (MotoNav, PLAN-044) | `mn0` | PLAN-016's classic dial: the time-independent base is cached, the three hands are the screen's moving part | `l` circle (125, 224) d 72, ST RV SI, `sys.battery`; `r` circle (338, 220) d 72, ST RV SI, `timer.left` then `stopwatch.time`; `b` circle (231, 325) d 72, ST RV SI, `sys.lunar` | none |
 
 Type codes: RV is RANGED_VALUE, ST is SHORT_TEXT, SI is SMALL_IMAGE.
 
 - Modular is the default face because it has the most room: three slots and a large one-line time.
+- Classic's slots sit inside `fig__classic_moving_box` (the hands' moving part, R 168), but they are drawn by `.draw`
+  as still content: `nav.c` runs `.draw_moving` after `.draw`, so the three hands pass **over** the discs. The slots
+  therefore sit between the dial's art and the needles, and the frame still sends only that box. Its picker thumbnail
+  is a baked RGB565 image and shows no slots; the editor and the live face do.
 - Companion is offered in the picker only when an installed app has a hero. Installing an app never changes the face.
 - A product built on figOS may name its own default provider for a slot (`fig__face_product_default`, a weak function);
   it is tried before the OS's defaults.
@@ -60,7 +65,7 @@ share none, the slot is empty.
 
 | Type | Circle slot | Inline or chip slot |
 | --- | --- | --- |
-| `FIG_COMP_SHORT_TEXT` | a filled disc; with an icon (30 px, accent) or an image (40 % of the disc), the icon over one line of text (28 to 20 px); with a title too, a 28 px icon, the text (30 to 24 px) and the title (20 to 18 px, dim); text alone 30 to 20 px | the icon or image, then one line of text and title |
+| `FIG_COMP_SHORT_TEXT` | a filled disc; with an icon (30 px, accent) or an image (40 % of the disc), the icon over one line of text (28 to 20 px); with a title too, a 28 px icon, the text (30 to 24 px) and the title (20 to 18 px, dim); a title but no icon draws the two lines of text alone (24 to 16 px over 20 to 18 px, dim; `SZ_TWO_LINE`, for CJK in small discs); text alone 30 to 20 px | the icon or image, if any, then one line of text and title |
 | `FIG_COMP_RANGED_VALUE` | a 300° track (8 px) open at the bottom, the progress in the accent (`error` when `tint` is error), the text inside on one line (30 to 16 px), the icon (24 px) in the gap | as SHORT_TEXT |
 | `FIG_COMP_SMALL_IMAGE` | the image full-bleed in the disc | the image |
 | `FIG_COMP_LONG_TEXT` | its text, shortened, as SHORT_TEXT | the image and one line, ellipsized |
@@ -114,14 +119,16 @@ share none, the slot is empty.
 
 **Providers that ship**
 - The OS: `sys.battery` (SHORT_TEXT, RANGED_VALUE; the bolt icon while charging; EMPTY on a board with no battery; a tap
-  opens the battery screen).
+  opens the battery screen) and `sys.lunar` (SHORT_TEXT; no icon: the lunar month as the text and the day as the title,
+  "腊月" / "廿三", from the 1901–2099 table in `lunar.c`; the ganzhi year goes into `desc`).
 - The OS, for every app with icon artwork (`fig_app_t.icon_image`): `<app>.app`, a SMALL_IMAGE of its icon whose tap
   opens the app (up to 8 apps).
 - Timer (`apps/timer`): `timer.left` (RANGED_VALUE with `count_to`, SHORT_TEXT; EMPTY with no timer set) and
   `stopwatch.time` (SHORT_TEXT).
 - Pomodoro (`apps/pomodoro`): `pomodoro.left` and `pomodoro.today` (RANGED_VALUE, SHORT_TEXT).
-- Weather (`apps/weather`): `weather.now` (SHORT_TEXT, LONG_TEXT; `valid_until` set from the last fetch, so stale data
-  shows "--").
+- Weather (`apps/weather`): `weather.now` (SHORT_TEXT; the condition icon and the temperature of the `#W` snapshot,
+  "26°", in the app's own round slot). `fig__weather_set_now` calls `fig_comp_changed` on every push. The snapshot is
+  RAM-only, so until the phone pushes a frame after a restart the provider returns NO_DATA: the dim icon and "--".
 
 ## 5. The hero (`fig_face_hero_t`)
 

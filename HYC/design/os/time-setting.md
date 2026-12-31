@@ -115,7 +115,7 @@ Left out: Casablanca (Morocco's Ramadan change has no POSIX rule) and zones whos
 
 ## 12/24 h
 
-Setting `clock.24` (default 12-hour, as before). It sets TimeText, the faces, the notifications' times and the pickers.
+Setting `clock.24` (default 24-hour; an explicit `0`, i.e. the switch turned off, selects 12-hour). It sets TimeText, the faces, the notifications' times and the pickers.
 24-hour writes `07:30`, as Timer's Alarm does; 12-hour `7:30`.
 
 ## Scenario and console words

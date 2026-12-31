@@ -1,8 +1,9 @@
-// 倒车教练: five self-drawn top-down parking manoeuvres on figOS's round glass (PLAN-041).
+// 倒车教练: five self-drawn top-down parking manoeuvres on figOS's round glass (PLAN-041 / PLAN-042).
+// PLAN-042 upgrades to real scale (21 px/m) and real-world cue points: F(len) forward setup/centering,
+// A(R,side,deg)/S(len) reverse kinematics, and per-segment cue metadata (gear/cap/cue/mark/mirror).
 // Every frame is fully cleared and redrawn at 60 fps with fig_gfx_*; no images, no PSRAM buffers, no flash writes.
 // A tap anywhere on the glass cycles to the next manoeuvre; each plays a 9 s loop.
-// Trajectories use the exact rear-axle arc kinematics (A/S segments) from
-// docs/mockups/parking_coach_ui.html, so both stay in one-for-one lockstep (466 reference space).
+// Geometry mirrors docs/mockups/parking_coach_ui.html one-for-one (466 reference space).
 #include "parkingcoach.h"
 #include <math.h>
 #include <stdbool.h>
@@ -11,10 +12,11 @@
 #define PC_R           233.0f
 #define PC_DUR         9.0f
 #define PC_FADE        0.18f
-#define PC_CAR_L       76.0f
-#define PC_CAR_W       38.0f
-#define PC_HALF_WB     23.0f          // car body centre is 23 px ahead of the rear axle
-#define PC_MAX_SEGS    4
+#define PC_CAR_L       96.0f          // 4.6 m at 21 px/m
+#define PC_CAR_W       38.0f          // 1.8 m
+#define PC_HALF_WB     27.0f          // car centre is 27 px ahead of the rear axle (wheelbase 57 px)
+#define PC_R_FULL      78.0f          // full-lock rear-axle radius (~36 deg front steer)
+#define PC_MAX_SEGS    6
 
 // figos-lint: allow — approved palette from docs/mockups/parking_coach_ui.html
 #define PC_BG          fig_hex(0x0a0e14)   // figos-lint: allow
@@ -33,86 +35,118 @@
 #define PC_DIM         fig_hex(0x8492a3)   // figos-lint: allow
 #define PC_PILL        fig_hex(0x1b2531)   // figos-lint: allow
 
-// Arc DSL (mirrors the HTML's A(R, side, deg) / S(len)):
-//   'A': radius r, side +1 = right lock / -1 = left lock, deg = heading sweep (degrees), all in reverse
+// Arc DSL:
+//   'F': forward len px (D gear, setup / centring)
 //   'S': straight reverse len px
+//   'A': reverse arc radius r, side +1 = right lock / -1 = left lock, deg = heading sweep
 // Pose origin is the REAR AXLE; the car centre is rear + PC_HALF_WB * (cos th, sin th).
 typedef struct {
     char type;
     float r, side, deg, len;
-    const char *cap;
+    char gear, mirror;                 // 'D'/'R'; 'L'/'R'/'N' mirror cue
+    const char *cap, *cue;             // action / what to look at
+    float mark_x, mark_y;              // cue landmark on the scene
 } pc_seg_t;
 
 typedef struct {
-    float st_x, st_y, st_deg;       // compiled rear-axle pose at segment start
-    float arc_len, t0, t1;          // compiled path length / cumulative range
+    float st_x, st_y, st_deg;
+    float arc_len, t0, t1;
 } pc_comp_t;
 
 typedef struct {
     float cx, cy, deg, w, h;
-    bool target;
+    int kind;                          // 0=neighbour, 1=target, 2=front car, 3=rear car
 } pc_box_t;
 
 typedef struct {
+    int type;                          // 0=vertical, 1=parallel, 2=angled
+    float a, b, c, mx, my;             // vertical: mouthY/bottomY/cornerX; parallel: ty/bumperX/BpillarX
+} pc_refs_t;
+
+typedef struct {
     const char *name;
-    float ch0, ch1;                 // channel band y0..y1
+    float ch0, ch1;
     const pc_box_t *boxes;
     int nboxes;
-    float start_x, start_y, start_deg;  // rear-axle start pose
+    pc_refs_t refs;
+    float start_x, start_y, start_deg;
     const pc_seg_t *segs;
     int nsegs;
 } pc_mode_t;
 
 typedef struct {
-    float x, y, deg, steer;
-    const char *cap;
+    float x, y, deg, steer, mark_x, mark_y;
+    char gear, mirror;
+    const char *cap, *cue;
 } pc_state_t;
 
-// Geometry is copied verbatim from M[] in docs/mockups/parking_coach_ui.html.
-#define PC_A(r_, side_, deg_, cap_) { 'A', r_, side_, deg_, 0.0f, cap_ }
-#define PC_S(len_, cap_)            { 'S', 0, 0, 0, len_, cap_ }
+#define PC_SEG(t_,r_,side_,deg_,len_,g_,mir_,cap_,cue_,mx_,my_) \
+    { t_, r_, side_, deg_, len_, g_, mir_, cap_, cue_, mx_, my_ }
+#define PC_F(len_,g_,mir_,cap_,cue_,mx_,my_)    PC_SEG('F',0,0,0,len_,g_,mir_,cap_,cue_,mx_,my_)
+#define PC_S(len_,g_,mir_,cap_,cue_,mx_,my_)    PC_SEG('S',0,0,0,len_,g_,mir_,cap_,cue_,mx_,my_)
+#define PC_A(r_,side_,deg_,g_,mir_,cap_,cue_,mx_,my_) PC_SEG('A',r_,side_,deg_,0,g_,mir_,cap_,cue_,mx_,my_)
 
 static const pc_box_t BOX_LEFT[] = {
-    { 169, 194, 0, 66, 104, false }, { 241, 194, 0, 66, 104, true }, { 313, 194, 0, 66, 104, false },
+    { 180, 190, 0, 38,  96, 0 }, { 233, 190, 0, 53, 108, 1 }, { 286, 190, 0, 38, 96, 0 },
 };
 static const pc_box_t BOX_RIGHT[] = {
-    { 169, 272, 0, 66, 104, false }, { 241, 272, 0, 66, 104, true }, { 313, 272, 0, 66, 104, false },
+    { 180, 276, 0, 38,  96, 0 }, { 233, 276, 0, 53, 108, 1 }, { 286, 276, 0, 38, 96, 0 },
 };
 static const pc_box_t BOX_PARALLEL_L[] = {
-    { 112, 184, 0,  96, 48, false }, { 244, 184, 0, 148, 48, true }, { 388, 184, 0, 100, 48, false },
+    { 105, 178, 0,  96, 38, 3 }, { 229, 178, 0, 148, 53, 1 }, { 351, 178, 0, 96, 38, 2 },
 };
 static const pc_box_t BOX_PARALLEL_R[] = {
-    { 112, 282, 0,  96, 48, false }, { 244, 282, 0, 148, 48, true }, { 388, 282, 0, 100, 48, false },
+    { 105, 288, 0,  96, 38, 3 }, { 229, 288, 0, 148, 53, 1 }, { 351, 288, 0, 96, 38, 2 },
 };
 static const pc_box_t BOX_ANGLED[] = {
-    { 91, 180, 45, 104, 66, false }, { 225, 180, 45, 104, 66, true }, { 359, 180, 45, 104, 66, false },
+    { 185, 215, 45, 111, 53, 1 }, { 222.5, 177.5, 45, 96, 38, 0 }, { 260, 140, 45, 96, 38, 0 },
 };
 
 static const pc_seg_t SEGS_LEFT[] = {
-    PC_A(56, -1, 60, "左打满"), PC_A(85, -1, 30, "回一把"), PC_S(47.50f, "回正直倒"),
+    PC_F(60.0f, 'D', 'N', "向前开约一车位", "距库边线 1.5 米 · 停稳挂倒挡", 318.6f, 244.0f),
+    PC_A(78.0f, -1, 55.0f, 'R', 'L', "左打死 · 低速倒", "左镜下沿盖控制线 → 打死", 318.6f, 244.0f),
+    PC_A(120.0f, -1, 35.0f, 'R', 'R', "回半圈 · 看库角", "右后轮距库角约 30 厘米 → 回半圈", 259.5f, 244.0f),
+    PC_S(29.41f, 'R', 'R', "回正直倒 · 到位停", "车身与库线平行 → 回正，镜盖库底线停", 233.0f, 136.0f),
 };
 static const pc_seg_t SEGS_RIGHT[] = {
-    PC_A(56,  1, 60, "右打满"), PC_A(85,  1, 30, "回一把"), PC_S(47.50f, "回正直倒"),
+    PC_F(60.0f, 'D', 'N', "向前开约一车位", "距库边线 1.5 米 · 停稳挂倒挡", 318.6f, 222.0f),
+    PC_A(78.0f, 1, 55.0f, 'R', 'L', "右打死 · 低速倒", "左镜下沿盖控制线 → 打死", 318.6f, 222.0f),
+    PC_A(120.0f, 1, 35.0f, 'R', 'R', "回半圈 · 看库角", "右后轮距库角约 30 厘米 → 回半圈", 259.5f, 222.0f),
+    PC_S(29.41f, 'R', 'R', "回正直倒 · 到位停", "车身与库线平行 → 回正，镜盖库底线停", 233.0f, 330.0f),
 };
 static const pc_seg_t SEGS_PARALLEL_L[] = {
-    PC_A(64, -1, 30, "左打满"), PC_A(85, -1, 14, "回一把"),
-    PC_S(79.07f, "回正直倒"), PC_A(50, 1, 44, "右打满摆正"),
+    PC_F(60.0f, 'D', 'R', "向前开 · 与前车平行", "相距 0.5 米 · 后视镜对齐 B 柱", 351.0f, 178.0f),
+    PC_A(70.0f, -1, 45.0f, 'R', 'L', "左打满 · 缓慢倒", "车身与前车成 45° → 回正", 303.0f, 178.0f),
+    PC_S(4.0f, 'R', 'R', "回正直倒", "车头越过前车尾保险杠线 → 反打满", 303.0f, 178.0f),
+    PC_A(70.0f, 1, 45.0f, 'R', 'R', "右打满 · 车头摆正", "车身与车位平行 → 回正", 229.0f, 178.0f),
+    PC_F(12.0f, 'D', 'N', "前拉居中", "前后留余量约 1.3 米", 229.0f, 178.0f),
 };
 static const pc_seg_t SEGS_PARALLEL_R[] = {
-    PC_A(64,  1, 30, "右打满"), PC_A(85,  1, 14, "回一把"),
-    PC_S(79.07f, "回正直倒"), PC_A(50, -1, 44, "左打满摆正"),
+    PC_F(60.0f, 'D', 'R', "向前开 · 与前车平行", "相距 0.5 米 · 后视镜对齐 B 柱", 351.0f, 288.0f),
+    PC_A(70.0f, 1, 45.0f, 'R', 'R', "右打满 · 缓慢倒", "车身与前车成 45° → 回正", 303.0f, 288.0f),
+    PC_S(4.0f, 'R', 'L', "回正直倒", "车头越过前车尾保险杠线 → 反打满", 303.0f, 288.0f),
+    PC_A(70.0f, -1, 45.0f, 'R', 'L', "左打满 · 车头摆正", "车身与车位平行 → 回正", 229.0f, 288.0f),
+    PC_F(12.0f, 'D', 'N', "前拉居中", "前后留余量约 1.3 米", 229.0f, 288.0f),
 };
 static const pc_seg_t SEGS_ANGLED[] = {
-    PC_A(56, -1, 38, "左打满"), PC_A(140, -1, 7, "回一点对线"), PC_S(144.34f, "回正直倒"),
+    PC_F(60.0f, 'D', 'L', "顺斜线前进摆位", "左镜对准目标位边线", 222.5f, 177.5f),
+    PC_A(78.0f, -1, 38.0f, 'R', 'L', "左打满 · 对斜库线", "车身接近 45° → 回一点", 185.0f, 215.0f),
+    PC_A(140.0f, -1, 7.0f, 'R', 'L', "回一点对正库线", "车身与库线平行 → 回正", 185.0f, 215.0f),
+    PC_S(100.73f, 'R', 'N', "回正沿库线直倒", "车尾距库底约 0.3 米 → 停", 145.8f, 175.8f),
 };
 
 #define PC_ARR(a) a, (int)(sizeof(a) / sizeof((a)[0]))
 static const pc_mode_t MODES[] = {
-    { "左倒车入库", 250, 328, PC_ARR(BOX_LEFT),       300.89f, 289.0f, 0.0f, PC_ARR(SEGS_LEFT) },
-    { "右倒车入库", 138, 216, PC_ARR(BOX_RIGHT),      300.89f, 177.0f, 0.0f, PC_ARR(SEGS_RIGHT) },
-    { "左侧方位",   214, 326, PC_ARR(BOX_PARALLEL_L), 361.15f, 274.0f, 0.0f, PC_ARR(SEGS_PARALLEL_L) },
-    { "右侧方位",   140, 252, PC_ARR(BOX_PARALLEL_R), 361.15f, 192.0f, 0.0f, PC_ARR(SEGS_PARALLEL_R) },
-    { "斜角倒车入库", 252, 326, PC_ARR(BOX_ANGLED),    358.08f, 289.0f, 0.0f, PC_ARR(SEGS_ANGLED) },
+    { "左倒车入库", 244, 330, PC_ARR(BOX_LEFT),       { 0, 244, 136, 259.5f, 0, 0 },
+      258.60f, 294.50f, 0.0f, PC_ARR(SEGS_LEFT) },
+    { "右倒车入库", 136, 222, PC_ARR(BOX_RIGHT),      { 0, 222, 330, 259.5f, 0, 0 },
+      258.60f, 171.50f, 0.0f, PC_ARR(SEGS_RIGHT) },
+    { "左侧方位",   205, 305, PC_ARR(BOX_PARALLEL_L), { 1, 178, 303, 351, 0, 0 },
+      226.00f, 226.50f, 0.0f, PC_ARR(SEGS_PARALLEL_L) },
+    { "右侧方位",   161, 261, PC_ARR(BOX_PARALLEL_R), { 1, 288, 303, 351, 0, 0 },
+      226.00f, 239.50f, 0.0f, PC_ARR(SEGS_PARALLEL_R) },
+    { "斜角倒车入库", 272, 340, PC_ARR(BOX_ANGLED),   { 2, 0, 0, 0, 185, 215 },
+      237.96f, 295.00f, 0.0f, PC_ARR(SEGS_ANGLED) },
 };
 #define PC_NMODES ((int)(sizeof(MODES) / sizeof(MODES[0])))
 
@@ -134,6 +168,13 @@ static void pc_apply_pose(float px, float py, float pdeg, const pc_seg_t *s, flo
                           float *ox, float *oy, float *odeg)
 {
     float th0 = pdeg * FIG_PI / 180.0f;
+    if (s->type == 'F') {
+        float d = s->len * frac;
+        *ox = px + d * cosf(th0);
+        *oy = py + d * sinf(th0);
+        *odeg = pdeg;
+        return;
+    }
     if (s->type == 'S') {
         float d = s->len * frac;
         *ox = px - d * cosf(th0);
@@ -188,10 +229,15 @@ static void pc_pose_at(int mode, float dist, pc_state_t *out)
     out->x = rx + PC_HALF_WB * cosf(r);
     out->y = ry + PC_HALF_WB * sinf(r);
     out->deg = rdeg;
-    float raw = s->type == 'A' ? s->side * fminf(1.0f, 56.0f / s->r) : 0.0f;
+    float raw = s->type == 'A' ? s->side * fminf(1.0f, PC_R_FULL / s->r) : 0.0f;
     float ramp = fminf(1.0f, (d - c->t0) / fmaxf(1e-3f, fminf(10.0f, c->arc_len * 0.14f)));
     out->steer = raw * ramp;
+    out->gear = s->gear;
+    out->mirror = s->mirror;
+    out->mark_x = s->mark_x;
+    out->mark_y = s->mark_y;
     out->cap = (d >= total - 0.6f) ? "入位完成" : s->cap;
+    out->cue = s->cue;
 }
 
 static void pc_rot(float cx, float cy, float deg, float u, float v, float *x, float *y)
@@ -215,6 +261,18 @@ static void pc_line(const fig_xf_t *f, float x0, float y0, float x1, float y1, f
     fig_gfx_line(ax, ay, bx, by, w * f->k, c, a);   // figos-lint: allow (endpoints mapped through f)
 }
 
+static void pc_dashed_line(const fig_xf_t *f, float x0, float y0, float x1, float y1,
+                           float w, fig_color_t c, float a, float on, float gap)
+{
+    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+    if (len < 0.01f) return;
+    float ux = dx / len, uy = dy / len;
+    for (float d = 0.0f; d < len; d += on + gap) {
+        float e = fminf(d + on, len);
+        pc_line(f, x0 + ux * d, y0 + uy * d, x0 + ux * e, y0 + uy * e, w, c, a);
+    }
+}
+
 static void pc_circle(const fig_xf_t *f, float x, float y, float r, fig_color_t c, float a)
 {
     fig_circle(f, x, y, r, c, a);
@@ -228,7 +286,7 @@ static void pc_rrect_poly(const fig_xf_t *f, float cx, float cy, float deg, floa
     float ox[4] = { ah - r, -ah + r, -ah + r, ah - r };
     float oy[4] = { bh - r, bh - r, -bh + r, -bh + r };
     float st[4] = { 0.0f, 90.0f, 180.0f, 270.0f };
-    float xy[2 * 16];                               // 16 vertices, each (x, y)
+    float xy[2 * 16];
     for (int k = 0; k < 4; k++) {
         for (int j = 0; j <= 3; j++) {
             float an = (st[k] + j * 30.0f) * FIG_PI / 180.0f;
@@ -249,7 +307,7 @@ static void pc_dashed_rrect(const fig_xf_t *f, float cx, float cy, float deg, fl
     float st[4] = { 0.0f, 90.0f, 180.0f, 270.0f };
     for (int k = 0; k < 4; k++) {
         for (int j = 0; j < 3; j++) {
-            if (j == 1) continue;                       // 2 dashes + 1 gap per corner
+            if (j == 1) continue;
             float a0 = (st[k] + j * 30.0f) * FIG_PI / 180.0f;
             float a1 = (st[k] + (j + 1) * 30.0f) * FIG_PI / 180.0f;
             float x0, y0, x1, y1;
@@ -258,7 +316,6 @@ static void pc_dashed_rrect(const fig_xf_t *f, float cx, float cy, float deg, fl
             pc_line(f, x0, y0, x1, y1, 1.3f, c, a);
         }
     }
-    // Straight edges between corner arcs: bottom, left, top, right.
     float sx[4] = { ah - r, -ah, -ah + r, ah }, sy[4] = { bh, bh - r, -bh, -bh + r };
     float ex[4] = { -ah + r, -ah, ah - r, ah }, ey[4] = { bh, -bh + r, -bh, bh - r };
     for (int k = 0; k < 4; k++) {
@@ -275,8 +332,7 @@ static void pc_dashed_rrect(const fig_xf_t *f, float cx, float cy, float deg, fl
     }
 }
 
-// Flat-ended rotated rectangle (4 vertices). Unlike fig_gfx_line (round caps), this matches
-// the HTML's stroke-linecap="butt" wheel exactly: 42 px long, 9 px wide, square ends.
+// Flat-ended rotated rectangle (4 vertices). Matches the HTML's stroke-linecap="butt" exactly.
 static void pc_rect_poly(const fig_xf_t *f, float cx, float cy, float deg, float w, float h,
                          fig_color_t fill, float a)
 {
@@ -293,38 +349,79 @@ static void pc_rect_poly(const fig_xf_t *f, float cx, float cy, float deg, float
 
 static void pc_draw_car(const fig_xf_t *f, float x, float y, float deg, float a)
 {
-    // Wheels first (under the body): all four stay square to the body (no steering animation),
-    // the body masks the middle, leaving 2 px square tyre stubs at the sides.
+    // Wheels first (under the body): four flat white stubs, 2 px outside each side, always square to the body.
     for (int i = 0; i < 2; i++) {
-        float u = i == 0 ? 23.0f : -23.0f, cx, cy;
+        float u = i == 0 ? 28.5f : -28.5f, cx, cy;
         pc_rot(x, y, deg, u, 0.0f, &cx, &cy);
         pc_rect_poly(f, cx, cy, deg, 9.0f, 42.0f, PC_WHEEL, a);
     }
     pc_rrect_poly(f, x, y, deg, PC_CAR_L, PC_CAR_W, 10.0f, PC_CAR, a);
-    pc_rrect_poly(f, x, y, deg, 44.0f, 26.0f, 6.0f, PC_CAR_TOP, a);
+    pc_rrect_poly(f, x, y, deg, 54.0f, 26.0f, 6.0f, PC_CAR_TOP, a);
     for (int i = 0; i < 2; i++) {
-        float u = i == 0 ? 20.0f : -18.0f, x0, y0, x1, y1;
+        float u = i == 0 ? 25.0f : -22.0f, x0, y0, x1, y1;
         pc_rot(x, y, deg, u, -9.0f, &x0, &y0);
-        pc_rot(x, y, deg, u, 9.0f, &x1, &y1);
+        pc_rot(x, y, deg, u,  9.0f, &x1, &y1);
         pc_line(f, x0, y0, x1, y1, 1.2f, PC_GLASS, a);
     }
     for (int i = 0; i < 2; i++) {
-        float v = i == 0 ? -12.0f : 12.0f, px, py;
-        pc_rot(x, y, deg, 36.0f, v, &px, &py);
+        float v = i == 0 ? -13.0f : 13.0f, px, py;
+        pc_rot(x, y, deg, 45.0f, v, &px, &py);
         pc_circle(f, px, py, 2.2f, PC_LAMP, a);
+    }
+}
+
+static void pc_neighbour_detail(const fig_xf_t *f, const pc_box_t *b, float a)
+{
+    float x0, y0, x1, y1, h2 = b->h / 2.0f;
+    // B-pillar at car centre.
+    pc_rot(b->cx, b->cy, b->deg, 0.0f, -h2, &x0, &y0);
+    pc_rot(b->cx, b->cy, b->deg, 0.0f,  h2, &x1, &y1);
+    pc_line(f, x0, y0, x1, y1, 1.4f, PC_NB_EDGE, a);
+    for (int i = 0; i < 2; i++) {
+        float u = i == 0 ? 20.0f : -20.0f;
+        pc_rot(b->cx, b->cy, b->deg, u, -h2 + 6.0f, &x0, &y0);
+        pc_rot(b->cx, b->cy, b->deg, u,  h2 - 6.0f, &x1, &y1);
+        pc_line(f, x0, y0, x1, y1, 1.0f, PC_NB_EDGE, a);
+    }
+    // Wing mirrors and tail lamps.
+    for (int i = 0; i < 2; i++) {
+        float v = i == 0 ? -h2 - 3.0f : h2 + 3.0f, px, py;
+        pc_rot(b->cx, b->cy, b->deg, 30.0f, v, &px, &py);
+        pc_rect_poly(f, px, py, b->deg, 5.0f, 4.0f, PC_NB_EDGE, a);
+        pc_rot(b->cx, b->cy, b->deg, -45.0f, i == 0 ? -h2 + 7.0f : h2 - 7.0f, &px, &py);
+        pc_rect_poly(f, px, py, b->deg, 4.0f, 4.0f, PC_LAMP, a * 0.45f);
+    }
+}
+
+static void pc_refs(const fig_xf_t *f, float a, const pc_mode_t *m)
+{
+    const pc_refs_t *r = &m->refs;
+    if (r->type == 0) {                 // vertical bay: control line, corners, bay bottom
+        pc_dashed_line(f, 170.0f, r->a, 300.0f, r->a, 1.1f, PC_GOLD_DIM, a, 5.0f, 4.0f);
+        pc_line(f, 206.5f, r->b, 259.5f, r->b, 1.2f, PC_GOLD_DIM, a);
+        pc_circle(f, 206.5f, r->a, 2.6f, PC_GOLD, a * 0.85f);
+        pc_circle(f, r->c, r->a, 2.6f, PC_GOLD, a * 0.85f);
+    } else if (r->type == 1) {          // parallel bay: bumper line, kerbs, B-pillar
+        pc_dashed_line(f, r->b, r->a - 48.0f, r->b, r->a + 86.0f, 1.1f, PC_GOLD_DIM, a, 5.0f, 4.0f);
+        pc_line(f, 155.0f, r->a - 26.5f, 303.0f, r->a - 26.5f, 1.2f, PC_EDGE, a);
+        pc_line(f, 155.0f, r->a + 26.5f, 303.0f, r->a + 26.5f, 1.2f, PC_EDGE, a);
+        pc_line(f, r->c, r->a - 19.0f, r->c, r->a + 19.0f, 2.0f, PC_GOLD_DIM, a);
+    } else {                            // angled bay: centre guide line
+        float x0, y0, x1, y1;
+        pc_rot(r->mx, r->my, 45.0f, -55.5f, 0.0f, &x0, &y0);
+        pc_rot(r->mx, r->my, 45.0f,  55.5f, 0.0f, &x1, &y1);
+        pc_dashed_line(f, x0, y0, x1, y1, 1.0f, PC_GOLD_DIM, a, 5.0f, 4.0f);
     }
 }
 
 static void pc_scene(const fig_xf_t *f, float a, int mode)
 {
     const pc_mode_t *m = &MODES[mode];
-    // Full clear of the round glass each frame.
-    fig_circle(f, PC_C, PC_C, PC_R, PC_BG, 1.0f);
+    fig_circle(f, PC_C, PC_C, PC_R, PC_BG, 1.0f);   // full clear each frame
     float mx, my;
     pc_map(f, PC_C, PC_C, &mx, &my);
     fig_gfx_arc(mx, my, 224.0f * f->k, FIG_STROKE_HAIRLINE * f->k, 0.0f, FIG_PI * 2.0f, PC_EDGE, a); // figos-lint: allow
 
-    // Channel band + dashed centre line.
     fig_rrect(f, 42.0f, m->ch0, 382.0f, m->ch1 - m->ch0, 14.0f, PC_ROAD, a);   // figos-lint: allow
     pc_line(f, 58.0f, m->ch0, 408.0f, m->ch0, 0.8f, PC_EDGE, a);
     pc_line(f, 58.0f, m->ch1, 408.0f, m->ch1, 0.8f, PC_EDGE, a);
@@ -333,22 +430,45 @@ static void pc_scene(const fig_xf_t *f, float a, int mode)
 
     for (int i = 0; i < m->nboxes; i++) {
         const pc_box_t *b = &m->boxes[i];
-        if (b->target) pc_dashed_rrect(f, b->cx, b->cy, b->deg, b->w, b->h, 9.0f, PC_GOLD, a);
+        if (b->kind == 1) pc_dashed_rrect(f, b->cx, b->cy, b->deg, b->w, b->h, 9.0f, PC_GOLD, a);
         else {
             pc_rrect_poly(f, b->cx, b->cy, b->deg, b->w, b->h, 9.0f, PC_NB, a);
-            float lx1, ly1, lx2, ly2;
-            pc_rot(b->cx, b->cy, b->deg, -b->w / 2.0f + 14.0f, -b->h / 2.0f + 7.0f, &lx1, &ly1);
-            pc_rot(b->cx, b->cy, b->deg, -b->w / 2.0f + 14.0f,  b->h / 2.0f - 7.0f, &lx2, &ly2);
-            pc_line(f, lx1, ly1, lx2, ly2, 1.4f, PC_NB_EDGE, a);
+            pc_neighbour_detail(f, b, a);
         }
     }
-    // Full planned path of the car centre (dim dashed, fixed 5-on / 6-off arc-length dashes).
+    pc_refs(f, a, m);
     for (float d0 = 0.0f; d0 < s_total[mode]; d0 += 11.0f) {
         pc_state_t p0, p1;
         pc_pose_at(mode, d0, &p0);
         pc_pose_at(mode, fminf(d0 + 5.0f, s_total[mode]), &p1);
         pc_line(f, p0.x, p0.y, p1.x, p1.y, 1.6f, PC_GOLD_DIM, a);
     }
+}
+
+static void pc_sight(const fig_xf_t *f, float a, const pc_state_t *s)
+{
+    float ex = s->x, ey = s->y;
+    if (s->mirror == 'L') pc_rot(s->x, s->y, s->deg, 30.0f, -19.0f, &ex, &ey);
+    else if (s->mirror == 'R') pc_rot(s->x, s->y, s->deg, 30.0f, 19.0f, &ex, &ey);
+    float pulse = 0.55f + 0.45f * sinf(s_t * 50.0f);
+    float rp = s->mirror == 'N' ? 2.8f : 3.4f + pulse * 1.4f;
+    pc_dashed_line(f, ex, ey, s->mark_x, s->mark_y, 1.0f, PC_GOLD, a * 0.7f, 3.0f, 4.0f);
+    float cx, cy;
+    pc_map(f, s->mark_x, s->mark_y, &cx, &cy);
+    fig_gfx_arc(cx, cy, rp * f->k, 1.4f * f->k, 0.0f, FIG_PI * 2.0f, PC_GOLD, a * (0.5f + 0.5f * pulse)); // figos-lint: allow
+    pc_circle(f, s->mark_x, s->mark_y, 1.8f, PC_GOLD, a);
+}
+
+static void pc_gear(const fig_xf_t *f, float a, const pc_state_t *s)
+{
+    fig_rrect(f, 328.0f, 104.0f, 68.0f, 24.0f, 12.0f, PC_PILL, a);   // figos-lint: allow
+    fig_rrect(f, 328.8f, 104.8f, 66.4f, 22.4f, 11.2f, PC_EDGE, a);   // figos-lint: allow
+    fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, s->gear == 'D' ? "D" : "R", f, 346.0f, 116.0f,
+                 s->gear == 'D' ? PC_TXT : PC_GOLD, a);
+    const char *dir = "正";
+    if (s->steer > 0.15f) dir = "右";
+    else if (s->steer < -0.15f) dir = "左";
+    fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, dir, f, 374.0f, 116.0f, PC_DIM, a);
 }
 
 static void draw(const fig_xf_t *f, float a)
@@ -373,8 +493,9 @@ static void draw(const fig_xf_t *f, float a)
         d = dn;
     }
     pc_draw_car(f, s.x, s.y, s.deg, a * s_fade);
+    pc_sight(f, a, &s);
 
-    // Outer cycle arc: 12 o'clock clockwise, exactly one full turn per 9 s loop (0..100 %).
+    // Outer cycle arc: 12 o'clock clockwise, one full turn per 9 s loop, plus cue-segment ticks.
     float a0 = -FIG_PI * 0.5f, sweep = FIG_PI * 2.0f * s_t;
     float cx, cy;
     pc_map(f, PC_C, PC_C, &cx, &cy);
@@ -387,21 +508,24 @@ static void draw(const fig_xf_t *f, float a)
             fig_gfx_arc(cx, cy, 224.0f * f->k, 3.0f * f->k, s0, s1, PC_GOLD, a * 0.9f); // figos-lint: allow
         }
     }
-
-    fig_text_mid(&FIG_TYPE_CN_TITLE_MEDIUM, "倒车教练", f, PC_C, 74.0f, PC_TXT, a);
-    static const float dots[PC_NMODES] = { 201.0f, 217.0f, 233.0f, 249.0f, 265.0f };
-    for (int k = 0; k < PC_NMODES; k++) {
-        if (k == s_mode) pc_circle(f, dots[k], 120.0f, 3.6f, PC_GOLD, a);
-        else {
-            float dx, dy;
-            pc_map(f, dots[k], 120.0f, &dx, &dy);
-            fig_gfx_arc(dx, dy, 2.6f * f->k, 0.9f * f->k, 0.0f, FIG_PI * 2.0f, PC_DIM, a);  // figos-lint: allow
-        }
+    for (int j = 0; j < m->nsegs - 1; j++) {
+        float ang = a0 + FIG_PI * 2.0f * s_comp[s_mode][j].t1 / s_total[s_mode];
+        float x0 = PC_C + 220.0f * cosf(ang), y0 = PC_C + 220.0f * sinf(ang);
+        float x1 = PC_C + 228.0f * cosf(ang), y1 = PC_C + 228.0f * sinf(ang);
+        pc_line(f, x0, y0, x1, y1, 1.4f, PC_DIM, a);
     }
-    fig_rrect(f, 133.0f, 362.0f, 200.0f, 38.0f, 19.0f, PC_EDGE, a);          // figos-lint: allow
-    fig_rrect(f, 133.8f, 362.8f, 198.4f, 36.4f, 18.2f, PC_PILL, a);          // figos-lint: allow
-    fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, m->name, f, PC_C, 381.0f, PC_TXT, a);
-    fig_text_mid(&FIG_TYPE_CN_BODY_SMALL, s.cap, f, PC_C, 418.0f, PC_GOLD, a);
+
+    fig_rrect(f, 133.0f, 56.0f, 200.0f, 36.0f, 18.0f, PC_EDGE, a);           // figos-lint: allow
+    fig_rrect(f, 133.8f, 56.8f, 198.4f, 34.4f, 17.2f, PC_PILL, a);           // figos-lint: allow
+    fig_text_mid(&FIG_TYPE_CN_BODY_MEDIUM, m->name, f, PC_C, 74.0f, PC_TXT, a);
+    pc_gear(f, a, &s);
+    // Keep both hint lines inside the round glass: chord width shrinks rapidly near the bottom.
+    fig_text_style_t cap_st = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, 0.90f);
+    fig_text_mid(&cap_st, s.cap, f, PC_C, 370.0f, PC_GOLD, a);
+    float cue_w = fig_text_width(&FIG_TYPE_CN_BODY_SMALL, s.cue);
+    float k = fminf(0.80f, 270.0f / fmaxf(cue_w, 1.0f));
+    fig_text_style_t cue_st = fig_text_scaled(&FIG_TYPE_CN_BODY_SMALL, k);
+    fig_text_mid(&cue_st, s.cue, f, PC_C, 392.0f, PC_DIM, a);
 }
 
 static void step(float dt)

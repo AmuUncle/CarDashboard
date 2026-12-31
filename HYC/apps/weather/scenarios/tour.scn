@@ -1,5 +1,5 @@
-# Weather's tour, after PLAN-012: an offline shell waiting for Bluetooth data. No HTTP, no places/settings, no
-# complication — just the main placeholder screen and the tile.
+# Weather's tour, after PLAN-012: an offline shell waiting for Bluetooth data. No HTTP, no places/settings. PLAN-043
+# adds the weather.now complication, but the tour still shows only the main placeholder screen and the tile.
 wait 0.5
 open weather
 wait 1.0

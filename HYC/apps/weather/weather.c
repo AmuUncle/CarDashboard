@@ -16,6 +16,26 @@ static int wx_icon(int id)
     return icon == FIG_ICON_NONE ? FIG_ICON_PARTLY_CLOUDY_DAY : icon;
 }
 
+// ===== complications (PLAN-043) =====
+// weather.now: the temperature and the condition icon of the #W snapshot. Until the phone pushes a frame (RAM-only:
+// a restart clears it) get() returns false, so the slot shows NO_DATA: the dim icon and "--". The provider has no
+// on_tap, so a tap opens the Weather app through fig_app_t.on_open, grown out of the slot.
+static bool now_get(fig_comp_type_t type, fig_comp_data_t *d)
+{
+    d->icon = FIG_ICON_PARTLY_CLOUDY_DAY;        // the placeholder when no #W has arrived
+    const fig_weather_now_t *n = fig_weather_now();
+    if (!n) return false;
+    snprintf(d->text, sizeof d->text, "%d°", (int)n->temp);
+    d->icon = wx_icon(n->icon);
+    d->text_style = &FIG_TYPE_BODY_SMALL;        // "°" is in the Latin role, not in the CJK subset
+    snprintf(d->desc, sizeof d->desc, "天气 %d°", (int)n->temp);
+    (void)type;
+    return true;
+}
+static const fig_comp_provider_t WEATHER_NOW = { .id = "weather.now", .name = "Temperature",
+    .types = FIG_COMP_T(FIG_COMP_SHORT_TEXT), .get = now_get };
+static const fig_comp_provider_t *const WEATHER_COMPS[] = { &WEATHER_NOW, NULL };
+
 // ===== the main screen: current conditions + the next six hours =====
 
 static const fig_screen_t MAIN;         // defined at the end of the screen; main_step asks whether it is on top
@@ -172,5 +192,5 @@ static void on_open(void)
 extern const fig_app_icon_t WEATHER_ICON;      // weather_icon.c (tools/gen-app-icons.py, design/round-shell/icons/weather.svg)
 const fig_app_t WEATHER_APP = { .icon_image = &WEATHER_ICON,
     .id = "weather", .name = "天气", .icon = FIG_ICON_PARTLY_CLOUDY_DAY, .seed = 0x9BC2E5,
-    .on_open = on_open, .tile = &TILE,
+    .on_open = on_open, .tile = &TILE, .complications = WEATHER_COMPS,
 };

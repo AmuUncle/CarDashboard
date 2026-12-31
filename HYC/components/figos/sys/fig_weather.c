@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "fig_clock.h"
+#include "fig_face.h"
 #include "fig_icons.h"
 #include "fig_os.h"
 
@@ -50,6 +51,7 @@ void fig__weather_set_now(const fig_weather_now_t *now)
     s_now = *now;
     s_have_now = true;
     s_version++;
+    fig_comp_changed("weather.now");   // PLAN-043: faces showing the slot ask again on the next frame
 }
 
 void fig__weather_set_extra(const fig_weather_extra_t *extra)

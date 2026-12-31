@@ -112,7 +112,7 @@ static RTC_NOINIT_ATTR kept_t rk;                     // survives a software res
 static kept_t rk;
 #endif
 static int src = FIG_CLOCK_UNSET, zoneIdx = -1;
-static bool kept, h24;
+static bool kept, h24 = true;                        // 24-hour is the default; an explicit "0" in settings selects 12-hour
 static time_t setAt, lastKnown;
 static double lastSave = -1e9;
 static uint32_t ver;
@@ -355,7 +355,8 @@ static void cmd_time(const char *a, const char *b)
 void fig__clock_init(void)
 {
     char b[24] = "";
-    h24 = settings_get("clock.24", b, sizeof b) && b[0] == '1';
+    // 24-hour is the default: only an explicit "0" (the switch turned off) selects 12-hour.
+    h24 = !settings_get("clock.24", b, sizeof b) || b[0] != '0';
     if (settings_get("clock.last", b, sizeof b)) lastKnown = (time_t)atoll(b);
     zone_load();
     if (fig__clock_known()) {                           // the clock counts on from before a restart

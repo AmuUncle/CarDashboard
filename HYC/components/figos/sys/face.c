@@ -34,6 +34,7 @@
 #include "classic_brand_rgb888.h"
 #include "fig_image.h"
 #include "fig_dial_art.h"
+#include "fig_lunar.h"
 
 extern const fig_screen_t FIG_SCREEN_FACE;
 
@@ -97,6 +98,30 @@ static void battery_tap(void) { fig_nav_push(&FIG_SCREEN_BATTERY, FIG_ENTER_PUSH
 static const fig_comp_provider_t SYS_BATTERY = { .id = "sys.battery", .name = "Battery",
     .types = FIG_COMP_T(FIG_COMP_SHORT_TEXT) | FIG_COMP_T(FIG_COMP_RANGED_VALUE), .get = battery_get, .on_tap = battery_tap };
 
+// sys.lunar (PLAN-043): the Chinese lunar date as short text. text is the month ("腊月", "闰六月"), title the day
+// ("廿三"); the ganzhi year goes into desc for the spoken/logged description. Every slot's order has SHORT_TEXT,
+// so it is selectable everywhere; it changes once a day and the face's periodic refresh picks it up.
+static bool lunar_get(fig_comp_type_t type, fig_comp_data_t *d)
+{
+    struct tm tm;
+    if (!fig__clock_now(&tm)) return false;
+    fig_lunar_t l;
+    if (!fig__lunar_from_ymd(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, &l)) return false;
+    const char *m = fig__lunar_month_name(l.month, l.leap);
+    const char *day = fig__lunar_day_name(l.day);
+    if (!m || !day) return false;
+    snprintf(d->text, sizeof d->text, "%s", m);
+    snprintf(d->title, sizeof d->title, "%s", day);
+    // no icon: the two lines of Chinese text fill the circle on their own (render_circle's titled-no-icon branch)
+    d->text_style = &FIG_TYPE_CN_TITLE_SMALL;      // Chinese text: the Latin roles have no CJK glyphs
+    const char *gz = fig__lunar_ganzhi(l.year);
+    snprintf(d->desc, sizeof d->desc, "农历%s%s%s", gz ? gz : "", m, day);
+    (void)type;
+    return true;
+}
+static const fig_comp_provider_t SYS_LUNAR = { .id = "sys.lunar", .name = "Lunar date",
+    .types = FIG_COMP_T(FIG_COMP_SHORT_TEXT), .get = lunar_get };
+
 // app shortcuts (API 1.6, Wear's "App shortcut"): for each app with artwork (fig_app_t.icon_image), "<app>.app", a
 // SMALL_IMAGE of its icon; a tap opens it (the provider has no on_tap: the app's on_open, grown out of the slot)
 #define NSHORT 8
@@ -141,6 +166,7 @@ static void reg_build(void)
     if (nreg >= 0 && regApps == fig_app_count()) return;
     nreg = 0;
     reg[nreg++] = (reg_t){ &SYS_BATTERY, NULL };
+    reg[nreg++] = (reg_t){ &SYS_LUNAR, NULL };
     for (int i = 0; i < fig_app_count(); i++) {
         const fig_app_t *a = fig_app_at(i);
         for (int k = 0; a->complications && a->complications[k] && nreg < MAXPROV; k++) reg[nreg++] = (reg_t){ a->complications[k], a };
@@ -148,7 +174,7 @@ static void reg_build(void)
     shorts_build();
     for (int i = 0; i < nshort && nreg < MAXPROV; i++) reg[nreg++] = (reg_t){ &shorts[i].p, shorts[i].app };
     {
-        int want = 1 + nshort;
+        int want = 2 + nshort;      // sys.battery, sys.lunar, the shortcuts
         for (int i = 0; i < fig_app_count(); i++) for (int k = 0; fig_app_at(i)->complications && fig_app_at(i)->complications[k]; k++) want++;
         static bool told;
         if (want > MAXPROV && !told) { told = true; ESP_LOGW("figos", "%d complication providers, %d kept (MAXPROV)", want, MAXPROV); }
@@ -208,7 +234,10 @@ static const face_t FACES[NFACES] = {
         { "c", "卡片内", SH_CHIP, 233, 262, 200, { ST, RV, SI }, { "sys.battery" } },
         { "l", "左", SH_CIRCLE, 140, 362, 84, { ST, SI, RV }, { "stopwatch.time" } },
         { "r", "右", SH_CIRCLE, 326, 362, 84, { RV, ST, SI }, { "timer.left", "stopwatch.time" } } } },
-    { "mn0", "经典", 0, { {0} } },
+    { "mn0", "经典", 3, {
+        { "l", "左", SH_CIRCLE, 125, 224, 72, { ST, RV, SI }, { "sys.battery" } },
+        { "r", "右", SH_CIRCLE, 338, 220, 72, { ST, RV, SI }, { "timer.left", "stopwatch.time" } },
+        { "b", "下", SH_CIRCLE, 231, 325, 72, { ST, RV, SI }, { "sys.lunar" } } } },
     { "mn1", "数字", 0, { {0} }, false, true },
     { "mn2", "运动", 0, { {0} }, false, true },
     { "mn3", "速度", 0, { {0} }, false, true },
@@ -654,6 +683,9 @@ static const float SZ_SHORT_ICON[] = { 28, 26, 24, 22, 20 };
 static const float SZ_SHORT[] = { 30, 28, 26, 24, 22, 20 };
 static const float SZ_SHORT_TITLED[] = { 30, 28, 26, 24 };
 static const float SZ_TITLE[] = { 20, 18 };
+// Chinese two-line text in a small circle: CJK glyphs are full-width, so 24 px x 2 already needs 48 px of the
+// d=72 classic slot's 42 px inner width. Allow smaller sizes (and a little more width) than SZ_SHORT_TITLED.
+static const float SZ_TWO_LINE[] = { 24, 22, 20, 18, 16 };
 #define NSZ(a) ((int)(sizeof a / sizeof a[0]))
 
 static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float d, const fig_comp_data_t *D, slotc_t *anim)
@@ -719,6 +751,11 @@ static void render_circle(const fig_xf_t *f0, float a, float cx, float cy, float
         layer_c(f, a, l, &st, cx, cy + 4, ink);
         l = fit_layer(ttl_role, SZ_TITLE, NSZ(SZ_TITLE), D->title, inner, &st);
         layer_c(f, a, l, &st, cx, cy + 27, FC[FC_DIM]);
+    } else if (D->title[0]) {                       // two lines of text, no icon (the lunar date)
+        const fig_text_layer_t *l = fit_layer(num_role, SZ_TWO_LINE, NSZ(SZ_TWO_LINE), txt, inner + 10, &st);
+        layer_c(f, a, l, &st, cx, cy - 8, ink);
+        l = fit_layer(ttl_role, SZ_TITLE, NSZ(SZ_TITLE), D->title, inner, &st);
+        layer_c(f, a, l, &st, cx, cy + 22, FC[FC_DIM]);
     } else {
         const fig_text_layer_t *l = fit_layer(num_role, SZ_SHORT, NSZ(SZ_SHORT), txt, inner, &st);
         layer_c(f, a, l, &st, cx, cy, ink);
@@ -827,7 +864,7 @@ static void draw_time(const fig_xf_t *f, float a, const fig_text_style_t *st, co
     if (R->rolling) gfx_cov_clip(cy0, cy1);
 }
 
-/// The date: the day's name and its number in a tonal chip (as Pixel), centred on the face, its top at top.
+/// The date: the month and day as digits ("12-31") in a tonal chip (as Pixel), centred on the face, its top at top.
 static void draw_date(const fig_xf_t *f, float a, float top)
 {
     time_t t = time(NULL);
@@ -841,23 +878,20 @@ static void draw_date(const fig_xf_t *f, float a, float top)
     }
     struct tm tm;
     localtime_r(&t, &tm);
-    static const char *DAYS[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-    char dn[4];
-    snprintf(dn, sizeof dn, "%d", tm.tm_mday);
+    // 32 B: GCC's -Wformat-truncation assumes a bare %d may print 11 B ("-2147483648"), so two of them plus the
+    // dash can reach 24 B even though localtime_r only ever gives 1..12 and 1..31 here.
+    char d[32];
+    snprintf(d, sizeof d, "%02d-%02d", tm.tm_mon + 1, tm.tm_mday);
     fig_text_style_t st = fig_text_scaled(&FIG_TYPE_TITLE_SMALL, 26.0f / 28);
     st.tracking = 1;
-    const fig_text_layer_t *dl = fig_text_layer(&st, DAYS[tm.tm_wday], 0, 1, FIG_TEXT_LEFT);
-    fig_text_style_t sn = fig_text_scaled(&FIG_TYPE_TITLE_SMALL, 26.0f / 28);
-    const fig_text_layer_t *nl = fig_text_layer(&sn, dn, 0, 1, FIG_TEXT_LEFT);
-    if (!dl || !nl) return;
-    float chipW = nl->box_w + 16, w = dl->box_w + 10 + chipW, x = C - w / 2, cy = top + 18;
-    dl = fig_text_layer(&st, DAYS[tm.tm_wday], 0, 1, FIG_TEXT_LEFT);
+    const fig_text_layer_t *l = fig_text_layer(&st, d, 0, 1, FIG_TEXT_LEFT);
+    if (!l) return;
+    float chipW = l->box_w + 16, x = C - chipW / 2, cy = top + 18;
     float dt, dh;
     digit_box(&st, &dt, &dh);
-    fig_layer(dl, f, x, cy - dt - dh / 2, FC[FC_INK], a);
-    fig_rrect(f, x + dl->box_w + 10, top, chipW, 36, 10, FC[FC_CHIP], a);
-    nl = fig_text_layer(&sn, dn, 0, 1, FIG_TEXT_LEFT);
-    if (nl) fig_layer(nl, f, x + dl->box_w + 10 + 8, cy - dt - dh / 2, FC[FC_ONCHIP], a);
+    fig_rrect(f, x, top, chipW, 36, 10, FC[FC_CHIP], a);
+    l = fig_text_layer(&st, d, 0, 1, FIG_TEXT_LEFT);
+    if (l) fig_layer(l, f, x + 8, cy - dt - dh / 2, FC[FC_ONCHIP], a);
 }
 
 // ===== a face, drawn =====
@@ -1313,6 +1347,59 @@ static void draw_mn_dial(int fi, const fig_xf_t *f, float a)
 // one keeps its loaded blobs so the live face reuses the thumbnail's load instead of re-reading ~1 MB on the frame task.
 static bool face_is_art(int fi) { return fi == F_MN11 || fi == F_MN12 || fi == F_MN13; }
 
+/// A face's complication slots, part of the screen's still content (`.draw`), over the dial's art and under the
+/// classic face's hands: nav.c runs `.draw_moving` after `.draw`, so the three needles pass over the discs. Slots
+/// inside fig__classic_moving_box need no special handling: a retained frame's region redraws the whole `.draw`
+/// under its clip before `.draw_moving`, keeping both the layering and the frame's incremental send (PLAN-021).
+static void draw_slots(int fi, const fig_xf_t *f, float a, bool live)
+{
+    colours();
+    const face_t *F = &FACES[fi];
+    for (int si = 0; si < F->n; si++) {
+        const slot_t *s = &F->s[si];
+        slotc_t *c = &SC[fi * 3 + si];
+        fig_comp_data_t D;
+        effective(&c->d, &D);
+        float sk = live ? wake_k(1 + si, 0.8f) : 1, sa = a * (live ? wake_a(1 + si) : 1);
+        if (sa <= 0.004f) continue;
+        if (s->shape == SH_CIRCLE) {
+            float sx = slot_x(fi, si);
+            fig_xf_t g = about(f, sk, sx, s->y);
+            render_circle(&g, sa, sx, s->y, s->d, &D, live ? c : NULL);
+            if (live && M.pressedSlot == si && D.type != FIG_COMP_EMPTY) fig_circle(&g, sx, s->y, s->d / 2, FC[FC_INK], sa * FIG_STATE_PRESSED);
+        } else if (s->shape == SH_CHIP) {
+            fig_xf_t g = about(f, sk, s->x, s->y);
+            render_chip(&g, sa, s->x, s->y, s->d, &D);
+        }
+        // (Bold's inline slot: with its date row, below)
+    }
+    if (fi == F_BOLD) {
+        // the middle row: the date and the slot, centred together (22 px apart)
+        time_t t = time(NULL);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        char ds[32] = "";                       // same -Wformat-truncation headroom as draw_date()
+        if (t >= FIG_CLOCK_MIN) snprintf(ds, sizeof ds, "%02d-%02d", tm.tm_mon + 1, tm.tm_mday);
+        else snprintf(ds, sizeof ds, "TIME NOT SET");      // (in tertiary: needs you)
+        fig_text_style_t st = FIG_TYPE_TITLE_MEDIUM;
+        st.tracking = 1;
+        const fig_text_layer_t *dl = ds[0] ? fig_text_layer(&st, ds, 0, 1, FIG_TEXT_LEFT) : NULL;
+        fig_comp_data_t D;
+        effective(&SC[fi * 3].d, &D);
+        float sw = render_inline(f, a, 0, 227, 150, &D, 28, false), dw = dl ? dl->box_w : 0;
+        float w = dw + (sw > 0 && dw > 0 ? 22 : 0) + sw, x = C - w / 2;
+        if (dl) {
+            float dt, dh;
+            digit_box(&st, &dt, &dh);
+            dl = fig_text_layer(&st, ds, 0, 1, FIG_TEXT_LEFT);
+            fig_layer(dl, f, x, 227 - dt - dh / 2, t >= FIG_CLOCK_MIN ? FC[FC_INK] : TER, a);
+        }
+        float sk = live ? wake_k(1, 0.8f) : 1, sa = a * (live ? wake_a(1) : 1);
+        fig_xf_t g = about(f, sk, x + w - sw / 2, 227);
+        if (sw > 0) render_inline(&g, sa, x + w - sw, 227, 150, &D, 28, true);
+    }
+}
+
 /// One face through f at a. live: the face that shows (its motion: roll, wake, pops, the chip's scale); editing: the
 /// editor's slot outlines.
 static void draw_face(int fi, const fig_xf_t *f, float a, bool live, float outlineA)
@@ -1367,51 +1454,8 @@ static void draw_face(int fi, const fig_xf_t *f, float a, bool live, float outli
     // slots/hero/OS layer. Only on the settled live face (not the picker's neighbours, not while editing or scaling).
     if (live && !s_mn_thumb && M.mode == 0 && clamp01(M.zoom.value) > 0.999f && M.editK.value < 0.001f)
         fig_weather_fx_dial_draw(f, a);
-    // the slots
-    for (int si = 0; si < F->n; si++) {
-        const slot_t *s = &F->s[si];
-        slotc_t *c = &SC[fi * 3 + si];
-        fig_comp_data_t D;
-        effective(&c->d, &D);
-        float sk = live ? wake_k(1 + si, 0.8f) : 1, sa = a * (live ? wake_a(1 + si) : 1);
-        if (sa <= 0.004f) continue;
-        if (s->shape == SH_CIRCLE) {
-            float sx = slot_x(fi, si);
-            fig_xf_t g = about(f, sk, sx, s->y);
-            render_circle(&g, sa, sx, s->y, s->d, &D, live ? c : NULL);
-            if (live && M.pressedSlot == si && D.type != FIG_COMP_EMPTY) fig_circle(&g, sx, s->y, s->d / 2, FC[FC_INK], sa * FIG_STATE_PRESSED);
-        } else if (s->shape == SH_CHIP) {
-            fig_xf_t g = about(f, sk, s->x, s->y);
-            render_chip(&g, sa, s->x, s->y, s->d, &D);
-        }
-        // (Bold's inline slot: with its date row, below)
-    }
-    if (fi == F_BOLD) {
-        // the middle row: the date and the slot, centred together (22 px apart)
-        time_t t = time(NULL);
-        struct tm tm;
-        localtime_r(&t, &tm);
-        static const char *DAYS[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-        char ds[16] = "";
-        if (t >= FIG_CLOCK_MIN) snprintf(ds, sizeof ds, "%s %d", DAYS[tm.tm_wday], tm.tm_mday);
-        else snprintf(ds, sizeof ds, "TIME NOT SET");      // (in tertiary: needs you)
-        fig_text_style_t st = FIG_TYPE_TITLE_MEDIUM;
-        st.tracking = 1;
-        const fig_text_layer_t *dl = ds[0] ? fig_text_layer(&st, ds, 0, 1, FIG_TEXT_LEFT) : NULL;
-        fig_comp_data_t D;
-        effective(&SC[fi * 3].d, &D);
-        float sw = render_inline(f, a, 0, 227, 150, &D, 28, false), dw = dl ? dl->box_w : 0;
-        float w = dw + (sw > 0 && dw > 0 ? 22 : 0) + sw, x = C - w / 2;
-        if (dl) {
-            float dt, dh;
-            digit_box(&st, &dt, &dh);
-            dl = fig_text_layer(&st, ds, 0, 1, FIG_TEXT_LEFT);
-            fig_layer(dl, f, x, 227 - dt - dh / 2, t >= FIG_CLOCK_MIN ? FC[FC_INK] : TER, a);
-        }
-        float sk = live ? wake_k(1, 0.8f) : 1, sa = a * (live ? wake_a(1) : 1);
-        fig_xf_t g = about(f, sk, x + w - sw / 2, 227);
-        if (sw > 0) render_inline(&g, sa, x + w - sw, 227, 150, &D, 28, true);
-    }
+    // the slots, over the dial's art but under the classic face's hands (nav.c: .draw_moving runs after .draw)
+    draw_slots(fi, f, a, live);
     if (F->hero) {
         float hk = live ? wake_k(4, 0.9f) : 1;
         fig_xf_t g = about(f, hk, HERO_X + HERO_W / 2, HERO_Y + HERO_H / 2);

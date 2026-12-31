@@ -2,6 +2,8 @@
 # "Time not set"; a tap on the face opens Settings › Date & time; the pickers (the twin wheels, the third column as the
 # top bar's capsule, Next while the other half isn't known either, then Set); the zone from the table built in; 12/24 h;
 # where the time came from (Wi-Fi, by hand, kept through a restart) on the card.
+# Pin the 12-hour state for the pickers below: 24 h is now the default (design/os/time-setting.md).
+console time 24h off
 console time unset
 wait 1.0
 shot 01-modular-unset
