@@ -1,0 +1,28 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Halden;src:url("file:///C:/Users/hudejie/Downloads/Halden-Medium.woff2") format("woff2");font-weight:500}
+body{margin:0;background:#0d1117;color:#e6edf3;font-family:Halden;padding:20px}
+h2{font:600 14px "Segoe UI",sans-serif;color:#8b949e;margin:14px 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.cell{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:8px 12px;text-align:center;min-width:64px}
+.g{font-size:54px;line-height:1.1}
+.c{font:11px Consolas,monospace;color:#7d8590;margin-top:2px}
+.big{font-size:40px;line-height:1.25}
+</style></head><body>
+<h2>ASCII & digits</h2>
+<div class="row"><div class="cell"><div class="g">0123456789</div></div>
+<div class="cell"><div class="g">300m 1.2km</div></div></div>
+<h2>Arrows U+2190..</h2>
+<div class="row" id="ar"></div>
+<h2>Turn arrows U+21A9.., U+21B0.., U+2934..</h2>
+<div class="row" id="tr"></div>
+<h2>Geometric / misc</h2>
+<div class="row" id="gm"></div>
+<script>
+const g=(el,list)=>list.forEach(([cp,name])=>{
+  const cp2=cp===0x2b06?'2B06':cp===0x2b07?'2B07':'';
+  el.insertAdjacentHTML('beforeend',`<div class="cell"><div class="g">${String.fromCodePoint(cp)}</div><div class="c">${cp.toString(16).toUpperCase()} ${name||''}</div></div>`);
+});
+g(document.getElementById('ar'),[[0x2190,'←'],[0x2191,'↑'],[0x2192,'→'],[0x2193,'↓'],[0x2194,'↔'],[0x2195,'↕'],[0x2196,'↖'],[0x2197,'↗'],[0x2198,'↘'],[0x2199,'↙'],[0x21D0,'⇐'],[0x21D2,'⇒'],[0x21E7,'⇧'],[0x2B06,'⬆']]);
+g(document.getElementById('tr'),[[0x21A9,'↩'],[0x21AA,'↪'],[0x21B0,'↰'],[0x21B1,'↱'],[0x21B3,'↳'],[0x21B4,'↴'],[0x21B5,'↵'],[0x21BA,'↺'],[0x21BB,'↻'],[0x2934,'⤴'],[0x2935,'⤵'],[0x2913,'⤓'],[0x27F5,'⟵'],[0x27F6,'⟶']]);
+g(document.getElementById('gm'),[[0x25B2,'▲'],[0x25B6,'▶'],[0x25BC,'▼'],[0x25C0,'◀'],[0x2304,'⌄'],[0x2303,'⌃'],[0x2261,'≡']]);
+</script></body></html>

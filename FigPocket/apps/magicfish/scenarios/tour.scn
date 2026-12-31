@@ -1,0 +1,14 @@
+# PLAN-039: 小鱼 — 圆形边界内自动漫游、点击水波纹与沿贝塞尔游向触点
+seed 7
+open magicfish
+wait 0.4
+shot 01-enter
+tap 233 150
+wait 0.25
+shot 02-ripple
+tap 330 233
+wait 0.8
+shot 03-swim-right
+tap 233 400
+wait 0.8
+shot 04-swim-bottom

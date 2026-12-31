@@ -1,0 +1,3 @@
+# Disc colours for res/icons/*.png that are near-black and would vanish on the launcher
+robot 0x2b2930
+cup 0x052753    # generated from res/icons/water.png (--only water --as cup)

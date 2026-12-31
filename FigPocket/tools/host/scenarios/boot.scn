@@ -1,0 +1,15 @@
+# FigPocket boots straight into the apps panel (the launcher): seven apps, no watch face, no splash, no time.
+wait 1.0
+shot 01-launcher
+open pomodoro
+wait 1.0
+shot 02-pomodoro
+swipe back
+wait 1.0
+shot 03-back-launcher
+open robot
+wait 1.2
+shot 04-robot
+button bottom press
+wait 1.0
+shot 05-bottom-to-launcher

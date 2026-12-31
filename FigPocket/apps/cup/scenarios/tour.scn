@@ -1,0 +1,27 @@
+# PLAN-033: 水杯 — flat, tilt, sharp turn, splash droplets, level calibration, skin switch
+seed 7
+accel 0 0 1
+wait 0.5
+open cup
+wait 0.8
+shot 01-flat-glass
+# tilted toward 9 o'clock: the surface stays world-level, the cup ticks rotate with the case
+accel 0.35 0 0.94
+wait 0.5
+shot 02-tilted
+# a sharp turn: spring overshoot, ripples and splash droplets
+accel 0.2 -0.3 0.93
+wait 0.35
+shot 03-sharp-turn
+shake
+wait 0.07
+shot 04-splash
+wait 1.0
+shot 05-settled
+# calibrate the mount attitude, then switch to the black-gold tea skin
+tap 233 400
+wait 0.3
+shot 06-calibrated
+tap 233 224
+wait 0.4
+shot 07-tea

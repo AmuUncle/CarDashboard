@@ -1,0 +1,20 @@
+# The buttons on FigPocket: the top button is the app's (on the launcher it does nothing); two bottom presses
+# lock the screen and any press wakes it; a bottom hold opens the power menu.
+wait 1.0
+button top press
+wait 0.6
+shot 01-launcher-top-noop
+button bottom double
+wait 0.4
+shot 02-locked
+tap 233 233
+wait 0.6
+shot 03-woke
+button bottom down
+wait 0.6
+button bottom up
+wait 0.8
+shot 04-power-menu
+tap 233 420
+wait 0.8
+shot 05-power-cancelled

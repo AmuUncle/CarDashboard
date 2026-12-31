@@ -1,0 +1,11 @@
+menu "FigPocket"
+
+config FIG_NEVER_SLEEP
+    bool "Never sleep automatically"
+    default y
+    help
+        Disable the automatic screen-off timer (and its dim step) so the panel stays on while debugging.
+        Manual lock (the bottom button's double press, `lock`) still turns it off.
+        Compiles to FIG_FEATURE_NEVER_SLEEP in fig_features.h; the HOST build defaults it to 1 as well.
+
+endmenu

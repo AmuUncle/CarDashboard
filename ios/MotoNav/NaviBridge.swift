@@ -1937,7 +1937,7 @@ extension NaviBridge {
                       BleLink.shared.isReady, BleLink.shared.verified else {
                     print("[cross] drop stale/unready gen=\(gen)")
                     MapPipelineTrace.event("cross-drop", ["gen": gen, "ready": BleLink.shared.isReady])
-                    self.endCrossBgTask()
+                    self?.endCrossBgTask()
                     return
                 }
                 self.crossCoarseId = (self.crossCoarseId + 1) & 0xFF

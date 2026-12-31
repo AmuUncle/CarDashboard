@@ -1,0 +1,4 @@
+# PLAN-033: 水杯 — approved deviations from figOS's default look (user chose both mockup skins in docs/mockups/cup_ui.html).
+# check | screen | label  # why
+neutral-tint | * | *  # 双风格效果图配色（A 冷蓝玻璃清水 / B 黑金一杯茶）为定稿设计，不走 fig_theme() 中性色板；代码内 fig_hex 均带 figos-lint: allow
+small-target | * | *  # 效果图底部「校准水平」胶囊为 220x44，按定稿尺寸 1:1 还原，触控命中区 230x54

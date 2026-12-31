@@ -1,0 +1,11 @@
+# The screen-off timer: 3 s with no input dims for the last second, then switches off; a tap wakes the launcher.
+set scr.off 3
+wait 0.8
+shot 01-on
+wait 1.5
+shot 02-dimmed
+wait 1.5
+shot 03-off
+tap 233 233
+wait 0.8
+shot 04-woke
