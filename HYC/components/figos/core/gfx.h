@@ -41,6 +41,13 @@ void gfx_touch(int x0, int y0, int x1, int y1);
 void gfx_end(void);
 /// The whole frame again on the next gfx_end (after the screen woke).
 void gfx_invalidate(void);
+/// Anti-burn-in output offset (even panel pixels): every send lands the frame shifted by (dx, dy), uncovered edge
+/// pixels black; changing it invalidates the frame (the next gfx_end sends it whole). The canvas and its coordinates
+/// are unchanged, so touch input must subtract the offset (gfx_shift_x / gfx_shift_y) before hit-testing. Call
+/// gfx_shift_set between frames, from the frame loop.
+void gfx_shift_set(int dx, int dy);
+int gfx_shift_x(void);
+int gfx_shift_y(void);
 /// The panel's timing split and present-interval stats since the last call, to the log.
 void gfx_log_stats(void);
 void gfx_log_stats_quiet(void);   // the same, reset without logging

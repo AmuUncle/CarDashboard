@@ -69,6 +69,9 @@ static QueueHandle_t to_send;
 #define BAND_LINES 8
 static uint16_t *band[2];
 static uint16_t *volatile shadow;        // `panel on`: every pixel sent, where it landed (PSRAM; the panel's memory as we wrote it)
+// The output offset (anti-burn-in): every send lands the frame shifted by (shift_dx, shift_dy) panel pixels; see
+// gfx_shift_set. The canvas, its dirty boxes and hash stay in the frame's own coordinates.
+static int shift_dx, shift_dy;
 // `burst`: the shadow copied after each EVERYth send, each with its time; the sender's, until `burst free`
 static struct { uint16_t *frames; uint32_t *off; size_t cap, used; int64_t *at; int max, every, skip; volatile int n; volatile bool on; } bs;
 
@@ -210,12 +213,89 @@ void gfx__conv_row(const uint8_t *src, uint16_t *out, int w, int x, int y)
     else conv_row_bytes(src, out, w, x, y);
 }
 
+// send_frame with a non-zero output offset: the source rectangle [rx0, rx1) × [ry0, ry1) (even-aligned, inside the
+// canvas) lands on the panel moved by (shift_dx, shift_dy); pixels the move pulls in from outside the canvas are black,
+// and a source rect on a canvas edge also sends the strip it vacates there (black) so a changed offset clears the panel.
+static void send_frame_shifted(uint8_t *f, int rx0, int ry0, int rx1, int ry1)
+{
+    int x0 = rx0 + shift_dx, x1 = rx1 + shift_dx, y0 = ry0 + shift_dy, y1 = ry1 + shift_dy;
+    if (rx0 == 0 && shift_dx > 0) x0 = 0;
+    if (rx1 == FIG_W && shift_dx < 0) x1 = FIG_W;
+    if (ry0 == 0 && shift_dy > 0) y0 = 0;
+    if (ry1 == FIG_H && shift_dy < 0) y1 = FIG_H;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > FIG_W) x1 = FIG_W;
+    if (y1 > FIG_H) y1 = FIG_H;
+    x0 &= ~1; y0 &= ~1; x1 &= ~1; y1 &= ~1;             // the CO5300: even windows (the offsets are even)
+    if (x0 < x1 && y0 < y1) {
+        int k = 0;
+        int next_clear = ry0;                   // source rows not yet cleared after being sent (cleared in order, while hot)
+        for (int y = y0; y < y1;) {
+            int yb = y & ~(BAND_LINES - 1), h = yb + BAND_LINES - y;
+            if (h > y1 - y) h = y1 - y;
+            int cx0 = FIG_W, cx1 = 0;
+            for (int j = 0; j < BAND_LINES && yb + j < FIG_H; j++) { int a, b; shape_round_inset(yb + j, &a, &b); if (a < cx0) cx0 = a; if (b > cx1) cx1 = b; }
+            int xa = (cx0 > x0 ? cx0 : x0) & ~1;
+            int xb = ((cx1 < x1 ? cx1 : x1) + 1) & ~1;
+            if (xb > FIG_W) xb = FIG_W & ~1;
+            if (xa >= xb) { y += h; continue; }     // nothing of this band inside the glass
+            int w = xb - xa;
+            int64_t tb0 = esp_timer_get_time();
+            uint16_t *out = band[k];
+            for (int j = 0; j < h; j++) {
+                const int yd = y + j, ys = yd - shift_dy;
+                uint16_t *row = out;
+                if ((unsigned)ys >= (unsigned)FIG_H) {
+                    memset(row, 0, w * 2);
+                } else {
+                    const int sx = xa - shift_dx;
+                    int sa = sx < 0 ? 0 : sx > FIG_W ? FIG_W : sx;
+                    int sb = sx + w > FIG_W ? FIG_W : sx + w;
+                    if (sb < sa) sb = sa;
+                    if (sa > sx) memset(row, 0, (sa - sx) * 2);
+                    if (sb > sa) gfx__conv_row(f + (ys * FIG_W + sa) * 3, row + (sa - sx), sb - sa, sa, ys);
+                    if (sb < sx + w) memset(row + (sb - sx), 0, (sx + w - sb) * 2);
+                }
+                if (shadow) memcpy(shadow + yd * FIG_W + xa, row, w * 2);   // (`panel on`: what the wire carries)
+                out += w;
+                int64_t tc = esp_timer_get_time();
+                // sent: this source row goes back to black while it is in the cache (rows the glass or screen skipped too)
+                int up = ys < ry1 ? ys : ry1 - 1;
+                for (; next_clear <= up; next_clear++) memset(f + (next_clear * FIG_W + rx0) * 3, 0, (rx1 - rx0) * 3);
+                int64_t td = esp_timer_get_time();
+                st.clear += td - tc; st.conv -= td - tc;
+            }
+            int64_t tb1 = esp_timer_get_time();
+            st.conv += tb1 - tb0;
+            esp_err_t e = esp_lcd_panel_draw_bitmap(board_lcd(), xa, y, xb, y + h, band[k]);
+            if (e != ESP_OK) ESP_LOGE("gfx", "draw_bitmap %d,%d %d,%d: %s", xa, y, xb, y + h, esp_err_to_name(e));
+            int64_t tb2 = esp_timer_get_time();
+            st.draw += tb2 - tb1; st.bands++; st.wire_px += w * h;
+            int hb = (int)((tb2 - tb0) / 25); st.band_h[hb > 31 ? 31 : hb]++;
+            k ^= 1;
+            y += h;
+        }
+        int64_t tc = esp_timer_get_time();
+        for (; next_clear < ry1; next_clear++) memset(f + (next_clear * FIG_W + rx0) * 3, 0, (rx1 - rx0) * 3);
+        st.clear += esp_timer_get_time() - tc;
+    } else {
+        int64_t tc = esp_timer_get_time();
+        for (int y = ry0; y < ry1; y++) memset(f + (y * FIG_W + rx0) * 3, 0, (rx1 - rx0) * 3);
+        st.clear += esp_timer_get_time() - tc;
+    }
+    int64_t tn = esp_timer_get_time();
+    board_lcd_sync();                                                    // returns once all is sent
+    st.tail += esp_timer_get_time() - tn;
+}
+
 static void send_frame(uint8_t *f, rect_t r)
 {
     int x0 = r.x0 & ~1, y0 = r.y0 & ~1, x1 = (r.x1 + 1) & ~1, y1 = (r.y1 + 1) & ~1;   // the CO5300: even windows
     if (x1 > FIG_W) x1 = FIG_W & ~1;
     if (y1 > FIG_H) y1 = FIG_H & ~1;
     if (x0 >= x1 || y0 >= y1) return;
+    if (shift_dx || shift_dy) { send_frame_shifted(f, x0, y0, x1, y1); return; }
     int k = 0;
     const int rx0 = x0, rx1 = x1;
     for (int y = y0; y < y1;) {
@@ -450,6 +530,15 @@ uint8_t *gfx_rgb(void) { return fb; }
 uint8_t *gfx__frame(int i) { return fbs[i & 1]; }
 
 void gfx_invalidate(void) { all = true; }
+void gfx_shift_set(int dx, int dy)
+{
+    dx &= ~1; dy &= ~1;                 // even pixels: CO5300 windows and the source map stay aligned
+    if (dx == shift_dx && dy == shift_dy) return;
+    shift_dx = dx; shift_dy = dy;
+    gfx_invalidate();                   // the panel's content moved: redraw and send the whole frame with the new offset
+}
+int gfx_shift_x(void) { return shift_dx; }
+int gfx_shift_y(void) { return shift_dy; }
 
 // ----- retained frames (gfx.h: a screen's moving part, API 1.9) -----
 

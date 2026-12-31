@@ -921,6 +921,7 @@ static void frame(float dt, double tn)
     bool pwAnim = fig_power_anim_up();                // PLAN-035: shutdown / restart transition swallows all input
     int tpx = 0, tpy = 0;
     bool on = pwAnim || lockedButtonsOnly ? false : board_touch(&tpx, &tpy);  // (active screen off: touch disabled)
+    if (on) { tpx -= gfx_shift_x(); tpy -= gfx_shift_y(); }   // the panel shows the frame shifted (gfx_shift_set)
 #if GFX_SCALED
     // the panel's pixel to the 466 reference space every screen reads touches in (fig_gfx.h): its centre, mapped
     float px = gfx_ref(tpx + 0.5f) - 0.5f, py = gfx_ref(tpy + 0.5f) - 0.5f;
