@@ -50,8 +50,14 @@ final class BleLink {
     static let shared = BleLink()
     var sent: [String] = []
     var images: [Int] = []
+    var isReady = true
+    var verified = true
+    var maxWrite = 500
+    var onBulkProgress: ((Int, Int, Int) -> Void)?
+    var onCrossBulkFinished: ((Int, Int) -> Void)?
     func send(_ msg: String) { sent.append(msg) }
     func sendImage(slot: Int, w: Int, h: Int, data: Data) { images.append(slot) }
+    func sendBulk(type: Int, id: Int, data: Data) -> String? { nil }
 }
 struct Img { let w: Int; let h: Int; let data: Data }
 typealias SlotRecord = (slot: Int, text: String, maxW: Int, size: CGFloat, minSize: CGFloat)

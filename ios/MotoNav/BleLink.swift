@@ -81,12 +81,18 @@ final class BleLink: NSObject, ObservableObject {
     private var bulkQ = BleBulkWriteQueue()
     // PLAN-048：用户背景上传进度（type=5）。仅统计，不影响发送协议。
     var onBulkProgress: ((Int, Int, Int) -> Void)?   // (type, sentBytes, totalBytes)
+    /// PLAN-040：路口放大图 type=8/9 全部分片真正写出（或已被同 type 新图替换）时回调 (type, id)，
+    /// 供 NaviBridge 把后台任务保活到 BLE 传输完成，而不只是入队完成。
+    var onCrossBulkFinished: ((Int, Int) -> Void)?
     private var bulkProgress: [Int: (sent: Int, total: Int)] = [:]
     private func noteBulkProgress(type: Int, id: Int) {
         guard let prog = bulkProgress[type], prog.total > 0 else { return }
         let remaining = bulkQ.payloadRemaining(type: type, id: id)
         let sent = max(0, prog.total - remaining)
         onBulkProgress?(type, sent, prog.total)
+        if (type == 8 || type == 9), !bulkQ.contains(type: type, id: id) {
+            onCrossBulkFinished?(type, id)
+        }
     }
     private var bulkWriteSerial = 0
     private var bulkBarrier = BleBulkBarrier()

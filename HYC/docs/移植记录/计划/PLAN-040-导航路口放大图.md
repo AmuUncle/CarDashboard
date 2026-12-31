@@ -132,3 +132,24 @@ PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x8
 - `bulk-queued` / `bulk-write` / `bulk-backpressure` / `bulk-write-timeout` / `att-response`（type=9/8 的 BLE 写出）
 - `traffic-cb` / `traffic-src` / `traffic-U` / `traffic-send` / `traffic-none`（路况一并验收）
 E 段（固件是否解码成功）仍需串口 `cross: rx ...` / `XERR,*`；若 JSON 里 type=9/8 一笔 `bulk-write` 都没有即可直接判定手机侧问题。
+
+## 10. 锁屏后前两次路口看不到大图：后台保活覆盖 BLE 传输（2026-12-31）
+
+真机现象（模拟导航）：同一段路最开始两个转弯各触发一次大图，未锁屏能看到、锁屏看不到；
+而锁屏状态下后续路口的大图又能出现。由此**排除**「高德 SDK 后台停发 showCrossImage」「BLE 后台不能写」
+「固件不能解码显示」三类整体失效假设，问题收敛在「刚锁屏阶段」的时间窗。
+
+定位到的确定缺陷：原 `sendCrossToWatch` 的 `beginBackgroundTask` 在 `sendBulk` 入队完成即 `endBackgroundTask`，
+但 15~30 个分片真正写出需 0.2~0.5 s，且 `BleWritePacer` 超 6 包/20 ms 后靠 `DispatchQueue.main.asyncAfter`
+调度下一波；刚锁屏时后台任务提前结束 / 主线程被短暂冻结，前 6 包之后的传输就卡住。
+
+修复（仅 iOS，固件与 wire 格式不变）：
+- `BleLink` 新增 `onCrossBulkFinished(type:id:)`，在 `noteBulkProgress` 检测到 type=8/9 队列已空时回调；
+- `NaviBridge` 的 `crossBgTask` 改为**粗图 type=9 与全图 type=8 都真正写出后才结束**，含 10 s 兜底与
+  expirationHandler；新图 / `#XH` / 复位会提前结束旧保活；加 `[cross] bg-done` 与 `cross-bg-done` 诊断事件。
+- `BleWritePacer` 的 `asyncAfter` 保留在主线程：BleLink 的 `queue`/`bulkQ` 无锁，切到 global 队列会引入数据竞争；
+  由后台任务覆盖整个传输窗口来保证主线程调度可执行，是最小风险解法。
+- 同步补齐 `ios/tests/ride-ble-parity/check.py` 的 `BleLink` 测试桩（isReady/verified/sendBulk/回调属性）。
+
+待用户 Xcode 重编 iOS 复验：锁屏前两次路口应能看到粗图→全图；若仍偶发，导出 JSON 看
+`cross-queued` 与 type=9/8 `bulk-write` 的 seq 是否到最后一包、`cross-bg-done` 是否出现。

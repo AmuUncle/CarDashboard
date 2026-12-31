@@ -1406,6 +1406,9 @@ final class NaviBridge: NSObject, ObservableObject {
     private var crossCoarseId = 0
     private var crossEncodeGen = 0
     private var crossSentToWatch = false
+    private var crossBgTask: UIBackgroundTaskIdentifier = .invalid
+    private var crossCoarseSent = false
+    private var crossFineSent = false
 
     /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,7,<id> 由 BleLink 的分片队列消化）。
     func uploadBootSplash(_ rgb565: Data) {
@@ -1897,54 +1900,82 @@ extension NaviBridge {
     /// 编码期间又来了新图 / 收起 / 会话结束（crossEncodeGen 变了）就丢弃旧结果。
     private func sendCrossToWatch(_ image: UIImage) {
         guard BleLink.shared.isReady, BleLink.shared.verified else {
+            endCrossBgTask()
             print("[cross] skip: link not ready/verified")
             MapPipelineTrace.event("cross-skip", ["ready": BleLink.shared.isReady, "verified": BleLink.shared.verified])
             return
         }
+        // 新图作废旧图的保活；同 type 新包会替换旧队列，旧后台任务不再需要
+        endCrossBgTask()
         crossEncodeGen &+= 1
         let gen = crossEncodeGen
-        // 后台/锁屏收到图时申请短暂执行时间，避免编码与 BLE 入队被系统立刻冻结
-        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        crossCoarseSent = false
+        crossFineSent = false
+        // 后台/锁屏收到图时申请执行时间，并一直保持到粗图+全图的分片全部真正写出（不只是入队）
         if UIApplication.shared.applicationState != .active {
-            bgTask = UIApplication.shared.beginBackgroundTask(withName: "cross-image") { }
-            let got = bgTask != .invalid
+            crossBgTask = UIApplication.shared.beginBackgroundTask(withName: "cross-image") { [weak self] in
+                self?.endCrossBgTask()
+            }
+            let got = crossBgTask != .invalid
             print("[cross] bgTask=\(got) remain=\(UIApplication.shared.backgroundTimeRemaining)")
             MapPipelineTrace.event("cross-bgtask", ["bgTask": got, "remain": UIApplication.shared.backgroundTimeRemaining])
-        }
-        let finish = {
-            if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
+            // 兜底：异常情况下 10 秒后释放，避免后台任务泄漏
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self = self, self.crossEncodeGen == gen else { return }
+                self.endCrossBgTask()
+            }
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let pair = CrossImageEncoder.encodePair(image) else {
                 print("[cross] encode failed")
                 MapPipelineTrace.event("cross-encode-failed", ["gen": gen])
-                finish()
+                DispatchQueue.main.async { [weak self] in self?.endCrossBgTask() }
                 return
             }
             DispatchQueue.main.async {
-                defer { finish() }
                 guard let self = self, self.crossEncodeGen == gen,
                       BleLink.shared.isReady, BleLink.shared.verified else {
                     print("[cross] drop stale/unready gen=\(gen)")
                     MapPipelineTrace.event("cross-drop", ["gen": gen, "ready": BleLink.shared.isReady])
+                    self.endCrossBgTask()
                     return
                 }
                 self.crossCoarseId = (self.crossCoarseId + 1) & 0xFF
                 self.crossImageId = (self.crossImageId + 1) & 0xFF
+                let coarseId = self.crossCoarseId, fineId = self.crossImageId
+                // 两段都真正写到 BLE 后才释放后台任务（同一时刻只跟踪最新一代图）
+                BleLink.shared.onCrossBulkFinished = { [weak self] type, id in
+                    guard let self = self, self.crossEncodeGen == gen else { return }
+                    if type == CrossImageEncoder.coarseBulkType, id == coarseId { self.crossCoarseSent = true }
+                    if type == CrossImageEncoder.bulkType, id == fineId { self.crossFineSent = true }
+                    if self.crossCoarseSent && self.crossFineSent {
+                        print("[cross] bg-done gen=\(gen)")
+                        MapPipelineTrace.event("cross-bg-done", ["gen": gen])
+                        self.endCrossBgTask()
+                    }
+                }
                 let okCoarse = BleLink.shared.sendBulk(type: CrossImageEncoder.coarseBulkType,
-                                                       id: self.crossCoarseId, data: pair.coarse) == nil
+                                                       id: coarseId, data: pair.coarse) == nil
                 let okFine = BleLink.shared.sendBulk(type: CrossImageEncoder.bulkType,
-                                                     id: self.crossImageId, data: pair.fine) == nil
+                                                     id: fineId, data: pair.fine) == nil
                 if okCoarse || okFine { self.crossSentToWatch = true }
+                else { self.endCrossBgTask() }
                 print("[cross] queued coarse=\(pair.coarse.count)B fine=\(pair.fine.count)B ok=\(okCoarse)/\(okFine)")
                 MapPipelineTrace.event("cross-queued", ["coarse": pair.coarse.count, "fine": pair.fine.count, "okCoarse": okCoarse, "okFine": okFine, "gen": gen])
             }
         }
     }
 
+    private func endCrossBgTask() {
+        guard crossBgTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(crossBgTask)
+        crossBgTask = .invalid
+    }
+
     /// 收起圆屏上的放大图：作废正在编码的图；曾下发过才发 #XH（避免无谓文本帧）。
     private func dropCrossOnWatch() {
         crossEncodeGen &+= 1
+        endCrossBgTask()
         guard crossSentToWatch else { return }
         crossSentToWatch = false
         if BleLink.shared.isReady, BleLink.shared.verified { BleLink.shared.send("#XH") }

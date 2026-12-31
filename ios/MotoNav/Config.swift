@@ -57,6 +57,9 @@ import Foundation
 //             改为「单一 sheet + 内部换内容」的 CruiseBgFlowView，全程只 present 一次；
 //             裁剪页改成按屏宽算的固定方块；并加预览亮度兜底检测——渲染结果几乎全黑时
 //             直接显示原因（含源图尺寸和亮度），不再让用户盯着黑框。
-let APP_VERSION = "iOS v0.16.1"
+//   iOS v1.0.1 build27 正式版：高德路口放大图下发圆屏（两段式粗图 type=9 + 全图 type=8、
+//             16 色 4bpp+PackBits，仅 style 2 显示）、路况进度条三级数据源兜底；锁屏后台保活
+//             覆盖到 BLE 分片真正写出，并支持 App 内离线诊断记录导出。
+let APP_VERSION = "iOS v1.0.1"
 
 // 高德 key 不再写在代码里（iOS v0.7 起）：用户在 App 的「Key 设置」里填，存在手机上，见 Settings.swift
