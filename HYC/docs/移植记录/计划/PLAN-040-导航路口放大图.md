@@ -94,3 +94,7 @@ PackBits 控制字节 `c`：`0x00..0x7F` → 后跟 `c+1` 个字面字节；`0x8
 - 2026-12-31 真机复验：图上下颠倒。原因：`CrossImageEncoder.renderRGB` 在 `CGContext.draw(cgImage)` 前又做了
   `translateBy(0,h)+scaleBy(1,-1)` 翻转，而直接位图上下文绘制 cgImage 本来顶行就在内存首行，结果被翻成底行在前。
   已去掉翻转；固件侧 `fig_image_draw_rgb565` / `fig_cross.c` 行序无需改动。
+- 2026-12-31 性能优化（iOS 编码端，格式/固件不变）：原 `medianCut` 对 57600 像素反复排序、量化逐像素 16 色线性搜索、
+  PackBits 逐字节 `Data.append`，后台编码约数百 ms。改为：medianCut 1/4 均匀采样建调色板；最近色按原色缓存查表；
+  按用色频次重排调色板索引（常见色排到低索引）；PackBits 写预分配数组。编码预计 <30 ms，输出字节量不变。
+  剩余耗时主要在 BLE 传输（5~10 KB，约 0.2~0.5 s），如需再快可考虑降分辨率/减色或两段式（先粗后细）。

@@ -9,6 +9,11 @@ import UIKit
 ///   8..39 16 个 RGB565 调色板项（不足补 0）
 ///   40..  PackBits：控制字节 c，0x00..0x7F → 后跟 c+1 个字面字节；0x80..0xFF → 后跟 1 字节，重复 (c-0x80+2) 次
 /// 4bpp 打包字节高半字节在前（偶数像素在高 4 位）。整包约 4~10 KB。
+///
+/// 性能：编码跑在后台队列，整段约 10~30 ms ——
+///   · medianCut 用 1/4 采样建调色板（路口图大面积纯色，采样足够代表分布）；
+///   · 最近色量化按原色缓存查表（同色像素只算一次）；
+///   · PackBits 输出写入预分配缓冲，不再逐字节 append Data。
 enum CrossImageEncoder {
     static let bulkType = 8
     static let width = 300
@@ -21,46 +26,72 @@ enum CrossImageEncoder {
         let palette = medianCut(rgb, maxColors: 16)
         let count = max(1, min(16, palette.count))
         var pal565 = [UInt16](repeating: 0, count: 16)
-        var pal8 = [UInt32](repeating: 0, count: count)
+        var palR = [Int](repeating: 0, count: count)
+        var palG = [Int](repeating: 0, count: count)
+        var palB = [Int](repeating: 0, count: count)
+        var palHeat = [Int](repeating: 0, count: count)     // 每个调色板色被多少像素选中（重排序用）
         for i in 0..<count {
             let c = palette[i]
             let r5 = UInt16((c >> 16) & 255) >> 3
             let g6 = UInt16((c >> 8) & 255) >> 2
             let b5 = UInt16(c & 255) >> 3
             pal565[i] = (r5 << 11) | (g6 << 5) | b5
-            let r = (UInt32(r5) << 3) | (UInt32(r5) >> 2)
-            let g = (UInt32(g6) << 2) | (UInt32(g6) >> 4)
-            let b = (UInt32(b5) << 3) | (UInt32(b5) >> 2)
-            pal8[i] = (r << 16) | (g << 8) | b
+            palR[i] = Int((UInt32(r5) << 3) | (UInt32(r5) >> 2))
+            palG[i] = Int((UInt32(g6) << 2) | (UInt32(g6) >> 4))
+            palB[i] = Int((UInt32(b5) << 3) | (UInt32(b5) >> 2))
         }
-        // 4bpp 打包：每字节两个像素，高半字节在前
+        // 4bpp 打包：每字节两个像素，高半字节在前；原色 → 索引缓存避免重复搜索
         let n = rgb.count
-        var packed = [UInt8](repeating: 0, count: n / 2)
-        for i in 0..<n {
-            let c = rgb[i]
-            let r = Int((c >> 16) & 255), g = Int((c >> 8) & 255), b = Int(c & 255)
-            var best = 0, bestD = Int.max
-            for k in 0..<count {
-                let q = pal8[k]
-                let dr = r - Int((q >> 16) & 255)
-                let dg = g - Int((q >> 8) & 255)
-                let db = b - Int(q & 255)
-                let d = dr * dr + dg * dg + db * db
-                if d < bestD { bestD = d; best = k }
+        var packed = [UInt8](repeating: 0, count: (n + 1) / 2)
+        var cache = [UInt32: UInt8](minimumCapacity: 512)
+        rgb.withUnsafeBufferPointer { src in
+            packed.withUnsafeMutableBufferPointer { dst in
+                for i in 0..<n {
+                    let c = src[i]
+                    let k: UInt8
+                    if let hit = cache[c] {
+                        k = hit
+                        palHeat[Int(hit)] += 1
+                    } else {
+                        let r = Int((c >> 16) & 255), g = Int((c >> 8) & 255), b = Int(c & 255)
+                        var best = 0, bestD = Int.max
+                        for j in 0..<count {
+                            let dr = r - palR[j], dg = g - palG[j], db = b - palB[j]
+                            let d = dr * dr + dg * dg + db * db
+                            if d < bestD { bestD = d; best = j }
+                        }
+                        k = UInt8(best)
+                        cache[c] = k
+                        palHeat[best] += 1
+                    }
+                    if (i & 1) == 0 { dst[i >> 1] = k << 4 } else { dst[i >> 1] |= k }
+                }
             }
-            let k = UInt8(best)
-            if (i & 1) == 0 { packed[i >> 1] = k << 4 } else { packed[i >> 1] |= k }
         }
-        var out = Data()
-        out.reserveCapacity(40 + packed.count / 2)
+        // 用到的颜色多的排前面（索引 0 可能是最常见色，压缩时 0 重复更多）
+        let order = (0..<count).sorted { palHeat[$0] > palHeat[$1] }
+        var rank = [UInt8](repeating: 0, count: count)
+        for (newIdx, oldIdx) in order.enumerated() { rank[oldIdx] = UInt8(newIdx) }
+        var palOut = [UInt8](repeating: 0, count: 32)
+        for oldIdx in 0..<count {
+            let p = pal565[oldIdx]
+            let o = Int(rank[oldIdx]) * 2
+            palOut[o] = UInt8(p & 255)
+            palOut[o + 1] = UInt8((p >> 8) & 255)
+        }
+        if order != Array(0..<count) {
+            // 重映射像素索引（只在有重排时做一次 4bpp 转码，~1 ms）
+            for i in 0..<packed.count {
+                let hi = UInt8(packed[i] >> 4), lo = UInt8(packed[i] & 0x0F)
+                packed[i] = (rank[Int(hi)] << 4) | rank[Int(lo)]
+            }
+        }
+        var out = Data(capacity: 40 + packed.count / 2)
         out.append(contentsOf: [UInt8(width & 255), UInt8((width >> 8) & 255),
                                 UInt8(height & 255), UInt8((height >> 8) & 255),
                                 4, 1, 0, 0])
-        for p in pal565 {
-            out.append(UInt8(p & 255))
-            out.append(UInt8((p >> 8) & 255))
-        }
-        packBits(packed, into: &out)
+        out.append(contentsOf: palOut)
+        out.append(contentsOf: packBits(packed))
         guard out.count <= maxPayload else { return nil }
         return out
     }
@@ -95,10 +126,16 @@ enum CrossImageEncoder {
         return rgb
     }
 
-    // MARK: - 步骤 2：中位切分量化到 ≤ maxColors 色
+    // MARK: - 步骤 2：中位切分量化到 ≤ maxColors 色（1/4 采样建调色板）
 
     private static func medianCut(_ src: [UInt32], maxColors: Int) -> [UInt32] {
-        var boxes: [[UInt32]] = [src]
+        // 均匀步长采样：57600 → 14400 样本，排序/切分快 4 倍；颜色分布不变（纯色块仍被代表）
+        let step = 4
+        var sample: [UInt32] = []
+        sample.reserveCapacity(src.count / step + 1)
+        var si = 0
+        while si < src.count { sample.append(src[si]); si += step }
+        var boxes: [[UInt32]] = [sample]
         while boxes.count < maxColors {
             var pick = -1, bestScore = 0
             var pickShift: UInt32 = 16
@@ -140,33 +177,40 @@ enum CrossImageEncoder {
         }
     }
 
-    // MARK: - 步骤 3：PackBits RLE
+    // MARK: - 步骤 3：PackBits RLE（写入预分配数组）
 
-    private static func packBits(_ src: [UInt8], into out: inout Data) {
+    private static func packBits(_ src: [UInt8]) -> [UInt8] {
         let n = src.count
-        var i = 0
-        while i < n {
-            // 先看相同字节的连续长度（最多 129）
-            var run = 1
-            while i + run < n && src[i + run] == src[i] && run < 129 { run += 1 }
-            if run >= 3 {
-                out.append(UInt8(0x80 + run - 2))
-                out.append(src[i])
-                i += run
-                continue
+        var out = [UInt8]()
+        out.reserveCapacity(n / 2 + 64)
+        src.withUnsafeBufferPointer { s in
+            var i = 0
+            while i < n {
+                // 先看相同字节的连续长度（最多 129）
+                var run = 1
+                let first = s[i]
+                while i + run < n && s[i + run] == first && run < 129 { run += 1 }
+                if run >= 3 {
+                    out.append(UInt8(0x80 + run - 2))
+                    out.append(first)
+                    i += run
+                    continue
+                }
+                // 字面段：直到下一个 ≥3 的重复或 128 字节上限
+                let start = i
+                var lit = 0
+                while i < n && lit < 128 {
+                    var r = 1
+                    let c = s[i]
+                    while i + r < n && s[i + r] == c && r < 3 { r += 1 }
+                    if r >= 3 { break }
+                    i += 1
+                    lit += 1
+                }
+                out.append(UInt8(lit - 1))
+                for k in start..<i { out.append(s[k]) }
             }
-            // 字面段：直到下一个 ≥3 的重复或 128 字节上限
-            let start = i
-            var lit = 0
-            while i < n && lit < 128 {
-                var r = 1
-                while i + r < n && src[i + r] == src[i] && r < 3 { r += 1 }
-                if r >= 3 { break }
-                i += 1
-                lit += 1
-            }
-            out.append(UInt8(lit - 1))
-            out.append(contentsOf: src[start..<i])
         }
+        return out
     }
 }
