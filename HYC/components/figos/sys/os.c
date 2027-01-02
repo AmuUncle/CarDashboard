@@ -1437,13 +1437,24 @@ void fig_run(void)
     t0 = last;
     int frames = 0;
     bool slept = false;
+    // PLAN-046：BLE 泵每帧耗时统计（异常 >2 ms 单条打点，正常帧每 5 s 汇总）
+    static int64_t diag_bt_sum_us = 0, diag_bt_max_us = 0;
+    static int diag_bt_calls = 0;
     for (;;) {
         double t = now();
         float dt = t - last;
         if (slept && dt > 1.0f / 30) dt = 1.0f / 30;   // after a sleep with the screen off: one frame's step, not the sleep's
         last = t;
 #ifndef HOST
-        { extern void fig_bt_pump(void); fig_bt_pump(); }   // BLE bytes are parsed here, never on the host task
+        {
+            extern void fig_bt_pump(void);
+            int64_t b0 = esp_timer_get_time();
+            fig_bt_pump();                              // BLE bytes are parsed here, never on the host task
+            int64_t bus = esp_timer_get_time() - b0;
+            if (bus > 2000) ESP_LOGI(TAG, "BT PUMP slow %.2f ms", bus / 1000.0f);
+            diag_bt_sum_us += bus; diag_bt_calls++;
+            if (bus > diag_bt_max_us) diag_bt_max_us = bus;
+        }
         { extern void fig_bt_tick(void); fig_bt_tick(); }   // pairing alert + 60 s auth timeout, also on the loop task
 #endif
         frame(dt, t);
@@ -1504,6 +1515,9 @@ void fig_run(void)
             ESP_LOGI(TAG, "internal RAM free %u (lowest %u), DMA largest %u, PSRAM free %u KB, loop stack left %u", (unsigned)fi,
                      (unsigned)minInt, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), (unsigned)uxTaskGetStackHighWaterMark(NULL));
+            if (diag_bt_calls) ESP_LOGI(TAG, "BT PUMP stats: %d calls, %.2f ms avg, %.2f ms max",
+                                        diag_bt_calls, diag_bt_sum_us / 1000.0f / diag_bt_calls, diag_bt_max_us / 1000.0f);
+            diag_bt_sum_us = diag_bt_max_us = 0; diag_bt_calls = 0;
             statT = t; frames = 0; drawSum = 0;
         }
         slept = false;

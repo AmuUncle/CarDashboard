@@ -1409,6 +1409,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var crossBgTask: UIBackgroundTaskIdentifier = .invalid
     private var crossCoarseSent = false
     private var crossFineSent = false
+    private var crossBgDoneReported = false
 
     /// 固件回 "SP,2,3" 成功 / "SPERR,*" 失败（K,7,<id> 由 BleLink 的分片队列消化）。
     func uploadBootSplash(_ rgb565: Data) {
@@ -1715,6 +1716,9 @@ extension NaviBridge {
         let icon = n.iconType.rawValue
         let dir = NaviBridge.iconToDir(icon)
         let step = n.currentSegmentIndex
+        // PLAN-046：导航指纹（仅数值，用于对齐前后台同路段是否经过同一路口）
+        MapPipelineTrace.event("nav-info", ["step": step, "icon": icon,
+            "segRemain": Int(n.segmentRemainDistance), "routeRemain": Int(n.routeRemainDistance)])
         curDir = dir
         // 路线变化（新规划、偏航重算）时把整条路线连同红绿灯发给小地图
         var newRoute = false
@@ -1911,6 +1915,7 @@ extension NaviBridge {
         let gen = crossEncodeGen
         crossCoarseSent = false
         crossFineSent = false
+        crossBgDoneReported = false
         // 后台/锁屏收到图时申请执行时间，并一直保持到粗图+全图的分片全部真正写出（不只是入队）
         if UIApplication.shared.applicationState != .active {
             crossBgTask = UIApplication.shared.beginBackgroundTask(withName: "cross-image") { [weak self] in
@@ -1945,10 +1950,11 @@ extension NaviBridge {
                 let coarseId = self.crossCoarseId, fineId = self.crossImageId
                 // 两段都真正写到 BLE 后才释放后台任务（同一时刻只跟踪最新一代图）
                 BleLink.shared.onCrossBulkFinished = { [weak self] type, id in
-                    guard let self = self, self.crossEncodeGen == gen else { return }
+                    guard let self = self, self.crossEncodeGen == gen, !self.crossBgDoneReported else { return }
                     if type == CrossImageEncoder.coarseBulkType, id == coarseId { self.crossCoarseSent = true }
                     if type == CrossImageEncoder.bulkType, id == fineId { self.crossFineSent = true }
                     if self.crossCoarseSent && self.crossFineSent {
+                        self.crossBgDoneReported = true
                         print("[cross] bg-done gen=\(gen)")
                         MapPipelineTrace.event("cross-bg-done", ["gen": gen])
                         self.endCrossBgTask()
@@ -1975,6 +1981,7 @@ extension NaviBridge {
     /// 收起圆屏上的放大图：作废正在编码的图；曾下发过才发 #XH（避免无谓文本帧）。
     private func dropCrossOnWatch() {
         crossEncodeGen &+= 1
+        crossBgDoneReported = false
         endCrossBgTask()
         guard crossSentToWatch else { return }
         crossSentToWatch = false

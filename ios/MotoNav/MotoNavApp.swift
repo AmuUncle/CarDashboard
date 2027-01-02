@@ -105,11 +105,16 @@ struct MotoNavApp: App {
             ContentView()
                 .background(AmapCaptureSurface().frame(width: 1, height: 1))
                 .preferredColorScheme(AppearanceMode(rawValue:appearance)?.scheme)
-                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in GRecorder.shared.background() }
+                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+                    GRecorder.shared.background()
+                    MapPipelineTrace.event("did-enter-background",["bg":true])
+                }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)){_ in
+                    MapPipelineTrace.event("will-resign-active",["bg":true])
                     MapFeeder.shared.setRenderingAvailable(false)
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)){_ in
+                    MapPipelineTrace.event("did-become-active",["bg":false])
                     MapFeeder.shared.setRenderingAvailable(true)
                     GRecorder.shared.foreground()
                     BleLink.shared.syncPhoneClock(force:true)

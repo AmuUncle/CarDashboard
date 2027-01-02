@@ -148,15 +148,46 @@ int fig_bt_notify(const uint8_t *data, uint16_t len)
     return fig_bt_tx_notify(data, len);
 }
 
+// PLAN-046 锁屏时序诊断：只输出命令类别、毫秒时间戳、排队等待与处理耗时（不含坐标/图片/密钥），
+// 经 ESP_LOGI 进入 logring，打开 #LOG,1 后可由 iOS「远程日志」页面直接查看。
+static const char *bt_diag_cls(const uint8_t *data, uint16_t len)
+{
+    if (!data || !len) return "empty";
+    if (data[0] == 'M' && len >= 2) {
+        if (data[1] == FIG_CROSS_BULK_COARSE_TYPE) return "M-cross9";
+        if (data[1] == FIG_CROSS_BULK_TYPE) return "M-cross8";
+        if (data[1] == 3) return "M-map3";
+        if (data[1] == 5) return "M-bg5";
+        if (data[1] == 7) return "M-splash7";
+        return "M-other";
+    }
+    if (len == 1 && data[0] == 'P') return "P";
+    if (len == 1 && data[0] == 'C') return "C";
+    if (len == 3 && memcmp(data, "#XH", 3) == 0) return "#XH";
+    if (len >= 2 && data[0] == '#') {
+        switch (data[1]) {
+        case 'p': return "#p";
+        case 'v': return "#v";
+        case 'j': case 'J': return "#lane";
+        case 'U': case 'u': return "#traffic";
+        case 'z': return "#z";
+        case 'L': return "#lights";
+        default: break;
+        }
+    }
+    return "text";
+}
+
 void fig_bt_rx_push(const uint8_t *data, uint16_t len)
 {
     if (!data || !len) return;
     if (len > FIG_BT_RXQ_MAX) len = FIG_BT_RXQ_MAX;
     fig_bt_last_rx_ms = esp_timer_get_time() / 1000;
     fig_bt_app_rx_ms = fig_bt_last_rx_ms;
+    bool overflow = false;
     portENTER_CRITICAL(&s_rx_mux);
     int next = (s_rx_head + 1) % FIG_BT_RXQ_SLOTS;
-    if (next == s_rx_tail) s_rx_tail = (s_rx_tail + 1) % FIG_BT_RXQ_SLOTS;
+    if (next == s_rx_tail) { s_rx_tail = (s_rx_tail + 1) % FIG_BT_RXQ_SLOTS; overflow = true; }
     fig_bt_rx_msg_t *m = &s_rxq[s_rx_head];
     m->len = len;
     m->received_at = (uint32_t)fig_bt_last_rx_ms;
@@ -165,7 +196,11 @@ void fig_bt_rx_push(const uint8_t *data, uint16_t len)
     memcpy(m->data, data, len);
     s_rx_head = next;
     portEXIT_CRITICAL(&s_rx_mux);
+    if (overflow) ESP_LOGW(TAG, "BT DIAG rxq overflow t=%u cls=%s",
+                           (unsigned)fig_bt_last_rx_ms, bt_diag_cls(data, len));
 }
+
+static uint32_t s_diag_map3_ms;
 
 void fig_bt_rx_pump(void)
 {
@@ -186,7 +221,20 @@ void fig_bt_rx_pump(void)
 #endif
             continue;
         }
+        int64_t t0 = esp_timer_get_time();
+        uint32_t now_ms = (uint32_t)(t0 / 1000);
+        uint32_t wait_ms = now_ms > m.received_at ? now_ms - (uint32_t)m.received_at : 0;
         fig_bt_handle_message(m.data, m.len);
+        uint32_t cost_us = (uint32_t)(esp_timer_get_time() - t0);
+        const char *cls = bt_diag_cls(m.data, m.len);
+        bool key = !strcmp(cls, "M-cross8") || !strcmp(cls, "M-cross9") ||
+                   !strcmp(cls, "#XH") || !strcmp(cls, "C") || !strcmp(cls, "#p");
+        bool map3_due = !s_diag_map3_ms || (int32_t)(now_ms - s_diag_map3_ms) >= 1000;
+        if (key || cost_us > 2000 || wait_ms > 50 || (!strcmp(cls, "M-map3") && map3_due)) {
+            if (!strcmp(cls, "M-map3")) s_diag_map3_ms = now_ms;
+            ESP_LOGI(TAG, "BT DIAG t=%u cls=%s len=%u wait=%u cost=%u",
+                     (unsigned)now_ms, cls, (unsigned)m.len, (unsigned)wait_ms, (unsigned)(cost_us / 1000));
+        }
     }
 }
 

@@ -650,10 +650,29 @@ enum MapPipelineTrace {
     private static var enabled=false
     private static var buffer=MapTraceBuffer()
     private static var startUptime=0.0
+    // PLAN-046：主线程卡顿探测（10 Hz Timer，触发时若距上次预期时刻 >100 ms 即打点）
+    private static var stallTimer:Timer?
+    private static var stallExpected=0.0
     static func begin() {
         gate.lock();defer{gate.unlock()}
         queue.async {buffer=MapTraceBuffer();startUptime=ProcessInfo.processInfo.systemUptime}
         enabled=true
+        installStallWatchdog()
+    }
+    private static func installStallWatchdog() {
+        guard stallTimer == nil else {return}
+        stallExpected=ProcessInfo.processInfo.systemUptime+0.1
+        let t=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){_ in
+            let now=ProcessInfo.processInfo.systemUptime
+            let gap=now-stallExpected
+            stallExpected=now+0.1
+            if gap>0.1 {event("main-runloop-stall",["ms":Int(gap*1000)])}
+        }
+        RunLoop.main.add(t,forMode:.common)
+        stallTimer=t
+    }
+    private static func uninstallStallWatchdog() {
+        stallTimer?.invalidate();stallTimer=nil
     }
     static func event(_ name:String,_ fields:[String:Any]=[:]) {
         gate.lock();defer{gate.unlock()}
@@ -669,6 +688,7 @@ enum MapPipelineTrace {
     }
     static func finish(completion:@escaping(URL?)->Void) {
         gate.lock();defer{gate.unlock()};enabled=false
+        uninstallStallWatchdog()
         queue.async {
             let root=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("MotoNav-Diagnostics",isDirectory:true)
             let url=root.appendingPathComponent("map-timing-"+UUID().uuidString+".json")

@@ -693,6 +693,20 @@ final class BleLink: NSObject, ObservableObject {
                 }
                 p.writeValue(o.data, for: rx, type: .withoutResponse)
                 sentCount += 1
+                // PLAN-046：关键引导/清图命令真正上线时刻（tag: 1=#XH 2=#p 3=车道 4=电子眼/红绿灯 5=C 6=#z）
+                if let key = o.key {
+                    let tag: Int
+                    switch key {
+                    case "#XH": tag = 1
+                    case "#p": tag = 2
+                    case "#j", "#J": tag = 3
+                    case "#c", "#g": tag = 4
+                    case "C": tag = 5
+                    case "#z": tag = 6
+                    default: tag = 0
+                    }
+                    if tag > 0 { MapPipelineTrace.event("cmd-wire", ["tag": tag, "len": o.data.count]) }
+                }
                 if o.key?.hasPrefix("B") != true, o.key != "P" { lastSent = String(data: o.data, encoding: .utf8) ?? "" }
             }
             lastWriteAt = Date()
@@ -729,7 +743,8 @@ final class BleLink: NSObject, ObservableObject {
         let seq = Int(part.data[5]) | Int(part.data[6]) << 8
         let count = Int(part.data[3]) | Int(part.data[4]) << 8
         let now=ProcessInfo.processInfo.systemUptime
-        if seq == 0 || seq == count - 1 || part.attempts > 1 || now-lastBulkProgressAt>=1 {
+        // PLAN-046：路口图 type=8/9 每片都记上线时刻，便于定位锁屏期入队→首片/末片延迟
+        if part.type == 8 || part.type == 9 || seq == 0 || seq == count - 1 || part.attempts > 1 || now-lastBulkProgressAt>=1 {
             lastBulkProgressAt=now
             MapPipelineTrace.event(event, ["type": part.type, "id": part.id, "seq": seq, "parts": count,
                 "attempt": part.attempts, "response": response, "commandsQueued": queue.count, "bulkQueued": bulkQ.queuedCount])

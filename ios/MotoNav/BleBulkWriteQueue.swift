@@ -81,14 +81,17 @@ struct BleBulkBarrier {
 
 
 struct MapTraceBuffer {
-    static let capacity=2048
+    static let capacity=4096
     private(set) var events:[[String:Any]]=[]
     private(set) var dropped=0
     private static let allowed:Set<String>=["kmh","ready","sentCovered","confirmedCovered","serial","baseReady","needsCoverage","nextBlock","buildings","source","type","id","bytes","seq","parts","attempt","response","commandsQueued","bulkQueued","transferPending","outsideView","size","seconds","components","pixels","maxWrite","payload","elapsed","awaitAck","viewportOffsetM","preparedOffsetM","decodeValid","rate","probe","canWithout","needsResponse","style","beforeBytes","job","mask","checked","index",
         // PLAN-040 锁屏排查 / PLAN-038 路况排查（仅数值与布尔，不含坐标/图片/隐私）
-        "bg","hasImage","main","token","verified","bgTask","remain","coarse","fine","okCoarse","okFine","non0","nb","sum","cbN","navigating","gen","clear","total"]
+        "bg","hasImage","main","token","verified","bgTask","remain","coarse","fine","okCoarse","okFine","non0","nb","sum","cbN","navigating","gen","clear","total",
+        // PLAN-046 锁屏时序定位：生命周期、主线程阻塞、导航指纹、命令上线时刻（仅数值与布尔）
+        "step","icon","segRemain","routeRemain","ms","tag","len"]
     mutating func append(name:String,fields:[String:Any],seconds:Double) {
-        let safeName=name.range(of:"^[a-z][a-z0-9-]{0,39}$",options:.regularExpression) != nil ? name:"event"
+        // 允许事件名含大写（如 traffic-U），不再把它们统一归并成 "event"
+        let safeName=name.range(of:"^[a-z][A-Za-z0-9-]{0,39}$",options:.regularExpression) != nil ? name:"event"
         var e:[String:Any]=["event":safeName,"time":max(0,seconds)]
         for (key,value) in fields where Self.allowed.contains(key) {
             if let n=value as? NSNumber,n.doubleValue.isFinite {e[key]=n}
